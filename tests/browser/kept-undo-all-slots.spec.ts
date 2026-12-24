@@ -1,38 +1,41 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
-  ALL_KEPT_UNDO_KINDS,
   buildKeptUndoScenario,
+  buildKeptUndoBaseStorage,
   makeScenarioItem,
   type KeptUndoKind,
   type KeptUndoScenario,
 } from "../helpers/kept-undo-scenarios";
 import {
+  KEPT_UNDO_RESTORE_STORAGE_KEYS,
+  keptUndoRestoreMismatch,
+} from "../helpers/kept-undo-restore-assertions";
+import { KEPT_UNDO_REAL_FLOWS, type KeptUndoRealFlow } from "./kept-undo-flows";
+import {
+  FOCUS_LOG_STORAGE_KEY,
+  MAX_FOCUS_LOG_ENTRIES,
   parseFocusLog,
   serializeFocusLog,
-  FOCUS_LOG_STORAGE_KEY,
+  type FocusLogEntry,
 } from "../../lib/focus-log";
 import { KEPT_UNDO_KEYS } from "../../lib/kept-undo-keys";
-import { pantrySectionStorageKey, parsePantrySection } from "../../lib/pantry-store";
 import {
   parseReminderHistory,
+  REMINDER_HISTORY_LIMIT,
+  REMINDER_HISTORY_STORAGE_KEY,
   reminderOccurrenceId,
   serializeReminderHistory,
-  REMINDER_HISTORY_STORAGE_KEY,
+  type ReminderHistoryEntry,
 } from "../../lib/reminder-history";
-import {
-  parseReviewMoveLog,
-  serializeReviewMoveLog,
-  REVIEW_MOVE_LOG_STORAGE_KEY,
-} from "../../lib/review-log";
 import {
   emptyReset,
   serializeBackup,
   serializePersisted,
   STORAGE_KEY,
 } from "../../lib/storage";
-import type { Item } from "../../lib/types";
 
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 
 async function seedScenario(page: Page, scenario: KeptUndoScenario): Promise<void> {
   await page.addInitScript((storage) => {
@@ -73,149 +76,74 @@ async function tamperStoredCopy(page: Page, key: string): Promise<string> {
   return raw;
 }
 
-async function readStored(page: Page, keys: string[]): Promise<Record<string, string | null>> {
+async function readStored(page: Page, keys: readonly string[]): Promise<Record<string, string | null>> {
   return page.evaluate(
     (storageKeys) =>
       Object.fromEntries(storageKeys.map((key) => [key, window.localStorage.getItem(key)])),
-    keys,
+    [...keys],
   );
 }
 
-async function expectScenarioRestored(
+async function expectRestored(
   page: Page,
   id: KeptUndoKind,
   now: number,
 ): Promise<void> {
-  const raw = await readStored(page, [
-    STORAGE_KEY,
-    pantrySectionStorageKey("itemHistory"),
-    pantrySectionStorageKey("restockState"),
-    pantrySectionStorageKey("shoppingState"),
-    REVIEW_MOVE_LOG_STORAGE_KEY,
-    REMINDER_HISTORY_STORAGE_KEY,
-    FOCUS_LOG_STORAGE_KEY,
-  ]);
-  const items = (
-    JSON.parse(raw[STORAGE_KEY] ?? "{}") as { items?: Item[] }
-  ).items ?? [];
-  switch (id) {
-    case "deletedItem":
-      expect(items.map((item) => item.id)).toContain("milk");
-      break;
-    case "restock":
-      expect(
-        parsePantrySection(
-          "restockState",
-          raw[pantrySectionStorageKey("restockState")],
-        ).purchases,
-      ).toHaveLength(0);
-      break;
-    case "shoppingRow":
-      expect(
-        parsePantrySection(
-          "shoppingState",
-          raw[pantrySectionStorageKey("shoppingState")],
-        ).rows.milk,
-      ).toBeUndefined();
-      break;
-    case "cardEdit":
-      expect(items.find((item) => item.id === "milk")?.title).toBe("Milk");
-      break;
-    case "repeat":
-      expect(Boolean(items.find((item) => item.id === "milk")?.repeatPaused)).toBe(false);
-      expect(items.find((item) => item.id === "milk")?.repeatCycle).toBe("weekly");
-      break;
-    case "cardComplete":
-      expect(items.find((item) => item.id === "milk")?.status).toBe("open");
-      break;
-    case "cardSplit":
-      expect(items.map((item) => item.id)).toEqual(["milk"]);
-      expect(items[0]?.effortMins).toBe(5);
-      break;
-    case "pantryAdd":
-      expect(items.find((item) => item.id === "milk")?.quantity).toBe(1);
-      break;
-    case "bulkCards":
-      expect(items.find((item) => item.id === "milk")?.status).toBe("open");
-      expect(items.find((item) => item.id === "eggs")?.status).toBe("open");
-      break;
-    case "reviewBulkMove": {
-      const oldDue = new Date(now - 2 * DAY).toISOString();
-      expect(items.find((item) => item.id === "milk")?.dueAt).toBe(oldDue);
-      expect(items.find((item) => item.id === "eggs")?.dueAt).toBe(oldDue);
-      break;
-    }
-    case "reviewLog":
-      expect(
-        parseReviewMoveLog(raw[REVIEW_MOVE_LOG_STORAGE_KEY]).map((entry) => entry.id),
-      ).toEqual(["move-1"]);
-      break;
-    case "reminderHistory":
-      expect(parseReminderHistory(raw[REMINDER_HISTORY_STORAGE_KEY])).toHaveLength(2);
-      break;
-    case "focusHistory":
-      expect(
-        parseFocusLog(raw[FOCUS_LOG_STORAGE_KEY])
-          .map((entry) => entry.id)
-          .sort(),
-      ).toEqual(["f-1", "f-2"]);
-      break;
-    case "restore":
-      expect(items.map((item) => item.id)).toEqual(["restored-card"]);
-      break;
-    case "shoppingTrip":
-      expect(items.find((item) => item.id === "pasta")?.quantity).toBe(0);
-      break;
-  }
+  const raw = await readStored(page, KEPT_UNDO_RESTORE_STORAGE_KEYS);
+  expect(keptUndoRestoreMismatch(id, raw, now)).toBeNull();
 }
 
-test.describe("every kept Undo slot kind as a shared notice on another screen", () => {
-  for (const id of ALL_KEPT_UNDO_KINDS) {
-    test(`shows one ${id} notice on Week with time left and Undo restores it`, async ({
-      page,
-    }) => {
+async function runRealFlow(
+  page: Page,
+  flow: KeptUndoRealFlow,
+  now: number,
+): Promise<void> {
+  await flow.prepare(page, now);
+  await flow.act(page, now);
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS[flow.kind])).not.toBeNull();
+}
+
+test.describe("real creation flows reach the shared notice on another screen and Undo restores each kind", () => {
+  for (const flow of KEPT_UNDO_REAL_FLOWS) {
+    test(`${flow.id}: ${flow.label}`, async ({ page }) => {
       const now = Date.now();
-      const scenario = buildKeptUndoScenario(id, new Date(now));
-      await seedScenario(page, scenario);
-      await page.goto("/week");
+      await runRealFlow(page, flow, now);
+      await page.goto(flow.otherRoute);
 
       const notice = page.locator("[data-kept-undo-notice]");
       await expect(notice).toHaveCount(1);
-      await expect(notice).toContainText(scenario.noticeMessage);
-      const timeLeft = notice.locator("[data-kept-undo-time-left]");
-      await expect(timeLeft).toBeVisible();
-      await expect(timeLeft).toHaveText(/\d+h( \d+m)? left/);
+      await expect(notice).toContainText(flow.noticeMessage);
+      await expect(notice.locator("[data-kept-undo-time-left]")).toHaveText(/\d+h( \d+m)? left/);
 
-      await notice.getByRole("button", { name: scenario.noticeAction, exact: true }).click();
-      await expect.poll(() => storedKey(page, scenario.copyKey)).toBeNull();
+      await notice.getByRole("button", { name: flow.noticeAction, exact: true }).click();
+      await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS[flow.kind])).toBeNull();
       await expect(notice).toHaveCount(0);
-      await expectScenarioRestored(page, id, now);
+      await expectRestored(page, flow.kind, now);
     });
   }
 });
 
-test.describe("every kept Undo slot kind in Recovery", () => {
-  for (const id of ALL_KEPT_UNDO_KINDS) {
-    test(`lists ${id} in Recovery and Undo restores it`, async ({ page }) => {
+test.describe("real creation flows appear in Recovery and Undo restores each kind", () => {
+  for (const flow of KEPT_UNDO_REAL_FLOWS) {
+    test(`${flow.id}: ${flow.label}`, async ({ page }) => {
       const now = Date.now();
-      const scenario = buildKeptUndoScenario(id, new Date(now));
-      await seedScenario(page, scenario);
+      await runRealFlow(page, flow, now);
       await page.goto("/settings");
 
       await expect(page.getByRole("heading", { name: "Kept Undo copies." })).toBeVisible();
       await expect(
-        page.getByText(`Restores ${scenario.recoveryRestores}.`, { exact: true }),
+        page.getByText(`Restores ${flow.recoveryRestores}.`, { exact: true }),
       ).toBeVisible();
       const undo = page.getByRole("button", {
-        name: `Undo kept copy: ${scenario.recoveryLabel}`,
+        name: `Undo kept copy: ${flow.recoveryLabel}`,
         exact: true,
       });
       await expect(undo).toBeEnabled();
       await undo.click();
 
-      await expect.poll(() => storedKey(page, scenario.copyKey)).toBeNull();
+      await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS[flow.kind])).toBeNull();
       await expect(undo).toHaveCount(0);
-      await expectScenarioRestored(page, id, now);
+      await expectRestored(page, flow.kind, now);
     });
   }
 });
@@ -228,7 +156,7 @@ test("an expired restore notice is hidden on another screen and its copy is remo
   const restoreFile = JSON.parse(restore.storage[restore.copyKey]) as {
     savedAt: string;
   };
-  restoreFile.savedAt = new Date(now - 25 * 60 * 60 * 1000).toISOString();
+  restoreFile.savedAt = new Date(now - 25 * HOUR).toISOString();
   restore.storage[restore.copyKey] = JSON.stringify(restoreFile);
   await seedScenario(page, restore);
   await page.goto("/week");
@@ -245,7 +173,7 @@ test("an expired shopping-trip notice is hidden on another screen and its copy i
   const tripFile = JSON.parse(trip.storage[trip.copyKey]) as {
     completedAt: string;
   };
-  tripFile.completedAt = new Date(now - 25 * 60 * 60 * 1000).toISOString();
+  tripFile.completedAt = new Date(now - 25 * HOUR).toISOString();
   trip.storage[trip.copyKey] = JSON.stringify(tripFile);
   await seedScenario(page, trip);
   await page.goto("/week");
@@ -254,26 +182,68 @@ test("an expired shopping-trip notice is hidden on another screen and its copy i
   await expect.poll(() => storedKey(page, trip.copyKey)).toBeNull();
 });
 
+test("a near-expiry restore notice shows on Week, then expires live without a reload", async ({
+  page,
+}) => {
+  const now = Date.now();
+  const restore = buildKeptUndoScenario("restore", new Date(now));
+  const restoreFile = JSON.parse(restore.storage[restore.copyKey]) as {
+    savedAt: string;
+  };
+  restoreFile.savedAt = new Date(now - DAY + 4000).toISOString();
+  restore.storage[restore.copyKey] = JSON.stringify(restoreFile);
+  await seedScenario(page, restore);
+  await page.goto("/week");
+
+  const notice = page.locator("[data-kept-undo-notice]");
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toContainText(restore.noticeMessage);
+  await expect(notice.locator("[data-kept-undo-time-left]")).toHaveText(/left$/);
+  await expect(notice).toHaveCount(0, { timeout: 9000 });
+  expect(await storedKey(page, restore.copyKey)).toBeNull();
+});
+
+test("a near-expiry shopping-trip notice shows on Week, then expires live without a reload", async ({
+  page,
+}) => {
+  const now = Date.now();
+  const trip = buildKeptUndoScenario("shoppingTrip", new Date(now));
+  const tripFile = JSON.parse(trip.storage[trip.copyKey]) as {
+    completedAt: string;
+  };
+  tripFile.completedAt = new Date(now - DAY + 4000).toISOString();
+  trip.storage[trip.copyKey] = JSON.stringify(tripFile);
+  await seedScenario(page, trip);
+  await page.goto("/week");
+
+  const notice = page.locator("[data-kept-undo-notice]");
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toContainText(trip.noticeMessage);
+  await expect(notice.locator("[data-kept-undo-time-left]")).toHaveText(/left$/);
+  await expect(notice).toHaveCount(0, { timeout: 9000 });
+  expect(await storedKey(page, trip.copyKey)).toBeNull();
+});
+
 test("a real backup restore shows its notice on another screen and Undo restores from the notice", async ({
   page,
 }) => {
   const now = Date.now();
-  const current = makeScenarioItem(new Date(now), {
-    id: "current-card",
-    title: "Current card",
-    nextAction: "Stay here.",
-  });
   const restored = makeScenarioItem(new Date(now), {
     id: "restored-card",
     title: "Restored card",
     nextAction: "Back again.",
   });
+  const current = makeScenarioItem(new Date(now), {
+    id: "current-card",
+    title: "Current card",
+    nextAction: "Stay here.",
+  });
   const backup = serializeBackup(
-    { items: [restored], reset: emptyReset(new Date(now)) },
+    { items: [current], reset: emptyReset(new Date(now)) },
     new Date(now),
   );
   await seedRawStorage(page, {
-    [STORAGE_KEY]: serializePersisted({ items: [current], reset: emptyReset(new Date(now)) }),
+    [STORAGE_KEY]: serializePersisted({ items: [restored], reset: emptyReset(new Date(now)) }),
   });
   await page.goto("/week");
   await page.locator('#main-content input[type="file"]').setInputFiles({
@@ -296,9 +266,7 @@ test("a real backup restore shows its notice on another screen and Undo restores
   await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.restore)).toBeNull();
   await expect(notice).toHaveCount(0);
   await expect(page.getByText("Restore undone")).toBeVisible();
-  const raw = await readStored(page, [STORAGE_KEY]);
-  const items = (JSON.parse(raw[STORAGE_KEY] ?? "{}") as { items?: Item[] }).items ?? [];
-  expect(items.map((item) => item.id)).toEqual(["current-card"]);
+  await expectRestored(page, "restore", now);
 });
 
 test("a real shopping trip shows its notice on another screen and Undo restores from the notice", async ({
@@ -333,29 +301,240 @@ test("a real shopping trip shows its notice on another screen and Undo restores 
   await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.shoppingTrip)).toBeNull();
   await expect(notice).toHaveCount(0);
   await expect(page.getByText("Shopping trip undone")).toBeVisible();
-  const raw = await readStored(page, [STORAGE_KEY]);
-  const items = (JSON.parse(raw[STORAGE_KEY] ?? "{}") as { items?: Item[] }).items ?? [];
-  expect(items.find((item) => item.id === "pasta")?.quantity).toBe(0);
+  await expectRestored(page, "shoppingTrip", now);
 });
+
+type ClearLogId = "reminderHistory" | "focusHistory";
+
+function focusSeedEntries(now: number): FocusLogEntry[] {
+  return [
+    {
+      id: "f-1",
+      itemId: "card-1",
+      itemTitle: "Card 1",
+      minutes: 25,
+      finishedAt: new Date(now - 2 * HOUR).toISOString(),
+    },
+    {
+      id: "f-2",
+      itemId: "card-2",
+      itemTitle: "Card 2",
+      minutes: 25,
+      finishedAt: new Date(now - HOUR).toISOString(),
+    },
+  ];
+}
+
+async function openClearToast(
+  page: Page,
+  id: ClearLogId,
+  now: number,
+): Promise<Locator> {
+  const dueAt = new Date(now + 3 * HOUR).toISOString();
+  const reminders: ReminderHistoryEntry[] = [1, 2].map((index) => ({
+    id: reminderOccurrenceId(`card-${index}`, dueAt),
+    itemId: `card-${index}`,
+    itemTitle: `Card ${index}`,
+    dueAt,
+    outcome: "shown",
+    snoozedTo: null,
+    occurredAt: new Date(now - 30 * 60 * 1000).toISOString(),
+  }));
+  const storage =
+    id === "reminderHistory"
+      ? buildKeptUndoBaseStorage(new Date(now), [], undefined, {
+          [REMINDER_HISTORY_STORAGE_KEY]: serializeReminderHistory(reminders),
+        })
+      : buildKeptUndoBaseStorage(new Date(now), [], undefined, {
+          [FOCUS_LOG_STORAGE_KEY]: serializeFocusLog(focusSeedEntries(now)),
+        });
+  await seedRawStorage(page, storage);
+  if (id === "reminderHistory") {
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Clear history", exact: true }).click();
+  } else {
+    await page.goto("/week");
+    await page.getByRole("button", { name: "Clear focus history" }).click();
+  }
+  await page
+    .locator("dialog[open]")
+    .getByRole("button", { name: "Clear history", exact: true })
+    .click();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS[id])).not.toBeNull();
+  return page
+    .getByRole("status")
+    .filter({ hasText: id === "reminderHistory" ? "Reminder history cleared" : "Focus history cleared" });
+}
+
+async function liveEntriesCount(page: Page, id: ClearLogId): Promise<number> {
+  if (id === "reminderHistory") {
+    return parseReminderHistory(await storedKey(page, REMINDER_HISTORY_STORAGE_KEY)).length;
+  }
+  return parseFocusLog(await storedKey(page, FOCUS_LOG_STORAGE_KEY)).length;
+}
+
+async function injectNewerReminders(page: Page, now: number): Promise<void> {
+  const dueAt = new Date(now + 3 * HOUR).toISOString();
+  const entries: ReminderHistoryEntry[] = Array.from(
+    { length: REMINDER_HISTORY_LIMIT },
+    (_, index) => ({
+      id: reminderOccurrenceId(`new-${index}`, dueAt),
+      itemId: `new-${index}`,
+      itemTitle: `New ${index}`,
+      dueAt,
+      outcome: "shown" as const,
+      snoozedTo: null,
+      occurredAt: new Date(now - 10 * 60 * 1000 + index * 1000).toISOString(),
+    }),
+  );
+  const next = serializeReminderHistory(entries);
+  await page.evaluate(
+    ({ key, value }) => {
+      window.localStorage.setItem(key, value);
+      window.dispatchEvent(new StorageEvent("storage", { key, newValue: value }));
+    },
+    { key: REMINDER_HISTORY_STORAGE_KEY, value: next },
+  );
+}
+
+async function injectNewerFocus(page: Page, now: number): Promise<void> {
+  const entries: FocusLogEntry[] = Array.from(
+    { length: MAX_FOCUS_LOG_ENTRIES },
+    (_, index) => ({
+      id: `new-${index}`,
+      itemId: `new-${index}`,
+      itemTitle: `New ${index}`,
+      minutes: 25,
+      finishedAt: new Date(now - 40 * 60 * 1000 + index * 1000).toISOString(),
+    }),
+  );
+  const next = serializeFocusLog(entries);
+  await page.evaluate(
+    ({ key, value }) => {
+      window.localStorage.setItem(key, value);
+      window.dispatchEvent(new StorageEvent("storage", { key, newValue: value }));
+    },
+    { key: FOCUS_LOG_STORAGE_KEY, value: next },
+  );
+}
+
+for (const id of ["reminderHistory", "focusHistory"] as const) {
+  const copyKey = KEPT_UNDO_KEYS[id];
+  const logLabel = id === "reminderHistory" ? "reminder history" : "focus history";
+
+  test(`${logLabel} toast Undo says why when its copy expired`, async ({ page }) => {
+    const now = Date.now();
+    const toast = await openClearToast(page, id, now);
+    await page.clock.setFixedTime(new Date(Date.now() + 25 * HOUR));
+    await toast.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(page.getByText("Could not undo clear")).toBeVisible();
+    await expect(
+      page.getByText("The 24-hour Undo copy has expired. Nothing changed."),
+    ).toBeVisible();
+    expect(await storedKey(page, copyKey)).toBeNull();
+    expect(await liveEntriesCount(page, id)).toBe(0);
+  });
+
+  test(`${logLabel} toast Undo says why when its copy was replaced`, async ({ page }) => {
+    const now = Date.now();
+    const toast = await openClearToast(page, id, now);
+    const tampered = await tamperStoredCopy(page, copyKey);
+    await toast.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(page.getByText("Could not undo clear")).toBeVisible();
+    await expect(
+      page.getByText("A newer change replaced this copy. Nothing changed."),
+    ).toBeVisible();
+    expect(await storedKey(page, copyKey)).toBe(tampered);
+    expect(await liveEntriesCount(page, id)).toBe(0);
+  });
+
+  test(`${logLabel} toast Undo says why when its copy is missing`, async ({ page }) => {
+    const now = Date.now();
+    const toast = await openClearToast(page, id, now);
+    await page.evaluate((key) => {
+      window.localStorage.removeItem(key);
+      window.dispatchEvent(new StorageEvent("storage", { key, newValue: null }));
+    }, copyKey);
+    await toast.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(page.getByText("Could not undo clear")).toBeVisible();
+    await expect(
+      page.getByText("This Undo copy is no longer available. Nothing changed."),
+    ).toBeVisible();
+    expect(await storedKey(page, copyKey)).toBeNull();
+    expect(await liveEntriesCount(page, id)).toBe(0);
+  });
+
+  test(`${logLabel} toast Undo says why when its log changed`, async ({ page }) => {
+    const now = Date.now();
+    const toast = await openClearToast(page, id, now);
+    if (id === "reminderHistory") await injectNewerReminders(page, now);
+    else await injectNewerFocus(page, now);
+    await toast.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(page.getByText("Could not undo clear")).toBeVisible();
+    await expect(
+      page.getByText(
+        id === "reminderHistory"
+          ? "Reminder history changed while Undo was running. Nothing changed."
+          : "Focus history changed while Undo was running. Nothing changed.",
+      ),
+    ).toBeVisible();
+    expect(await storedKey(page, copyKey)).toBeNull();
+    const expectedCount = id === "reminderHistory" ? REMINDER_HISTORY_LIMIT : MAX_FOCUS_LOG_ENTRIES;
+    expect(await liveEntriesCount(page, id)).toBe(expectedCount);
+    if (id === "reminderHistory") {
+      const entries = parseReminderHistory(await storedKey(page, REMINDER_HISTORY_STORAGE_KEY));
+      expect(entries.some((entry) => entry.itemId === "card-1")).toBe(false);
+    } else {
+      const entries = parseFocusLog(await storedKey(page, FOCUS_LOG_STORAGE_KEY));
+      expect(entries.some((entry) => entry.id === "f-1" || entry.id === "f-2")).toBe(false);
+    }
+  });
+
+  test(`${logLabel} toast Undo says why when its copy is not ready`, async ({ page }) => {
+    const now = Date.now();
+    const toast = await openClearToast(page, id, now);
+    await page.evaluate((key) => {
+      const holder = window as Window & { __daystackGetItem?: typeof Storage.prototype.getItem };
+      holder.__daystackGetItem = Storage.prototype.getItem;
+      const original = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (this: Storage, storageKey: string) {
+        if (this === window.localStorage && storageKey === key) {
+          throw new Error("Storage blocked");
+        }
+        return original.call(this, storageKey);
+      };
+    }, copyKey);
+    await toast.getByRole("button", { name: "Undo", exact: true }).click();
+    await page.evaluate(() => {
+      const holder = window as Window & { __daystackGetItem?: typeof Storage.prototype.getItem };
+      if (holder.__daystackGetItem) Storage.prototype.getItem = holder.__daystackGetItem;
+    });
+    await expect(page.getByText("Could not undo clear")).toBeVisible();
+    await expect(
+      page.getByText("Undo is not ready yet. Try again in a moment."),
+    ).toBeVisible();
+    expect(await storedKey(page, copyKey)).not.toBeNull();
+    expect(await liveEntriesCount(page, id)).toBe(0);
+  });
+}
 
 test("Review move log toast Undo says why when its copy was replaced", async ({ page }) => {
   const now = Date.now();
-  await seedRawStorage(page, {
-    [STORAGE_KEY]: serializePersisted({ items: [], reset: emptyReset(new Date(now)) }),
-    [REVIEW_MOVE_LOG_STORAGE_KEY]: serializeReviewMoveLog([
-      {
-        id: "move-1",
-        movedAt: new Date(now - 60_000).toISOString(),
-        itemId: "card-1",
-        itemTitle: "Card 1",
-        fromDate: "2026-12-20",
-        toDate: "2026-12-23",
-      },
-    ]),
+  const entry = {
+    id: "move-1",
+    movedAt: new Date(now - 60_000).toISOString(),
+    itemId: "card-1",
+    itemTitle: "Card 1",
+    fromDate: "2026-12-20",
+    toDate: "2026-12-23",
+  };
+  const storage = buildKeptUndoBaseStorage(new Date(now), [], undefined, {
+    "daystack:review-log:v1": JSON.stringify({ version: 1, entries: [entry] }),
   });
+  await seedRawStorage(page, storage);
   await page.goto("/week");
   await page.getByRole("button", { name: "Clear move log" }).click();
-  await page.locator("dialog").getByRole("button", { name: "Clear log" }).click();
+  await page.locator("dialog[open]").getByRole("button", { name: "Clear log", exact: true }).click();
   const toast = page.getByRole("status").filter({ hasText: "Move log cleared" });
   await expect(toast).toBeVisible();
   const tampered = await tamperStoredCopy(page, KEPT_UNDO_KEYS.reviewLog);
@@ -365,63 +544,4 @@ test("Review move log toast Undo says why when its copy was replaced", async ({ 
     page.getByText("A newer change replaced this copy. Nothing changed."),
   ).toBeVisible();
   expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBe(tampered);
-});
-
-test("reminder history toast Undo says why when its copy was replaced", async ({ page }) => {
-  const now = Date.now();
-  const dueAt = new Date(now + 3 * 60 * 60 * 1000).toISOString();
-  await seedRawStorage(page, {
-    [STORAGE_KEY]: serializePersisted({ items: [], reset: emptyReset(new Date(now)) }),
-    [REMINDER_HISTORY_STORAGE_KEY]: serializeReminderHistory([
-      {
-        id: reminderOccurrenceId("card-1", dueAt),
-        itemId: "card-1",
-        itemTitle: "Card 1",
-        dueAt,
-        outcome: "shown",
-        snoozedTo: null,
-        occurredAt: new Date(now - 60_000).toISOString(),
-      },
-    ]),
-  });
-  await page.goto("/settings");
-  await page.getByRole("button", { name: "Clear history", exact: true }).click();
-  await page.locator("dialog").getByRole("button", { name: "Clear history" }).click();
-  const toast = page.getByRole("status").filter({ hasText: "Reminder history cleared" });
-  await expect(toast).toBeVisible();
-  const tampered = await tamperStoredCopy(page, KEPT_UNDO_KEYS.reminderHistory);
-  await toast.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(page.getByText("Could not undo clear")).toBeVisible();
-  await expect(
-    page.getByText("A newer change replaced this copy. Nothing changed."),
-  ).toBeVisible();
-  expect(await storedKey(page, KEPT_UNDO_KEYS.reminderHistory)).toBe(tampered);
-});
-
-test("focus history toast Undo says why when its copy was replaced", async ({ page }) => {
-  const now = Date.now();
-  await seedRawStorage(page, {
-    [STORAGE_KEY]: serializePersisted({ items: [], reset: emptyReset(new Date(now)) }),
-    [FOCUS_LOG_STORAGE_KEY]: serializeFocusLog([
-      {
-        id: "focus-1",
-        itemId: "card-1",
-        itemTitle: "Card 1",
-        minutes: 25,
-        finishedAt: new Date(now - 2 * 60 * 60 * 1000).toISOString(),
-      },
-    ]),
-  });
-  await page.goto("/week");
-  await page.getByRole("button", { name: "Clear focus history" }).click();
-  await page.locator("dialog").getByRole("button", { name: "Clear history" }).click();
-  const toast = page.getByRole("status").filter({ hasText: "Focus history cleared" });
-  await expect(toast).toBeVisible();
-  const tampered = await tamperStoredCopy(page, KEPT_UNDO_KEYS.focusHistory);
-  await toast.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(page.getByText("Could not undo clear")).toBeVisible();
-  await expect(
-    page.getByText("A newer change replaced this copy. Nothing changed."),
-  ).toBeVisible();
-  expect(await storedKey(page, KEPT_UNDO_KEYS.focusHistory)).toBe(tampered);
 });

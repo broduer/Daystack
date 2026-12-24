@@ -151,7 +151,7 @@ function emptySections(): PantryStoredSections {
   };
 }
 
-function baseStorage(
+export function buildKeptUndoBaseStorage(
   now: Date,
   items: Item[],
   sections: PantryStoredSections = emptySections(),
@@ -229,7 +229,7 @@ export function buildKeptUndoScenario(
       return {
         id,
         storage: {
-          ...baseStorage(now, []),
+          ...buildKeptUndoBaseStorage(now, []),
           [copyKey]: deletedItemUndoStore.serialize(
             createDeletedItemUndoRecord(
               { item: milk, index: 0, historyEntryId: null, restockPurchases: [] },
@@ -257,7 +257,7 @@ export function buildKeptUndoScenario(
       return {
         id,
         storage: {
-          ...baseStorage(now, [target], { ...emptySections(), restockState }),
+          ...buildKeptUndoBaseStorage(now, [target], { ...emptySections(), restockState }),
           [copyKey]: restockUndoStore.serialize(
             createRestockUndoRecord(
               { kind: "buy", purchaseId: purchase.id, itemId: target.id },
@@ -284,7 +284,7 @@ export function buildKeptUndoScenario(
       return {
         id,
         storage: {
-          ...baseStorage(now, [target], {
+          ...buildKeptUndoBaseStorage(now, [target], {
             ...emptySections(),
             shoppingState: { rows: { [target.id]: row } },
           }),
@@ -317,7 +317,7 @@ export function buildKeptUndoScenario(
       return {
         id,
         storage: {
-          ...baseStorage(now, [after]),
+          ...buildKeptUndoBaseStorage(now, [after]),
           [copyKey]: cardEditUndoStore.serialize(
             createCardEditUndoRecord(
               { itemId: milk.id, previous: milk, after, historyEntryIds: [] },
@@ -344,7 +344,7 @@ export function buildKeptUndoScenario(
       return {
         id,
         storage: {
-          ...baseStorage(now, [after]),
+          ...buildKeptUndoBaseStorage(now, [after]),
           [copyKey]: repeatUndoStore.serialize(
             createRepeatUndoRecord(
               { kind: "pause", previous, after, historyEntryIds: [] },
@@ -370,7 +370,7 @@ export function buildKeptUndoScenario(
       return {
         id,
         storage: {
-          ...baseStorage(now, [completed]),
+          ...buildKeptUndoBaseStorage(now, [completed]),
           [copyKey]: cardCompleteUndoStore.serialize(
             createCardCompleteUndoRecord(
               {
@@ -403,7 +403,7 @@ export function buildKeptUndoScenario(
       return {
         id,
         storage: {
-          ...baseStorage(now, [originalAfter, firstStep]),
+          ...buildKeptUndoBaseStorage(now, [originalAfter, firstStep]),
           [copyKey]: cardSplitUndoStore.serialize(
             createCardSplitUndoRecord(
               {
@@ -432,7 +432,7 @@ export function buildKeptUndoScenario(
       return {
         id,
         storage: {
-          ...baseStorage(now, [target]),
+          ...buildKeptUndoBaseStorage(now, [target]),
           [copyKey]: pantryAddUndoStore.serialize(
             createPantryAddUndoRecord(
               {
@@ -479,7 +479,7 @@ export function buildKeptUndoScenario(
       return {
         id,
         storage: {
-          ...baseStorage(now, [milkDone, eggsDone]),
+          ...buildKeptUndoBaseStorage(now, [milkDone, eggsDone]),
           [copyKey]: bulkCardsUndoStore.serialize(
             createBulkCardsUndoRecord(
               {
@@ -516,7 +516,7 @@ export function buildKeptUndoScenario(
       return {
         id,
         storage: {
-          ...baseStorage(now, [milkMoved, eggsMoved]),
+          ...buildKeptUndoBaseStorage(now, [milkMoved, eggsMoved]),
           [copyKey]: reviewBulkMoveUndoStore.serialize(
             createReviewBulkMoveUndoRecord(
               {
@@ -549,7 +549,7 @@ export function buildKeptUndoScenario(
       return {
         id,
         storage: {
-          ...baseStorage(now, []),
+          ...buildKeptUndoBaseStorage(now, []),
           [copyKey]: reviewClearUndoStore.serialize(
             createReviewClearUndoRecord([reviewMove(now)], savedAt),
           ),
@@ -565,7 +565,7 @@ export function buildKeptUndoScenario(
       return {
         id,
         storage: {
-          ...baseStorage(now, []),
+          ...buildKeptUndoBaseStorage(now, []),
           [copyKey]: reminderClearUndoStore.serialize(
             createReminderClearUndoRecord(
               [reminderEntry(1, now), reminderEntry(2, now)],
@@ -584,7 +584,7 @@ export function buildKeptUndoScenario(
       return {
         id,
         storage: {
-          ...baseStorage(now, []),
+          ...buildKeptUndoBaseStorage(now, []),
           [copyKey]: focusClearUndoStore.serialize(
             createFocusClearUndoRecord(
               [
@@ -628,7 +628,7 @@ export function buildKeptUndoScenario(
       return {
         id,
         storage: {
-          ...baseStorage(now, [current]),
+          ...buildKeptUndoBaseStorage(now, [current]),
           [copyKey]: serializeRestoreUndo(
             createRestoreUndoRecord(
               { items: [restored], reset: emptyReset(savedAt) },
@@ -691,7 +691,7 @@ export function buildKeptUndoScenario(
       return {
         id,
         storage: {
-          ...baseStorage(now, outcome.data.items, {
+          ...buildKeptUndoBaseStorage(now, outcome.data.items, {
             itemHistory: outcome.data.itemHistory,
             restockState: outcome.data.restockState,
             shoppingState: outcome.data.shoppingState,

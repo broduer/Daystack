@@ -1,7 +1,8 @@
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { useKeptClearUndos } from "../components/use-kept-clear-undos";
+import { useKeptClearUndoApi } from "../components/use-kept-clear-undos";
+import { useKeptUndoSlots } from "../components/use-kept-undo-slots";
 import { useRestoreUndo } from "../components/use-restore-undo";
 import type { LocalBackupState } from "../lib/backup-restore";
 import type { ReminderHistoryEntry } from "../lib/reminder-history";
@@ -63,45 +64,53 @@ const EMPTY_SECTIONS: LocalBackupState = {
   calendarReminderMinutes: 0,
 };
 
-describe("useKeptClearUndos hook", () => {
-  it("clears and restores both logs through the hook actions", () => {
-    const captured = { api: null as ReturnType<typeof useKeptClearUndos> | null };
+describe("useKeptClearUndoApi hook", () => {
+  it("clears and restores both logs through the shared engine", () => {
+    type SlotsApi = ReturnType<typeof useKeptUndoSlots>;
+    const captured = {
+      api: null as ReturnType<typeof useKeptClearUndoApi> | null,
+      slots: null as SlotsApi | null,
+    };
     let reviewEntries = [moveEntry(2), moveEntry(1)];
     let reminderEntries = [reminderEntry(2), reminderEntry(1)];
     let focusEntries = [focusEntry(2), focusEntry(1)];
 
     function Probe() {
-      const api = useKeptClearUndos({
+      const options = {
         getReviewEntries: () => reviewEntries,
-        setReviewEntries: (next) => {
+        setReviewEntries: (next: ReviewMoveLogEntry[]) => {
           reviewEntries = next;
         },
         getReminderEntries: () => reminderEntries,
-        setReminderEntries: (next) => {
+        setReminderEntries: (next: ReminderHistoryEntry[]) => {
           reminderEntries = next;
         },
         getFocusEntries: () => focusEntries,
-        setFocusEntries: (next) => {
+        setFocusEntries: (next: FocusLogEntry[]) => {
           focusEntries = next;
         },
-      });
+      };
+      const slots = useKeptUndoSlots({ clearAccess: options });
+      const api = useKeptClearUndoApi(slots, options);
       captured.api = api;
+      captured.slots = slots;
       return React.createElement(
         "p",
         null,
-        `${api.reviewLogUndo === null}:${api.reminderHistoryUndo === null}:${typeof api.clearReviewLog}:${typeof api.undoClearReviewLog}:${typeof api.clearReminderHistory}:${typeof api.undoClearReminderHistory}:${typeof api.clearKeptUndos}`,
+        `${api.reviewLogUndo === null}:${api.reminderHistoryUndo === null}:${typeof api.clearReviewLog}:${typeof api.clearReminderHistory}:${typeof api.clearKeptUndos}`,
       );
     }
 
     const html = renderToStaticMarkup(React.createElement(Probe));
-    expect(html).toContain("true:true:function:function:function:function:function");
+    expect(html).toContain("true:true:function:function:function");
     const api = captured.api;
-    if (!api) throw new Error("hook did not render");
+    const slots = captured.slots;
+    if (!api || !slots) throw new Error("hook did not render");
 
     // Nothing to undo before a clear. Cancel keeps all entries and writes nothing.
-    expect(api.undoClearReviewLog()).toBe(false);
-    expect(api.undoClearReminderHistory()).toBe(false);
-    expect(api.undoClearFocusHistory()).toBe(false);
+    expect(slots.undoWithReason("reviewLog")).toEqual({ undone: false, reason: "missing" });
+    expect(slots.undoWithReason("reminderHistory")).toEqual({ undone: false, reason: "missing" });
+    expect(slots.undoWithReason("focusHistory")).toEqual({ undone: false, reason: "missing" });
     api.clearReviewLog(false);
     expect(reviewEntries).toHaveLength(2);
     api.clearReminderHistory(false);
@@ -109,18 +118,18 @@ describe("useKeptClearUndos hook", () => {
 
     api.clearReviewLog(true);
     expect(reviewEntries).toEqual([]);
-    expect(api.undoClearReviewLog()).toBe(true);
+    expect(slots.undoWithReason("reviewLog")).toEqual({ undone: true });
     expect(reviewEntries.map((entry) => entry.id)).toEqual(["move-2", "move-1"]);
 
     api.clearReminderHistory(true);
     expect(reminderEntries).toEqual([]);
-    expect(api.undoClearReminderHistory()).toBe(true);
+    expect(slots.undoWithReason("reminderHistory")).toEqual({ undone: true });
     expect(reminderEntries.map((entry) => entry.itemId)).toEqual(["card-2", "card-1"]);
 
     const focusSnapshot = focusEntries;
     focusEntries = [];
     expect(api.recordFocusHistoryClear(focusSnapshot)).toBe(true);
-    expect(api.undoClearFocusHistory()).toBe(true);
+    expect(slots.undoWithReason("focusHistory")).toEqual({ undone: true });
     expect(focusEntries.map((entry) => entry.id)).toEqual(["focus-1", "focus-2"]);
 
     api.clearKeptUndos();
