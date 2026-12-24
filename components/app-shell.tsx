@@ -17,6 +17,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { BackupControls } from "@/components/backup-controls";
+import { CardDeepLinkOpener } from "@/components/card-deep-link";
+import { DueReminderRunner } from "@/components/due-reminder-runner";
 import { Logo, LogoMark } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
@@ -117,6 +119,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-dvh">
+      <CardDeepLinkOpener />
+      <DueReminderRunner />
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[200] focus:rounded-full focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-bold focus:text-accent-ink"

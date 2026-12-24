@@ -375,8 +375,8 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     if (current.notify) {
       commit({ ...current, notify: false });
       toast({
-        title: "Timer notifications off",
-        description: "The in-app reminder still shows when a timer ends.",
+        title: "Reminders off",
+        description: "Timed card notifications and the timer alert are off. The in-app focus reminder still shows.",
         tone: "default",
       });
       return;
@@ -386,8 +386,8 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     if (decision.notify) {
       commit({ ...current, notify: true });
       toast({
-        title: "Timer notifications on",
-        description: "Daystack will alert you when a focus timer ends.",
+        title: "Reminders on",
+        description: "Daystack will alert you when a timed card is due or a focus timer ends while the app is open.",
         tone: "success",
       });
       return;
@@ -402,8 +402,8 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
         if (result === "granted") {
           commit({ ...stateRef.current, notify: true });
           toast({
-            title: "Timer notifications on",
-            description: "Daystack will alert you when a focus timer ends.",
+            title: "Reminders on",
+            description: "Daystack will alert you when a timed card is due or a focus timer ends while the app is open.",
             tone: "success",
           });
         } else if (result === "denied") {
@@ -415,7 +415,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
         } else {
           toast({
             title: "Notification prompt dismissed",
-            description: "Turn the switch on again and choose Allow to get timer alerts. The in-app reminder still shows.",
+            description: "Turn the switch on again and choose Allow to get due-time and timer alerts. The in-app reminder still shows.",
             tone: "default",
           });
         }
@@ -433,7 +433,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
       description:
         permission === "denied"
           ? "Allow notifications for this site in your browser settings, or keep the in-app reminder."
-          : "This browser does not offer timer notifications. The in-app reminder still shows.",
+          : "This browser does not offer notifications. The in-app reminder still shows.",
       tone: "danger",
     });
   }, [commit, toast]);

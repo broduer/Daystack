@@ -41,24 +41,37 @@ function FieldError({ id, message }: { id: string; message?: string }) {
   );
 }
 
-/** Edit button and sheet shared by card surfaces. */
+/** Edit button shared by card surfaces. */
 export function CardEditButton({ item, className }: { item: Item; className?: string }) {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={() => setOpen(true)}
+        aria-label={`Edit ${item.title}`}
+        title="Edit card"
+        className={cn("h-11 w-11 shrink-0 px-0", className)}
+      >
+        <Pencil className="h-4 w-4" strokeWidth={1.9} />
+      </Button>
+      {open ? <CardEditDialog item={item} onClose={() => setOpen(false)} /> : null}
+    </>
+  );
+}
+
+/** Edit sheet shared by card surfaces and by deep links that open one card. */
+export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => void }) {
   const { updateItem, restoreItem } = useApp();
   const { toast } = useToast();
-  const [open, setOpen] = React.useState(false);
   const [input, setInput] = React.useState<CardEditInput>(() => cardEditInputFromItem(item));
   const [errors, setErrors] = React.useState<CardEditErrors>({});
   const idPrefix = `card-edit-${React.useId().replace(/:/g, "")}`;
   const formId = `${idPrefix}-form`;
   const repeatPreview = previewCardRepeat(item, input, new Date());
-
-  const openSheet = () => {
-    setInput(cardEditInputFromItem(item));
-    setErrors({});
-    setOpen(true);
-  };
-
-  const closeSheet = () => setOpen(false);
+  const closeSheet = onClose;
 
   const setField = <K extends keyof CardEditInput>(key: K, value: CardEditInput[K]) => {
     setInput((current) => ({ ...current, [key]: value }));
@@ -113,7 +126,7 @@ export function CardEditButton({ item, className }: { item: Item; className?: st
       return;
     }
     const saved = result.item;
-    setOpen(false);
+    onClose();
     toast({
       title: "Card saved",
       description: `“${saved.title}” is updated.`,
@@ -133,22 +146,9 @@ export function CardEditButton({ item, className }: { item: Item; className?: st
   };
 
   return (
-    <>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        onClick={openSheet}
-        aria-label={`Edit ${item.title}`}
-        title="Edit card"
-        className={cn("h-11 w-11 shrink-0 px-0", className)}
-      >
-        <Pencil className="h-4 w-4" strokeWidth={1.9} />
-      </Button>
-      {open ? (
-        <Modal
-          open={open}
-          onClose={closeSheet}
+    <Modal
+      open
+      onClose={closeSheet}
           title="Edit card"
           description="Change the details on this card. The stack updates right away."
           footer={
@@ -359,9 +359,7 @@ export function CardEditButton({ item, className }: { item: Item; className?: st
               Amount and expiry are optional. Leave the due date blank to clear it. Changing repeat moves an overdue
               due date, or fills a missing due date, with the next repeat date.
             </p>
-          </form>
-        </Modal>
-      ) : null}
-    </>
+      </form>
+    </Modal>
   );
 }

@@ -33,9 +33,9 @@ function NotifyToggle({ notify, onToggle }: { notify: boolean; onToggle: () => v
       type="button"
       role="switch"
       aria-checked={notify}
-      aria-label="Notify when focus timer ends"
+      aria-label="Notify for due times and timer ends"
       onClick={onToggle}
-      title={notify ? "Timer alert is on" : "Turn on a timer alert"}
+      title={notify ? "Due-time and timer alerts are on" : "Turn on due-time and timer alerts"}
       className={cn(
         "inline-flex h-9 items-center gap-2 rounded-full border px-3 text-[11px] font-semibold transition",
         notify
@@ -58,7 +58,7 @@ function NotifyToggle({ notify, onToggle }: { notify: boolean; onToggle: () => v
         />
       </span>
       <Bell className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-      {notify ? "Timer alert on" : "Notify when time is up"}
+      {notify ? "Alerts on" : "Notify for due times"}
     </button>
   );
 }

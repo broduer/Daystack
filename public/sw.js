@@ -1,5 +1,5 @@
 /* Daystack service worker: offline app shell for the web/PWA build. */
-const CACHE_NAME = "daystack-shell-v11";
+const CACHE_NAME = "daystack-shell-v12";
 const SHARE_CACHE = "daystack-share-v1";
 const SHARE_META_KEY = "/__daystack-share-meta__";
 const SHARE_IMAGE_KEY = "/__daystack-share-image__";
@@ -192,6 +192,39 @@ async function handleShareTarget(request) {
   const destination = stored ? "/dump?shared=1" : "/dump?shareError=read";
   return Response.redirect(new URL(destination, self.location.origin).href, 303);
 }
+
+self.addEventListener("notificationclick", (event) => {
+  const data = event.notification.data || {};
+  if (!data || data.type !== "daystack-due-reminder") return;
+  event.notification.close();
+  const itemId = typeof data.itemId === "string" ? data.itemId : "";
+  const targetUrl = typeof data.url === "string" && data.url.startsWith("/") ? data.url : "/";
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const matching = windows.filter((client) => {
+        try {
+          return new URL(client.url).origin === self.location.origin;
+        } catch {
+          return false;
+        }
+      });
+      if (matching.length > 0) {
+        const client = matching.find((entry) => entry.focused) ?? matching[0];
+        try {
+          await client.focus();
+        } catch {
+          // The window may already be closing; the message below is best-effort.
+        }
+        if ("postMessage" in client) {
+          client.postMessage({ type: "daystack:open-card", itemId });
+        }
+        return;
+      }
+      await self.clients.openWindow(targetUrl);
+    })(),
+  );
+});
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;
