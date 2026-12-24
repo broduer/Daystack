@@ -53,6 +53,7 @@ import {
 import { emptyReset, serializePersisted, STORAGE_KEY } from "../lib/storage";
 import type { LocalBackupState } from "../lib/backup-restore";
 import type { Item } from "../lib/types";
+import { buildKeptUndoScenario } from "./helpers/kept-undo-scenarios";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -573,6 +574,100 @@ describe("Shared kept notices everywhere", () => {
     expect(noticeNodes(session.container)).toHaveLength(0);
     expect(session.container.querySelector("[data-kept-undo-notices]")).toBeNull();
     expect(document.body.textContent).toContain("Move log restored");
+  });
+
+  it("shows a restore notice with time left and Undo from the notice restores the backup", async () => {
+    const scenario = buildKeptUndoScenario("restore", new Date());
+    for (const [key, value] of Object.entries(scenario.storage)) {
+      window.localStorage.setItem(key, value);
+    }
+
+    const session = await mountApp({ notices: true });
+    const notices = noticeNodes(session.container);
+    expect(notices).toHaveLength(1);
+    const notice = notices[0]!;
+    expect(notice.textContent).toContain(
+      "Restore backup (1 card) is kept for Undo for 24 hours.",
+    );
+    expect(notice.textContent).toContain("23h left");
+    expect(notice.querySelector("[data-kept-undo-time-left]")?.textContent).toBe("23h left");
+
+    await React.act(async () => {
+      buttonByText("Undo restore", notice).click();
+    });
+    expect(readStoredItems().map((item) => item.id)).toEqual(["restored-card"]);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.restore)).toBeNull();
+    expect(noticeNodes(session.container)).toHaveLength(0);
+    expect(document.body.textContent).toContain("Restore undone");
+  });
+
+  it("shows a shopping-trip notice with time left and Undo from the notice restores stock", async () => {
+    const scenario = buildKeptUndoScenario("shoppingTrip", new Date());
+    for (const [key, value] of Object.entries(scenario.storage)) {
+      window.localStorage.setItem(key, value);
+    }
+
+    const session = await mountApp({ notices: true });
+    const notices = noticeNodes(session.container);
+    expect(notices).toHaveLength(1);
+    const notice = notices[0]!;
+    expect(notice.textContent).toContain(
+      "Shopping trip (1 row) is kept for Undo for 24 hours.",
+    );
+    expect(notice.textContent).toContain("23h left");
+    expect(notice.querySelector("[data-kept-undo-time-left]")?.textContent).toBe("23h left");
+
+    await React.act(async () => {
+      buttonByText("Undo trip", notice).click();
+    });
+    expect(readStoredItems().find((item) => item.id === "pasta")?.quantity).toBe(0);
+    expect(window.localStorage.getItem(SHOPPING_TRIP_SUMMARY_STORAGE_KEY)).toBeNull();
+    expect(noticeNodes(session.container)).toHaveLength(0);
+    expect(document.body.textContent).toContain("Shopping trip undone");
+  });
+
+  it("removes restore and shopping-trip notices at their 24-hour expiry", async () => {
+    vi.useFakeTimers();
+    const base = new Date(2026, 11, 24, 12, 0, 0).getTime();
+    vi.setSystemTime(base);
+    try {
+      const restore = buildKeptUndoScenario("restore", new Date(base));
+      const trip = buildKeptUndoScenario("shoppingTrip", new Date(base));
+      const nearExpiry = new Date(base - (DAY - 1000)).toISOString();
+      for (const [key, value] of Object.entries(restore.storage)) {
+        window.localStorage.setItem(key, value);
+      }
+      const restoreFile = JSON.parse(
+        restore.storage[restore.copyKey],
+      ) as { savedAt: string };
+      restoreFile.savedAt = nearExpiry;
+      window.localStorage.setItem(restore.copyKey, JSON.stringify(restoreFile));
+      const tripFile = JSON.parse(trip.storage[trip.copyKey]) as {
+        completedAt: string;
+      };
+      tripFile.completedAt = nearExpiry;
+      window.localStorage.setItem(trip.copyKey, JSON.stringify(tripFile));
+
+      const session = await mountApp({ notices: true });
+      expect(noticeNodes(session.container)).toHaveLength(2);
+      expect(session.container.textContent).toContain("Restore backup (1 card)");
+      expect(session.container.textContent).toContain("Shopping trip (1 row)");
+      expect(window.localStorage.getItem(restore.copyKey)).not.toBeNull();
+      expect(window.localStorage.getItem(trip.copyKey)).not.toBeNull();
+
+      vi.setSystemTime(base + 2000);
+      await React.act(async () => {
+        vi.advanceTimersByTime(2000);
+      });
+
+      expect(noticeNodes(session.container)).toHaveLength(0);
+      expect(session.container.textContent).not.toContain("Restore backup (1 card)");
+      expect(session.container.textContent).not.toContain("Shopping trip (1 row)");
+      expect(window.localStorage.getItem(restore.copyKey)).toBeNull();
+      expect(window.localStorage.getItem(trip.copyKey)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows one notice per copy in two open screens and Undo clears both screens", async () => {

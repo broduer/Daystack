@@ -1,0 +1,713 @@
+import type { LocalBackupState } from "../../lib/backup-restore";
+import { addDays, toDateInputValue } from "../../lib/dates";
+import {
+  FOCUS_LOG_STORAGE_KEY,
+  serializeFocusLog,
+} from "../../lib/focus-log";
+import {
+  createFocusClearUndoRecord,
+  focusClearUndoStore,
+} from "../../lib/focus-clear-undo";
+import {
+  bulkCardsUndoStore,
+  cardCompleteUndoStore,
+  cardEditUndoStore,
+  cardSplitUndoStore,
+  createBulkCardsUndoRecord,
+  createCardCompleteUndoRecord,
+  createCardEditUndoRecord,
+  createCardSplitUndoRecord,
+  createDeletedItemUndoRecord,
+  createPantryAddUndoRecord,
+  createRepeatUndoRecord,
+  createRestockUndoRecord,
+  createReviewBulkMoveUndoRecord,
+  createShoppingRowUndoRecord,
+  deletedItemUndoStore,
+  pantryAddUndoStore,
+  repeatUndoStore,
+  restockUndoStore,
+  reviewBulkMoveUndoStore,
+  shoppingRowUndoStore,
+} from "../../lib/kept-action-undo";
+import { KEPT_UNDO_KEYS, type KeptUndoKeyName } from "../../lib/kept-undo-keys";
+import {
+  addRestockPurchase,
+  buildRestockPurchase,
+  emptyRestockState,
+  type ShoppingItem,
+} from "../../lib/pantry";
+import {
+  completeShoppingTrip,
+  type PantryDataState,
+} from "../../lib/pantry-actions";
+import {
+  pantrySectionStorageKey,
+  serializePantrySection,
+  type PantryStoredSections,
+} from "../../lib/pantry-store";
+import {
+  createReminderClearUndoRecord,
+  reminderClearUndoStore,
+} from "../../lib/reminder-clear-undo";
+import {
+  REMINDER_HISTORY_STORAGE_KEY,
+  reminderOccurrenceId,
+  serializeReminderHistory,
+  type ReminderHistoryEntry,
+} from "../../lib/reminder-history";
+import {
+  createRestoreUndoRecord,
+  serializeRestoreUndo,
+} from "../../lib/restore-undo";
+import {
+  createReviewClearUndoRecord,
+  reviewClearUndoStore,
+} from "../../lib/review-clear-undo";
+import {
+  REVIEW_MOVE_LOG_STORAGE_KEY,
+  serializeReviewMoveLog,
+  type ReviewMoveLogEntry,
+} from "../../lib/review-log";
+import { emptyShoppingState } from "../../lib/shopping";
+import {
+  serializeShoppingTripSummary,
+  type ShoppingTripSummaryRecord,
+} from "../../lib/shopping-trip";
+import { emptyReset, serializePersisted, STORAGE_KEY } from "../../lib/storage";
+import type { Item } from "../../lib/types";
+
+export type KeptUndoKind = KeptUndoKeyName;
+
+export const ALL_KEPT_UNDO_KINDS: readonly KeptUndoKind[] = [
+  "deletedItem",
+  "restock",
+  "shoppingRow",
+  "cardEdit",
+  "repeat",
+  "cardComplete",
+  "cardSplit",
+  "pantryAdd",
+  "bulkCards",
+  "reviewBulkMove",
+  "reviewLog",
+  "reminderHistory",
+  "focusHistory",
+  "restore",
+  "shoppingTrip",
+] as const;
+
+export interface KeptUndoScenario {
+  id: KeptUndoKind;
+  /** Every localStorage entry seeded before the page or app mounts. */
+  storage: Record<string, string>;
+  /** Storage key that holds this kept copy. */
+  copyKey: string;
+  noticeMessage: string;
+  noticeAction: string;
+  recoveryLabel: string;
+  recoveryRestores: string;
+}
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+
+export function makeScenarioItem(now: Date, overrides: Partial<Item> = {}): Item {
+  return {
+    id: "milk",
+    title: "Milk",
+    category: "Food",
+    nextAction: "Use it.",
+    dueAt: null,
+    dueTime: null,
+    expiresAt: new Date(now.getTime() + 5 * DAY).toISOString(),
+    amount: null,
+    effortMins: 5,
+    locationHint: "Fridge",
+    repeatCycle: "none",
+    repeatPaused: false,
+    repeatPausedBy: null,
+    repeatPausedUntil: null,
+    quantity: 1,
+    status: "open",
+    source: "manual",
+    confidence: 1,
+    createdAt: new Date(now.getTime() - DAY).toISOString(),
+    completedAt: null,
+    snoozedUntil: null,
+    unit: "L",
+    lowStockThreshold: 1,
+    estimatedValue: null,
+    firstStepOf: null,
+    ...overrides,
+  };
+}
+
+function emptySections(): PantryStoredSections {
+  return {
+    itemHistory: [],
+    restockState: emptyRestockState(),
+    shoppingState: emptyShoppingState(),
+  };
+}
+
+function baseStorage(
+  now: Date,
+  items: Item[],
+  sections: PantryStoredSections = emptySections(),
+  extra: Record<string, string> = {},
+): Record<string, string> {
+  return {
+    [STORAGE_KEY]: serializePersisted({ items, reset: emptyReset(now) }),
+    [pantrySectionStorageKey("itemHistory")]: serializePantrySection(
+      "itemHistory",
+      sections.itemHistory,
+    ),
+    [pantrySectionStorageKey("restockState")]: serializePantrySection(
+      "restockState",
+      sections.restockState,
+    ),
+    [pantrySectionStorageKey("shoppingState")]: serializePantrySection(
+      "shoppingState",
+      sections.shoppingState,
+    ),
+    [REVIEW_MOVE_LOG_STORAGE_KEY]: serializeReviewMoveLog([]),
+    [REMINDER_HISTORY_STORAGE_KEY]: serializeReminderHistory([]),
+    [FOCUS_LOG_STORAGE_KEY]: serializeFocusLog([]),
+    ...extra,
+  };
+}
+
+const EMPTY_BACKUP_SECTIONS: LocalBackupState = {
+  focusHistory: [],
+  savedSearches: [],
+  itemHistory: [],
+  reminderHistory: [],
+  restockState: emptyRestockState(),
+  shoppingState: emptyShoppingState(),
+  reviewMoveLog: [],
+  focusGoalMinutes: 30,
+  heatmapRange: 30,
+  calendarReminderMinutes: 60,
+};
+
+function reviewMove(now: Date): ReviewMoveLogEntry {
+  return {
+    id: "move-1",
+    movedAt: new Date(now.getTime() - DAY).toISOString(),
+    itemId: "card-1",
+    itemTitle: "Card 1",
+    fromDate: "2026-12-20",
+    toDate: "2026-12-23",
+  };
+}
+
+function reminderEntry(index: number, now: Date): ReminderHistoryEntry {
+  const dueAt = new Date(now.getTime() + 3 * HOUR).toISOString();
+  return {
+    id: reminderOccurrenceId(`card-${index}`, dueAt),
+    itemId: `card-${index}`,
+    itemTitle: `Card ${index}`,
+    dueAt,
+    outcome: "shown",
+    snoozedTo: null,
+    occurredAt: new Date(now.getTime() - 30 * 60 * 1000).toISOString(),
+  };
+}
+
+/** One valid active kept copy and matching live state for every slot kind. */
+export function buildKeptUndoScenario(
+  id: KeptUndoKind,
+  now: Date = new Date(),
+): KeptUndoScenario {
+  const savedAt = new Date(now.getTime() - HOUR);
+  const milk = makeScenarioItem(now);
+  const copyKey = KEPT_UNDO_KEYS[id];
+
+  switch (id) {
+    case "deletedItem":
+      return {
+        id,
+        storage: {
+          ...baseStorage(now, []),
+          [copyKey]: deletedItemUndoStore.serialize(
+            createDeletedItemUndoRecord(
+              { item: milk, index: 0, historyEntryId: null, restockPurchases: [] },
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Deleted “Milk” is kept for Undo for 24 hours.",
+        noticeAction: "Undo delete",
+        recoveryLabel: "Deleted Pantry item",
+        recoveryRestores: "Deleted Pantry item “Milk” and its stock",
+      };
+
+    case "restock": {
+      const target = makeScenarioItem(now, { quantity: 1, lowStockThreshold: 2 });
+      const purchase = buildRestockPurchase(
+        target,
+        now,
+        "buy-milk",
+        toDateInputValue(addDays(now, 7)),
+      );
+      if (!purchase) throw new Error("restock purchase fixture failed");
+      const restockState = addRestockPurchase(emptyRestockState(), purchase);
+      return {
+        id,
+        storage: {
+          ...baseStorage(now, [target], { ...emptySections(), restockState }),
+          [copyKey]: restockUndoStore.serialize(
+            createRestockUndoRecord(
+              { kind: "buy", purchaseId: purchase.id, itemId: target.id },
+              target.title,
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Restock change for “Milk” is kept for Undo for 24 hours.",
+        noticeAction: "Undo change",
+        recoveryLabel: "Restock change",
+        recoveryRestores: "Restock purchase for “Milk” on the shopping list",
+      };
+    }
+
+    case "shoppingRow": {
+      const target = makeScenarioItem(now, { expiresAt: null });
+      const row = {
+        quantity: target.quantity,
+        expiresAt: null,
+        gotAt: new Date(now.getTime() - 30 * 60 * 1000).toISOString(),
+      };
+      return {
+        id,
+        storage: {
+          ...baseStorage(now, [target], {
+            ...emptySections(),
+            shoppingState: { rows: { [target.id]: row } },
+          }),
+          [copyKey]: shoppingRowUndoStore.serialize(
+            createShoppingRowUndoRecord(
+              {
+                kind: "got",
+                token: { itemId: target.id, previous: null },
+                after: {
+                  row,
+                  itemQuantity: target.quantity,
+                  itemExpiresAt: target.expiresAt,
+                },
+              },
+              target.title,
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Shopping row change for “Milk” is kept for Undo for 24 hours.",
+        noticeAction: "Undo change",
+        recoveryLabel: "Shopping row change",
+        recoveryRestores: "Shopping row “Milk” removed by Got it",
+      };
+    }
+
+    case "cardEdit": {
+      const after = { ...milk, title: "Oat milk" };
+      return {
+        id,
+        storage: {
+          ...baseStorage(now, [after]),
+          [copyKey]: cardEditUndoStore.serialize(
+            createCardEditUndoRecord(
+              { itemId: milk.id, previous: milk, after, historyEntryIds: [] },
+              after.title,
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Card edit to “Oat milk” is kept for Undo for 24 hours.",
+        noticeAction: "Undo edit",
+        recoveryLabel: "Card edit",
+        recoveryRestores: "Card details for “Oat milk” from before the edit",
+      };
+    }
+
+    case "repeat": {
+      const previous = { ...milk, repeatCycle: "weekly" as const };
+      const after = {
+        ...previous,
+        repeatPaused: true,
+        repeatPausedBy: "you",
+      };
+      return {
+        id,
+        storage: {
+          ...baseStorage(now, [after]),
+          [copyKey]: repeatUndoStore.serialize(
+            createRepeatUndoRecord(
+              { kind: "pause", previous, after, historyEntryIds: [] },
+              previous.title,
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Repeat change for “Milk” is kept for Undo for 24 hours.",
+        noticeAction: "Undo repeat",
+        recoveryLabel: "Repeat change",
+        recoveryRestores: "Repeat schedule for “Milk” from before pausing the repeat",
+      };
+    }
+
+    case "cardComplete": {
+      const completed = {
+        ...milk,
+        status: "done" as const,
+        completedAt: new Date(now.getTime() - 30 * 60 * 1000).toISOString(),
+      };
+      return {
+        id,
+        storage: {
+          ...baseStorage(now, [completed]),
+          [copyKey]: cardCompleteUndoStore.serialize(
+            createCardCompleteUndoRecord(
+              {
+                completedItem: completed,
+                spawnedItem: null,
+                historyEntryId: null,
+                spawnedHistoryEntryId: null,
+              },
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Completed “Milk” is kept for Undo for 24 hours.",
+        noticeAction: "Undo complete",
+        recoveryLabel: "Completed card",
+        recoveryRestores: "Completed card “Milk”",
+      };
+    }
+
+    case "cardSplit": {
+      const originalAfter = { ...milk, effortMins: 3 };
+      const firstStep = {
+        ...milk,
+        id: "first-1",
+        title: "Start: Milk",
+        effortMins: 2,
+        firstStepOf: milk.id,
+      };
+      return {
+        id,
+        storage: {
+          ...baseStorage(now, [originalAfter, firstStep]),
+          [copyKey]: cardSplitUndoStore.serialize(
+            createCardSplitUndoRecord(
+              {
+                originalId: milk.id,
+                firstStepId: firstStep.id,
+                previousEffort: milk.effortMins,
+                historyEntryId: null,
+                originalAfter,
+                firstStep,
+              },
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Split “Milk” is kept for Undo for 24 hours.",
+        noticeAction: "Undo split",
+        recoveryLabel: "Split card",
+        recoveryRestores: "Card “Milk” and its 2-minute first step",
+      };
+    }
+
+    case "pantryAdd": {
+      const quantityAfter = 2;
+      const target = { ...milk, quantity: quantityAfter };
+      return {
+        id,
+        storage: {
+          ...baseStorage(now, [target]),
+          [copyKey]: pantryAddUndoStore.serialize(
+            createPantryAddUndoRecord(
+              {
+                itemId: target.id,
+                rowBefore: null,
+                rowAfter: null,
+                quantityBefore: 1,
+                quantityAfter,
+                expiresAtAfter: target.expiresAt,
+                historyEntryId: "hist-add",
+                removedPurchases: [],
+              },
+              target.title,
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Add to Pantry for “Milk” is kept for Undo for 24 hours.",
+        noticeAction: "Undo add",
+        recoveryLabel: "Pantry add",
+        recoveryRestores:
+          "Pantry stock and shopping row for “Milk” from before Add to Pantry",
+      };
+    }
+
+    case "bulkCards": {
+      const completedAt = new Date(now.getTime() - 30 * 60 * 1000).toISOString();
+      const milkDone = { ...milk, status: "done" as const, completedAt };
+      const eggsDone = {
+        ...milk,
+        id: "eggs",
+        title: "Eggs",
+        unit: null,
+        quantity: 6,
+        status: "done" as const,
+        completedAt,
+      };
+      const emptyEntry = {
+        spawnedItem: null,
+        historyEntryId: null,
+        spawnedHistoryEntryId: null,
+      };
+      return {
+        id,
+        storage: {
+          ...baseStorage(now, [milkDone, eggsDone]),
+          [copyKey]: bulkCardsUndoStore.serialize(
+            createBulkCardsUndoRecord(
+              {
+                kind: "close",
+                entries: [
+                  { ...emptyEntry, completedItem: milkDone },
+                  { ...emptyEntry, completedItem: eggsDone },
+                ],
+              },
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Bulk change (2 closed cards) is kept for Undo for 24 hours.",
+        noticeAction: "Undo bulk change",
+        recoveryLabel: "Bulk close (2 cards)",
+        recoveryRestores: "2 closed cards and their repeat copies",
+      };
+    }
+
+    case "reviewBulkMove": {
+      const oldDue = new Date(now.getTime() - 2 * DAY).toISOString();
+      const movedDue = new Date(now.getTime() + HOUR).toISOString();
+      const milkMoved = { ...milk, dueAt: movedDue };
+      const eggsMoved = {
+        ...milk,
+        id: "eggs",
+        title: "Eggs",
+        unit: null,
+        quantity: 6,
+        dueAt: movedDue,
+      };
+      return {
+        id,
+        storage: {
+          ...baseStorage(now, [milkMoved, eggsMoved]),
+          [copyKey]: reviewBulkMoveUndoStore.serialize(
+            createReviewBulkMoveUndoRecord(
+              {
+                entries: [
+                  {
+                    id: milk.id,
+                    before: { dueAt: oldDue, expiresAt: milk.expiresAt },
+                    after: milkMoved,
+                  },
+                  {
+                    id: eggsMoved.id,
+                    before: { dueAt: oldDue, expiresAt: eggsMoved.expiresAt },
+                    after: eggsMoved,
+                  },
+                ],
+              },
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Bulk change (2 moved cards) is kept for Undo for 24 hours.",
+        noticeAction: "Undo bulk move",
+        recoveryLabel: "Bulk move (2 cards)",
+        recoveryRestores: "2 cards back on their old days",
+      };
+    }
+
+    case "reviewLog":
+      return {
+        id,
+        storage: {
+          ...baseStorage(now, []),
+          [copyKey]: reviewClearUndoStore.serialize(
+            createReviewClearUndoRecord([reviewMove(now)], savedAt),
+          ),
+        },
+        copyKey,
+        noticeMessage: "1 cleared move is kept for Undo for 24 hours.",
+        noticeAction: "Undo clear",
+        recoveryLabel: "Review move log clear",
+        recoveryRestores: "1 cleared move in the Week review move log",
+      };
+
+    case "reminderHistory":
+      return {
+        id,
+        storage: {
+          ...baseStorage(now, []),
+          [copyKey]: reminderClearUndoStore.serialize(
+            createReminderClearUndoRecord(
+              [reminderEntry(1, now), reminderEntry(2, now)],
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "2 cleared reminders are kept for Undo for 24 hours.",
+        noticeAction: "Undo clear",
+        recoveryLabel: "Reminder history clear",
+        recoveryRestores: "2 cleared reminders in reminder history",
+      };
+
+    case "focusHistory":
+      return {
+        id,
+        storage: {
+          ...baseStorage(now, []),
+          [copyKey]: focusClearUndoStore.serialize(
+            createFocusClearUndoRecord(
+              [
+                {
+                  id: "f-1",
+                  itemId: "card-1",
+                  itemTitle: "Card 1",
+                  minutes: 25,
+                  finishedAt: new Date(now.getTime() - 2 * HOUR).toISOString(),
+                },
+                {
+                  id: "f-2",
+                  itemId: "card-2",
+                  itemTitle: "Card 2",
+                  minutes: 25,
+                  finishedAt: new Date(now.getTime() - HOUR).toISOString(),
+                },
+              ],
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "2 cleared sessions are kept for Undo for 24 hours.",
+        noticeAction: "Undo clear",
+        recoveryLabel: "Focus history clear",
+        recoveryRestores: "2 cleared focus sessions",
+      };
+
+    case "restore": {
+      const restored = makeScenarioItem(now, {
+        id: "restored-card",
+        title: "Restored card",
+        nextAction: "Back again.",
+      });
+      const current = makeScenarioItem(now, {
+        id: "current-card",
+        title: "Current card",
+        nextAction: "Stay here.",
+      });
+      return {
+        id,
+        storage: {
+          ...baseStorage(now, [current]),
+          [copyKey]: serializeRestoreUndo(
+            createRestoreUndoRecord(
+              { items: [restored], reset: emptyReset(savedAt) },
+              EMPTY_BACKUP_SECTIONS,
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Restore backup (1 card) is kept for Undo for 24 hours.",
+        noticeAction: "Undo restore",
+        recoveryLabel: "Restore undo",
+        recoveryRestores:
+          "Cards, Sunday Reset checklist, and saved sections from before the last restore",
+      };
+    }
+
+    case "shoppingTrip": {
+      const pasta = makeScenarioItem(now, {
+        id: "pasta",
+        title: "Pasta",
+        nextAction: "Cook it.",
+        locationHint: "Cupboard",
+        quantity: 0,
+        unit: "box",
+        lowStockThreshold: 2,
+      });
+      const row: ShoppingItem = {
+        key: pasta.id,
+        title: pasta.title,
+        quantity: pasta.quantity,
+        unit: pasta.unit ?? null,
+        group: "low",
+        reasons: ["Low stock"],
+      };
+      const data: PantryDataState = {
+        items: [pasta],
+        restockState: emptyRestockState(),
+        itemHistory: [],
+        shoppingState: emptyShoppingState(),
+      };
+      let nextId = 0;
+      const outcome = completeShoppingTrip(
+        data,
+        [
+          {
+            entry: row,
+            newExpiry: toDateInputValue(addDays(now, 7)),
+            quantity: 2,
+          },
+        ],
+        now,
+        () => `trip-${++nextId}`,
+      );
+      if (!outcome) throw new Error("shopping trip fixture failed");
+      const summary: ShoppingTripSummaryRecord = {
+        summary: outcome.result,
+        completedAt: savedAt.toISOString(),
+      };
+      return {
+        id,
+        storage: {
+          ...baseStorage(now, outcome.data.items, {
+            itemHistory: outcome.data.itemHistory,
+            restockState: outcome.data.restockState,
+            shoppingState: outcome.data.shoppingState,
+          }),
+          [copyKey]: serializeShoppingTripSummary(summary),
+        },
+        copyKey,
+        noticeMessage: "Shopping trip (1 row) is kept for Undo for 24 hours.",
+        noticeAction: "Undo trip",
+        recoveryLabel: "Shopping trip",
+        recoveryRestores: "Rows and stock from the last completed shopping trip",
+      };
+    }
+  }
+}
+
+export function buildAllKeptUndoScenarios(now: Date = new Date()): KeptUndoScenario[] {
+  return ALL_KEPT_UNDO_KINDS.map((id) => buildKeptUndoScenario(id, now));
+}

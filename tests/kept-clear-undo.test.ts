@@ -194,7 +194,7 @@ describe("kept Undo for clears", () => {
           entries: [],
           keptUndo: { count: 2, clearedAt: NOW.toISOString(), expiresAt: NOW.getTime() + KEPT_UNDO_TTL_MS },
           onClear: () => undefined,
-          onUndoClear: () => true,
+          onUndoClear: () => ({ undone: true }),
         }),
       ),
     );

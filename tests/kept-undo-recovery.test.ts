@@ -431,15 +431,21 @@ describe("kept Undo recovery catalog", () => {
       expect(entry.copy.success.title.length).toBeGreaterThan(0);
       expect(entry.copy.success.description.length).toBeGreaterThan(0);
     }
-    // Every slot row carries shared notice metadata; extra copies have no notice.
+    // Every copy, including restore and shopping-trip copies, has shared notice metadata.
     for (const slot of KEPT_UNDO_SLOTS) {
-      expect(byId.get(slot.id)?.copy.notice?.message.length).toBeGreaterThan(0);
-      expect(byId.get(slot.id)?.copy.notice?.actionLabel.length).toBeGreaterThan(0);
+      expect(byId.get(slot.id)?.copy.notice.message.length).toBeGreaterThan(0);
+      expect(byId.get(slot.id)?.copy.notice.actionLabel.length).toBeGreaterThan(0);
     }
-    expect(byId.get("restore")?.copy.notice).toBeUndefined();
-    expect(byId.get("shoppingTrip")?.copy.notice).toBeUndefined();
+    expect(byId.get("restore")?.copy.notice).toEqual({
+      message: "Restore backup (0 cards) is kept for Undo for 24 hours.",
+      actionLabel: "Undo restore",
+    });
+    expect(byId.get("shoppingTrip")?.copy.notice).toEqual({
+      message: "Shopping trip (1 row) is kept for Undo for 24 hours.",
+      actionLabel: "Undo trip",
+    });
     expect(byId.get("cardEdit")?.copy.command).toBe("Card edit to “Oat milk”");
-    expect(byId.get("cardEdit")?.copy.notice?.message).toBe(
+    expect(byId.get("cardEdit")?.copy.notice.message).toBe(
       "Card edit to “Oat milk” is kept for Undo for 24 hours.",
     );
     expect(byId.get("bulkCards")?.copy.failureTitle).toBe("Could not undo bulk change");
