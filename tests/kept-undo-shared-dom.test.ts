@@ -818,3 +818,29 @@ describe("One Undo command for the newest kept copy", () => {
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardEdit)).not.toBeNull();
   });
 });
+
+describe("shared kept notice time left for a fresh copy", () => {
+  it("shows 24h left when a copy is created after the notices first mounted", async () => {
+    vi.useFakeTimers();
+    const base = new Date(2026, 11, 24, 12, 0, 0).getTime();
+    vi.setSystemTime(base);
+    try {
+      seedItems([makeItem({ id: "eggs", title: "Eggs" })], new Date(base));
+      const session = await mountApp({ notices: true });
+      expect(noticeNodes(session.container)).toHaveLength(0);
+
+      vi.setSystemTime(base + 5_000);
+      await React.act(async () => {
+        session.app.deleteItem("eggs");
+      });
+
+      const notice = noticeNodes(session.container)[0];
+      expect(notice).toBeDefined();
+      const timeLeft = notice!.querySelector("[data-kept-undo-time-left]")?.textContent;
+      expect(timeLeft).toBe("24h left");
+      expect(notice!.textContent).not.toContain("24h 1m");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

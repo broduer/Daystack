@@ -21,12 +21,15 @@ export function KeptUndoNotices() {
   const { keptUndoActiveCopies, undoKeptCopy, undoNewestKeptCopy } = useApp();
   const toastContext = useOptionalToast();
   const newest = keptUndoActiveCopies[0] ?? null;
+  const newestToken = newest ? keptUndoCopyToken(newest) : null;
   const [nowMs, setNowMs] = React.useState(() => Date.now());
 
   React.useEffect(() => {
+    if (!newestToken) return;
+    setNowMs(Date.now());
     const timer = window.setInterval(() => setNowMs(Date.now()), 15_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [newestToken]);
 
   if (!newest) return null;
 
@@ -69,7 +72,10 @@ export function KeptUndoNotices() {
           message={copy.copy.notice.message}
           onUndo={() => handleCopyUndo(copy)}
           actionLabel={copy.copy.notice.actionLabel}
-          timeLeft={formatKeptUndoTimeLeft(copy.expiresAt, nowMs)}
+          timeLeft={formatKeptUndoTimeLeft(
+            copy.expiresAt,
+            Math.max(nowMs, Date.parse(copy.savedAt) || 0),
+          )}
         />
       ))}
     </div>
