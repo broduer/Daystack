@@ -12,9 +12,11 @@ import type { ReviewMoveLogEntry } from "@/lib/review-log";
 export function ReviewMoveLog({
   entries,
   onClear,
+  onUndoClear,
 }: {
   entries: ReviewMoveLogEntry[];
   onClear: (confirmed: boolean) => void;
+  onUndoClear: () => void;
 }) {
   const { toast } = useToast();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
@@ -25,12 +27,25 @@ export function ReviewMoveLog({
   };
 
   const handleConfirm = () => {
+    const count = entries.length;
     onClear(true);
     setConfirmOpen(false);
     toast({
       title: "Move log cleared",
-      description: "The review move log is empty.",
+      description: `${count === 1 ? "1 move is" : `${count} moves are`} hidden for now. Undo is open for a few seconds.`,
       tone: "success",
+      duration: 7000,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          onUndoClear();
+          toast({
+            title: "Move log restored",
+            description: "The cleared moves are back. Newer moves stay too.",
+            tone: "success",
+          });
+        },
+      },
     });
   };
 

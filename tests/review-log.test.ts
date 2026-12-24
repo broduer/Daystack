@@ -12,6 +12,7 @@ import {
   clearReviewMoveLog,
   normalizeReviewMoveLog,
   parseReviewMoveLog,
+  restoreReviewMoveLog,
   serializeReviewMoveLog,
   type ReviewMoveLogEntry,
 } from "../lib/review-log";
@@ -188,7 +189,11 @@ describe("review move log", () => {
       React.createElement(
         ToastProvider,
         null,
-        React.createElement(ReviewMoveLog, { entries, onClear: () => undefined }),
+        React.createElement(ReviewMoveLog, {
+          entries,
+          onClear: () => undefined,
+          onUndoClear: () => undefined,
+        }),
       ),
     );
     expect(markup).toContain("Card 2");
@@ -208,5 +213,37 @@ describe("review move log", () => {
     expect(cancelled).toBe(entries);
     expect(cancelled).toHaveLength(2);
     expect(clearReviewMoveLog(entries, true)).toEqual([]);
+  });
+
+  it("undoes a clear by putting the cleared moves back", () => {
+    const entries = [logEntry(2, NOW), logEntry(1, new Date(NOW.getTime() - 60_000))];
+    const cleared = clearReviewMoveLog(entries, true);
+    expect(cleared).toEqual([]);
+    const restored = restoreReviewMoveLog([], entries);
+    expect(restored.map((entry) => entry.id)).toEqual(["move-2", "move-1"]);
+    expect(restored).toHaveLength(2);
+  });
+
+  it("keeps newer moves made during the undo toast, newest first", () => {
+    const entries = [logEntry(2, NOW), logEntry(1, new Date(NOW.getTime() - 60_000))];
+    const newer = logEntry(3, new Date(NOW.getTime() + 30_000));
+    const restored = restoreReviewMoveLog([newer], entries);
+    expect(restored.map((entry) => entry.id)).toEqual(["move-3", "move-2", "move-1"]);
+    expect(restored[0]).toEqual(newer);
+
+    const fullCleared: ReviewMoveLogEntry[] = [];
+    for (let index = 1; index <= REVIEW_MOVE_LOG_LIMIT; index += 1) {
+      fullCleared.push(logEntry(index, new Date(NOW.getTime() - index * 60_000)));
+    }
+    const lateMoves = [
+      logEntry(102, new Date(NOW.getTime() + 60_000)),
+      logEntry(101, new Date(NOW.getTime() + 30_000)),
+    ];
+    const capped = restoreReviewMoveLog(lateMoves, fullCleared);
+    expect(capped).toHaveLength(REVIEW_MOVE_LOG_LIMIT);
+    expect(capped.slice(0, 2).map((entry) => entry.id)).toEqual(["move-102", "move-101"]);
+    expect(capped.some((entry) => entry.id === "move-20")).toBe(false);
+    const emptyCleared = restoreReviewMoveLog(lateMoves, []);
+    expect(emptyCleared).toBe(lateMoves);
   });
 });

@@ -43,6 +43,7 @@ import {
   buildReviewMoveLogEntries,
   clearReviewMoveLog,
   parseReviewMoveLog,
+  restoreReviewMoveLog,
   serializeReviewMoveLog,
   type ReviewMoveLogEntry,
 } from "@/lib/review-log";
@@ -77,6 +78,8 @@ interface AppContextValue {
   undoReviewMoves: (snapshots: ReviewDateSnapshot[]) => void;
   reviewLog: ReviewMoveLogEntry[];
   clearReviewLog: (confirmed?: boolean) => void;
+  /** Restores the last cleared log and keeps moves made after the clear. */
+  undoClearReviewLog: () => void;
   adjustQuantity: (id: string, delta: number) => void;
   toggleResetStep: (stepId: string) => void;
   loadDemo: () => number;
@@ -153,6 +156,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [reviewLog, setReviewLog] = React.useState<ReviewMoveLogEntry[]>([]);
   const stateRef = React.useRef<PersistedState>(state);
   const reviewLogRef = React.useRef<ReviewMoveLogEntry[]>([]);
+  const lastClearedReviewLogRef = React.useRef<ReviewMoveLogEntry[]>([]);
 
   const commit = React.useCallback((next: PersistedState) => {
     stateRef.current = next;
@@ -493,12 +497,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const clearReviewLog = React.useCallback(
     (confirmed = true) => {
-      const next = clearReviewMoveLog(reviewLogRef.current, confirmed);
-      if (next === reviewLogRef.current) return;
+      const current = reviewLogRef.current;
+      const next = clearReviewMoveLog(current, confirmed);
+      if (next === current) return;
+      lastClearedReviewLogRef.current = current;
       replaceReviewLog(next);
     },
     [replaceReviewLog],
   );
+
+  const undoClearReviewLog = React.useCallback(() => {
+    const cleared = lastClearedReviewLogRef.current;
+    if (cleared.length === 0) return;
+    lastClearedReviewLogRef.current = [];
+    replaceReviewLog(restoreReviewMoveLog(reviewLogRef.current, cleared));
+  }, [replaceReviewLog]);
 
   const adjustQuantity = React.useCallback(
     (id: string, delta: number) => {
@@ -528,6 +541,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const now = new Date();
     const items = createSeedItems(now);
     commit({ items, reset: emptyReset(now) });
+    lastClearedReviewLogRef.current = [];
     replaceReviewLog([]);
     return items.length;
   }, [commit, replaceReviewLog]);
@@ -535,6 +549,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const resetAll = React.useCallback(() => {
     const now = new Date();
     commit({ items: [], reset: emptyReset(now) });
+    lastClearedReviewLogRef.current = [];
     replaceReviewLog([]);
   }, [commit, replaceReviewLog]);
 
@@ -552,6 +567,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const parsed = parseBackup(raw, new Date());
       if (!parsed) return null;
       commit({ items: parsed.items, reset: parsed.reset });
+      lastClearedReviewLogRef.current = [];
       replaceReviewLog([]);
       // Older version 1 backups have no focus history or saved searches. Keep the
       // local copies in that case instead of wiping them.
@@ -586,6 +602,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       undoReviewMoves,
       reviewLog,
       clearReviewLog,
+      undoClearReviewLog,
       adjustQuantity,
       toggleResetStep,
       loadDemo,
@@ -612,6 +629,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       undoReviewMoves,
       reviewLog,
       clearReviewLog,
+      undoClearReviewLog,
       adjustQuantity,
       toggleResetStep,
       loadDemo,

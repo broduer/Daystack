@@ -67,6 +67,15 @@ export function clearReviewMoveLog(entries: ReviewMoveLogEntry[], confirmed: boo
   return confirmed ? [] : entries;
 }
 
+/** Puts cleared entries back and keeps moves made after the clear, still capped at twenty. */
+export function restoreReviewMoveLog(
+  current: ReviewMoveLogEntry[],
+  cleared: ReviewMoveLogEntry[],
+): ReviewMoveLogEntry[] {
+  if (cleared.length === 0) return current;
+  return normalizeReviewMoveLog([...current, ...cleared]);
+}
+
 export function parseReviewMoveLog(raw: string | null): ReviewMoveLogEntry[] {
   if (!raw) return [];
   try {

@@ -35,7 +35,8 @@ function shortcutAriaLabel(title: string, shortcut: ReviewDateShortcut): string 
 }
 
 export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
-  const { moveReviewToToday, rescheduleReview, undoReviewMoves, reviewLog, clearReviewLog } = useApp();
+  const { moveReviewToToday, rescheduleReview, undoReviewMoves, reviewLog, clearReviewLog, undoClearReviewLog } =
+    useApp();
   const { toast } = useToast();
   const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
   const [bulkError, setBulkError] = React.useState<string | null>(null);
@@ -409,7 +410,7 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
             )}
           </div>
 
-          <ReviewMoveLog entries={reviewLog} onClear={clearReviewLog} />
+          <ReviewMoveLog entries={reviewLog} onClear={clearReviewLog} onUndoClear={undoClearReviewLog} />
 
           <div aria-labelledby="review-done-heading">
             <div className="flex items-center justify-between gap-2">
