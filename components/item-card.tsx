@@ -15,6 +15,7 @@ import type { ScoredItem } from "@/lib/stack";
 import {
   dueLabel,
   expiryLabel,
+  formatDueTime,
   formatMinutes,
   formatMoney,
   formatShortDate,
@@ -52,6 +53,7 @@ export function ItemCard({ entry, now, index = 0 }: { entry: ScoredItem; now: Da
   }, []);
 
   const due = parseIso(item.dueAt);
+  const dueTimeText = due ? formatDueTime(item.dueTime) : null;
   const expires = parseIso(item.expiresAt);
   const canSplit = item.effortMins > 2 && !item.firstStepOf && !leaving;
 
@@ -112,7 +114,7 @@ export function ItemCard({ entry, now, index = 0 }: { entry: ScoredItem; now: Da
   const dateText = expires
     ? formatShortDate(expires)
     : due
-      ? formatShortDate(due)
+      ? `${formatShortDate(due)}${dueTimeText ? `, ${dueTimeText}` : ""}`
       : null;
 
   return (

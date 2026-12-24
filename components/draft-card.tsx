@@ -15,9 +15,11 @@ import { CATEGORIES, REPEAT_CYCLES, REPEAT_LABELS } from "@/lib/types";
 import {
   dueLabel,
   expiryLabel,
+  formatDueTime,
   formatMinutes,
   formatMoney,
   fromDateInputValue,
+  normalizeDueTime,
   parseIso,
   toDateInputValue,
 } from "@/lib/dates";
@@ -47,6 +49,7 @@ export function DraftCard({ draft, index, total, now, onChange, onRemove, disabl
   const [editing, setEditing] = React.useState(false);
   const confidence = confidenceInfo(draft.confidence);
   const due = parseIso(draft.dueAt);
+  const dueTimeText = due ? formatDueTime(draft.dueTime) : null;
   const expires = parseIso(draft.expiresAt);
 
   if (editing) {
@@ -124,6 +127,7 @@ export function DraftCard({ draft, index, total, now, onChange, onRemove, disabl
           <span className="inline-flex items-center gap-1.5">
             <CalendarDays className="h-3.5 w-3.5 opacity-70" strokeWidth={1.9} />
             {dueLabel(due, now)}
+            {dueTimeText ? ` · ${dueTimeText}` : ""}
           </span>
         ) : null}
         {draft.amount !== null && draft.amount > 0 ? (
@@ -179,6 +183,7 @@ function DraftEditor({
   const [dueDate, setDueDate] = React.useState(
     initial.dueAt ? toDateInputValue(parseIso(initial.dueAt) ?? new Date(initial.dueAt)) : "",
   );
+  const [dueTime, setDueTime] = React.useState(initial.dueTime ?? "");
   const [expiryDate, setExpiryDate] = React.useState(
     initial.expiresAt ? toDateInputValue(parseIso(initial.expiresAt) ?? new Date(initial.expiresAt)) : "",
   );
@@ -221,6 +226,7 @@ function DraftEditor({
       effortMins: Number.isFinite(parsedEffort) ? Math.min(480, Math.max(1, Math.round(parsedEffort))) : initial.effortMins,
       amount: parsedAmount,
       dueAt: dueDate ? fromDateInputValue(dueDate)?.toISOString() ?? null : null,
+      dueTime: dueDate ? normalizeDueTime(dueTime) : null,
       expiresAt: expiryDate ? fromDateInputValue(expiryDate)?.toISOString() ?? null : null,
       locationHint: location.trim() ? location.trim().slice(0, 80) : null,
       repeatCycle,
@@ -325,6 +331,23 @@ function DraftEditor({
               value={expiryDate}
               onChange={(event) => setExpiryDate(event.target.value)}
             />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div className="min-w-0">
+            <FieldLabel htmlFor={`draft-due-time-${index}`}>Due time (optional)</FieldLabel>
+            <Input
+              id={`draft-due-time-${index}`}
+              type="time"
+              value={dueTime}
+              onChange={(event) => setDueTime(event.target.value)}
+              disabled={!dueDate}
+              aria-label="Due time, optional"
+            />
+            <p className="mt-1 text-[11px] text-faint">
+              {dueDate ? "Used for timed calendar events and alarms." : "Pick a due date first."}
+            </p>
           </div>
         </div>
 

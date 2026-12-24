@@ -14,6 +14,7 @@ import {
   dayLabel,
   endOfDay,
   nextWeekday,
+  normalizeDueTime,
   startOfDay,
   weekdayNextWeek,
 } from "./dates";
@@ -82,6 +83,10 @@ export const itemDraftSchema = z.object({
     .optional()
     .transform((value) => value || "Take the next small step"),
   dueAt: nullableText,
+  dueTime: z
+    .string()
+    .nullish()
+    .transform((value) => normalizeDueTime(value)),
   expiresAt: nullableText,
   amount: z.coerce.number().finite().min(0).max(1_000_000).nullish(),
   effortMins: z.coerce.number().finite().min(1).max(480).optional(),
@@ -99,6 +104,7 @@ const rawDraftSchema = z.object({
   category: z.enum(CATEGORIES),
   nextAction: z.string().optional(),
   dueAt: z.string().nullish(),
+  dueTime: z.string().nullish(),
   expiresAt: z.string().nullish(),
   amount: z.union([z.number(), z.string()]).nullish(),
   effortMins: z.union([z.number(), z.string()]).optional(),
@@ -146,6 +152,7 @@ export function normalizeDraft(input: unknown): ItemDraft | null {
     category,
     nextAction: nextAction || "Take the next small step",
     dueAt: validIsoOrNull(raw.dueAt),
+    dueTime: normalizeDueTime(raw.dueTime),
     expiresAt: validIsoOrNull(raw.expiresAt),
     amount: Number.isFinite(amountRaw) ? Math.max(0, Math.round(amountRaw * 100) / 100) : null,
     effortMins: Math.min(480, Math.max(1, Math.round(finiteOr(raw.effortMins, 10)))),
@@ -1244,6 +1251,7 @@ export const AI_RESPONSE_JSON_SCHEMA = {
           "category",
           "nextAction",
           "dueAt",
+          "dueTime",
           "expiresAt",
           "amount",
           "effortMins",
@@ -1260,6 +1268,7 @@ export const AI_RESPONSE_JSON_SCHEMA = {
           category: { type: "string", enum: [...CATEGORIES] },
           nextAction: { type: "string" },
           dueAt: { type: ["string", "null"] },
+          dueTime: { type: ["string", "null"] },
           expiresAt: { type: ["string", "null"] },
           amount: { type: ["number", "null"] },
           effortMins: { type: "integer" },

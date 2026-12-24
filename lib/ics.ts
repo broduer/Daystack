@@ -1,9 +1,12 @@
 import type { Item } from "./types";
 import {
   addDays,
+  combineDateAndTime,
+  formatDueTime,
   formatMinutes,
   formatMoney,
   isSameDay,
+  normalizeDueTime,
   parseIso,
   startOfWeek,
   toDateInputValue,
@@ -22,6 +25,8 @@ export interface CalendarEvent {
   dateKey: string;
   /** Local midnight of the event day. */
   date: Date;
+  /** Local due time as "HH:mm" for timed due events; null for all-day events. */
+  time: string | null;
   summary: string;
   description: string;
   category: string;
@@ -29,6 +34,7 @@ export interface CalendarEvent {
 
 export type IcsScope =
   | { kind: "card"; item: Item }
+  | { kind: "cards"; items: Item[] }
   | { kind: "day"; date: Date }
   | { kind: "week"; date: Date };
 
@@ -144,7 +150,7 @@ export function slugifyIcsName(value: string): string {
   return slug || "card";
 }
 
-function eventDescription(item: Item, kind: CalendarEventKind): string {
+function eventDescription(item: Item, kind: CalendarEventKind, time: string | null = null): string {
   const lines = [
     `Next step: ${item.nextAction}`,
     `Category: ${item.category}`,
@@ -152,6 +158,8 @@ function eventDescription(item: Item, kind: CalendarEventKind): string {
   ];
   if (item.amount !== null && item.amount > 0) lines.push(`Amount: ${formatMoney(item.amount)}`);
   if (item.locationHint) lines.push(`Where: ${item.locationHint}`);
+  const timeText = time ? formatDueTime(time) : null;
+  if (timeText) lines.push(`Due time: ${timeText}`);
   lines.push(kind === "due" ? "Daystack due date" : "Daystack expiry date");
   return lines.join("\n");
 }
@@ -165,6 +173,8 @@ export function calendarEventsForItem(item: Item): CalendarEvent[] {
 
   if (due) {
     const day = localDay(due);
+    const dueTime = normalizeDueTime(item.dueTime);
+    const timed = dueTime ? combineDateAndTime(day, dueTime) : null;
     events.push({
       uid: `${baseId}-due@daystack.local`,
       itemId: item.id,
@@ -172,8 +182,9 @@ export function calendarEventsForItem(item: Item): CalendarEvent[] {
       kind: "due",
       dateKey: formatIcsDate(day),
       date: day,
+      time: timed ? dueTime : null,
       summary: `Due: ${item.title}`,
-      description: eventDescription(item, "due"),
+      description: eventDescription(item, "due", timed ? dueTime : null),
       category: item.category,
     });
   }
@@ -186,6 +197,7 @@ export function calendarEventsForItem(item: Item): CalendarEvent[] {
       kind: "expiry",
       dateKey: formatIcsDate(day),
       date: day,
+      time: null,
       summary: `Expires: ${item.title}`,
       description: eventDescription(item, "expiry"),
       category: item.category,
@@ -196,6 +208,11 @@ export function calendarEventsForItem(item: Item): CalendarEvent[] {
 
 function compareCalendarEvents(a: CalendarEvent, b: CalendarEvent): number {
   if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
+  if (a.time !== b.time) {
+    if (a.time === null) return 1;
+    if (b.time === null) return -1;
+    return a.time.localeCompare(b.time);
+  }
   if (a.title !== b.title) return a.title.localeCompare(b.title);
   if (a.kind === b.kind) return 0;
   return a.kind === "due" ? -1 : 1;
@@ -211,6 +228,9 @@ function compareCalendarEvents(a: CalendarEvent, b: CalendarEvent): number {
 export function collectCalendarEvents(items: Item[], scope: IcsScope, now: Date): CalendarEvent[] {
   if (scope.kind === "card") {
     return calendarEventsForItem(scope.item).sort(compareCalendarEvents);
+  }
+  if (scope.kind === "cards") {
+    return scope.items.flatMap((item) => calendarEventsForItem(item)).sort(compareCalendarEvents);
   }
   const active = items.filter((item) => isItemActive(item, now));
   const events = active.flatMap((item) => calendarEventsForItem(item));
@@ -237,18 +257,29 @@ export function collectCalendarEvents(items: Item[], scope: IcsScope, now: Date)
 }
 
 function eventLines(event: CalendarEvent, now: Date, reminderMinutes: number): string[] {
+  const timedStart = event.time ? combineDateAndTime(event.date, event.time) : null;
+  const startAndEnd = timedStart
+    ? [
+        `DTSTART:${formatIcsStamp(timedStart)}`,
+        `DTEND:${formatIcsStamp(new Date(timedStart.getTime() + 30 * 60_000))}`,
+      ]
+    : [
+        `DTSTART;VALUE=DATE:${formatIcsDate(event.date)}`,
+        `DTEND;VALUE=DATE:${formatIcsDate(addDays(event.date, 1))}`,
+      ];
   const lines = [
     "BEGIN:VEVENT",
     `UID:${escapeIcsText(event.uid)}`,
     `DTSTAMP:${formatIcsStamp(now)}`,
-    `DTSTART;VALUE=DATE:${formatIcsDate(event.date)}`,
-    `DTEND;VALUE=DATE:${formatIcsDate(addDays(event.date, 1))}`,
+    ...startAndEnd,
     `SUMMARY:${escapeIcsText(event.summary)}`,
     `DESCRIPTION:${escapeIcsText(event.description)}`,
     `CATEGORIES:${escapeIcsText(event.category)}`,
     "TRANSP:TRANSPARENT",
   ];
   if (reminderMinutes > 0) {
+    // The trigger is relative to DTSTART, so timed due events alert relative to the due time,
+    // while all-day events still alert relative to midnight on the event day.
     lines.push(
       "BEGIN:VALARM",
       "ACTION:DISPLAY",
@@ -295,6 +326,9 @@ export function buildIcsForScope(
   if (scope.kind === "card") {
     filename = `daystack-card-${slugifyIcsName(scope.item.title)}.ics`;
     calendarName = "Daystack card";
+  } else if (scope.kind === "cards") {
+    filename = `daystack-cards-${toDateInputValue(now)}.ics`;
+    calendarName = "Daystack cards";
   } else if (scope.kind === "day") {
     filename = `daystack-day-${toDateInputValue(scope.date)}.ics`;
     calendarName = "Daystack day";

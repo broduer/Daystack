@@ -25,6 +25,8 @@ export interface Item {
   category: Category;
   nextAction: string;
   dueAt: string | null;
+  /** Optional local due time as "HH:mm", used for timed calendar events and alarms. */
+  dueTime?: string | null;
   expiresAt: string | null;
   amount: number | null;
   effortMins: number;
@@ -63,6 +65,7 @@ export type ItemDraft = Pick<
   | "quantity"
   | "confidence"
 > & {
+  dueTime?: string | null;
   unit?: string | null;
   lowStockThreshold?: number | null;
   estimatedValue?: number | null;

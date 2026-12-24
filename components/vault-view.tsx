@@ -28,11 +28,13 @@ import { amountOf, buildVault, isRenewalText, vaultDueTone } from "@/lib/vault";
 import { isOverdue } from "@/lib/stack";
 import {
   dueLabel,
+  formatDueTime,
   formatMoney,
   formatMonthYear,
   formatShortDate,
   fromDateInputValue,
   isSameMonth,
+  normalizeDueTime,
   parseIso,
 } from "@/lib/dates";
 import { REPEAT_CYCLES, REPEAT_LABELS, type Item, type ItemDraft, type RepeatCycle } from "@/lib/types";
@@ -295,6 +297,7 @@ function VaultCard({
   }, []);
 
   const due = parseIso(item.dueAt);
+  const dueTimeText = due ? formatDueTime(item.dueTime) : null;
   const overdue = isOverdue(item, now);
   const tone = vaultDueTone(item, now);
   const renewal = isRenewal(item);
@@ -371,7 +374,7 @@ function VaultCard({
                   )}
                 >
                   <CalendarDays className="h-3.5 w-3.5 opacity-70" strokeWidth={1.9} />
-                  {formatShortDate(due)}
+                  {formatShortDate(due)}{dueTimeText ? ` · ${dueTimeText}` : ""}
                 </span>
               ) : null}
               {item.locationHint ? (
@@ -429,6 +432,7 @@ function AddBillDialog({
   const [title, setTitle] = React.useState("");
   const [amount, setAmount] = React.useState("");
   const [due, setDue] = React.useState("");
+  const [dueTime, setDueTime] = React.useState("");
   const [repeat, setRepeat] = React.useState<RepeatCycle>("monthly");
   const [nextAction, setNextAction] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
@@ -437,6 +441,7 @@ function AddBillDialog({
     setTitle("");
     setAmount("");
     setDue("");
+    setDueTime("");
     setRepeat("monthly");
     setNextAction("");
     setError(null);
@@ -477,6 +482,7 @@ function AddBillDialog({
       category: "Money",
       nextAction: action.slice(0, 160),
       dueAt: dueDate ? dueDate.toISOString() : null,
+      dueTime: dueDate ? normalizeDueTime(dueTime) : null,
       expiresAt: null,
       amount: parsedAmount === null ? null : Math.round(parsedAmount * 100) / 100,
       effortMins: isRenewalTitle ? 15 : 4,
@@ -543,6 +549,21 @@ function AddBillDialog({
           <div className="min-w-0">
             <FieldLabel htmlFor="bill-due">Due date</FieldLabel>
             <Input id="bill-due" type="date" value={due} onChange={(event) => setDue(event.target.value)} />
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="min-w-0">
+            <FieldLabel htmlFor="bill-due-time">Due time (optional)</FieldLabel>
+            <Input
+              id="bill-due-time"
+              type="time"
+              value={dueTime}
+              onChange={(event) => setDueTime(event.target.value)}
+              disabled={!due}
+            />
+            <p className="mt-1 text-[11px] text-faint">
+              {due ? "Sets the calendar event time and alarm." : "Pick a due date first."}
+            </p>
           </div>
         </div>
         <div>

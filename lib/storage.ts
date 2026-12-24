@@ -16,6 +16,7 @@ const itemSchema = z.object({
   category: z.enum(CATEGORIES),
   nextAction: z.string(),
   dueAt: isoString.nullable(),
+  dueTime: z.string().nullable().optional(),
   expiresAt: isoString.nullable(),
   amount: z.number().finite().nullable(),
   effortMins: z.number().finite(),

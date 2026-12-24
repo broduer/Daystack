@@ -124,6 +124,43 @@ export function formatTime(date: Date): string {
   return new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(date);
 }
 
+/**
+ * Cleans a due time into 24-hour "HH:mm", accepting "5pm", "5:30 pm", "17:00", or "9:05".
+ * Returns null for blank or invalid input.
+ */
+export function normalizeDueTime(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const clock = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(trimmed);
+  if (clock) return `${clock[1].padStart(2, "0")}:${clock[2]}`;
+  const meridiem = /^(\d{1,2})(?::([0-5]\d))?\s*(am|pm)$/i.exec(trimmed);
+  if (!meridiem) return null;
+  let hour = Number(meridiem[1]);
+  if (hour < 1 || hour > 12) return null;
+  const suffix = meridiem[3].toLowerCase();
+  if (suffix === "am" && hour === 12) hour = 0;
+  if (suffix === "pm" && hour !== 12) hour += 12;
+  return `${String(hour).padStart(2, "0")}:${meridiem[2] ?? "00"}`;
+}
+
+/** Combines the local calendar day of `date` with an "HH:mm" time. */
+export function combineDateAndTime(date: Date, time: string): Date | null {
+  const normalized = normalizeDueTime(time);
+  if (!normalized) return null;
+  const [hours, minutes] = normalized.split(":").map(Number);
+  const result = new Date(date.getFullYear(), date.getMonth(), date.getDate(), hours, minutes, 0, 0);
+  return Number.isNaN(result.getTime()) ? null : result;
+}
+
+/** Formats an "HH:mm" due time for display, such as "5:00 PM". */
+export function formatDueTime(value: string | null | undefined): string | null {
+  const normalized = normalizeDueTime(value);
+  if (!normalized) return null;
+  const [hours, minutes] = normalized.split(":").map(Number);
+  return formatTime(new Date(2000, 0, 1, hours, minutes));
+}
+
 /** Returns "Friday" for dates within the coming week, otherwise "Dec 31". */
 export function dayLabel(target: Date, now: Date): string {
   const diff = calendarDayDiff(target, now);

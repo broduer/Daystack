@@ -73,6 +73,7 @@ function systemPrompt(now: Date, utcOffsetMinutes: number): string {
     "- category: one of Food, Home, Money, Errand, People, Other.",
     "- nextAction: one concrete imperative step, starting with a verb.",
     `- dueAt: ISO 8601 for deadlines, bills, renewals, and appointments, written in the user's timezone with offset ${context.offsetIso} (for example 2026-12-24T23:59:59${context.offsetIso}). Use 23:59:59 local time when no time is given. Otherwise null.`,
+    "- dueTime: 24-hour local time as HH:mm when the text states a clock time (for example 17:00 for \"at 5pm\"), else null.",
     `- expiresAt: ISO 8601 end of day for food or perishables that expire, in the user's timezone with offset ${context.offsetIso}, or null. Only foods and expiring things get expiresAt.`,
     "- Resolve relative dates from the current local date: today, tomorrow, Friday, next Tuesday (the weekday in the next Monday-based week), in 3 days, and month-day names.",
     "- amount: number in USD when a price or bill amount is stated, else null. For a receipt line, use that line's price.",

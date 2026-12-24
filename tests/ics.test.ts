@@ -610,3 +610,112 @@ describe("ICS day scope overdue parity with Week agenda", () => {
     expect(linesOf(file.content)).toContain("TRIGGER:-P1D");
   });
 });
+
+describe("ICS due times and timed alarms", () => {
+  it("exports a timed due event with a 30-minute UTC block while expiry stays all-day", () => {
+    const item = makeItem({
+      id: "dentist-time",
+      title: "Dentist visit",
+      category: "Errand",
+      dueAt: onDay(2), // Wed Jun 17
+      dueTime: "17:00",
+      expiresAt: onDay(4), // Fri Jun 19
+      nextAction: "Bring the insurance card.",
+    });
+    const file = buildIcsForScope([], { kind: "card", item }, now);
+    expect(file.eventCount).toBe(2);
+    const dueEvent = file.events.find((event) => event.kind === "due")!;
+    expect(dueEvent.time).toBe("17:00");
+    expect(file.events.find((event) => event.kind === "expiry")!.time).toBeNull();
+
+    const start = dtstamp(new Date(2026, 5, 17, 17, 0, 0));
+    const end = dtstamp(new Date(2026, 5, 17, 17, 30, 0));
+    const lines = linesOf(file.content);
+    expect(lines).toContain(`DTSTART:${start}`);
+    expect(lines).toContain(`DTEND:${end}`);
+    expect(lines).not.toContain("DTSTART;VALUE=DATE:20260617");
+    // The expiry event stays an all-day event on its own day.
+    expect(lines).toContain("DTSTART;VALUE=DATE:20260619");
+    expect(lines).toContain("DTEND;VALUE=DATE:20260620");
+    expect(lines).toContain(
+      "DESCRIPTION:Next step: Bring the insurance card.\\nCategory: Errand\\nEffort: 5 min\\nDue time: 5:00 PM\\nDaystack due date",
+    );
+  });
+
+  it("sets the alarm offset from the due time instead of midnight", () => {
+    const item = makeItem({
+      id: "timed-alarm",
+      title: "Call the plumber",
+      category: "Home",
+      dueAt: onDay(2), // Wed Jun 17
+      dueTime: "09:30",
+    });
+    const oneHourBefore = buildIcsForScope([], { kind: "card", item }, now, 60);
+    const start = dtstamp(new Date(2026, 5, 17, 9, 30, 0));
+    const lines = linesOf(oneHourBefore.content);
+    expect(lines).toContain(`DTSTART:${start}`);
+    expect(lines).not.toContain("DTSTART;VALUE=DATE:20260617");
+    expect(lines).toContain("TRIGGER:-PT1H");
+    expect(lines).toContain("DESCRIPTION:Reminder: Due: Call the plumber");
+    // A day-before alarm is also relative to the timed start (09:30 the day before).
+    expect(linesOf(buildIcsForScope([], { kind: "card", item }, now, 1440).content)).toContain("TRIGGER:-P1D");
+    // The alarm sits inside the timed event, after its DTSTART.
+    const content = oneHourBefore.content;
+    expect(content.indexOf("BEGIN:VALARM")).toBeGreaterThan(content.indexOf(`DTSTART:${start}`));
+    expect(content.indexOf("END:VALARM")).toBeLessThan(content.indexOf("END:VEVENT"));
+  });
+
+  it("keeps cards without a due time as all-day events with day-based alarms", () => {
+    const noTime = makeItem({
+      id: "no-time",
+      title: "Pay rent",
+      category: "Money",
+      dueAt: onDay(2), // Wed Jun 17
+    });
+    const file = buildIcsForScope([], { kind: "card", item: noTime }, now, 60);
+    expect(file.events).toHaveLength(1);
+    expect(file.events[0].time).toBeNull();
+    const lines = linesOf(file.content);
+    expect(lines).toContain("DTSTART;VALUE=DATE:20260617");
+    expect(lines).toContain("DTEND;VALUE=DATE:20260618");
+    expect(lines).toContain("TRIGGER:-PT1H");
+    expect(lines.some((line) => line.startsWith("DTSTART:"))).toBe(false);
+    expect(lines.some((line) => line.includes("Due time:"))).toBe(false);
+
+    // An invalid time is ignored and the event falls back to all-day.
+    const badTime = makeItem({
+      id: "bad-time",
+      title: "Pay water",
+      category: "Money",
+      dueAt: onDay(2),
+      dueTime: "25:99",
+    });
+    const badFile = buildIcsForScope([], { kind: "card", item: badTime }, now, 60);
+    expect(badFile.events[0].time).toBeNull();
+    expect(linesOf(badFile.content)).toContain("DTSTART;VALUE=DATE:20260617");
+  });
+
+  it("exports several picked cards into one calendar file with mixed timed and all-day events", () => {
+    const items = [
+      makeItem({
+        id: "timed-pick",
+        title: "Dentist",
+        category: "Errand",
+        dueAt: onDay(2),
+        dueTime: "17:00",
+      }),
+      makeItem({ id: "day-pick", title: "Milk", category: "Food", expiresAt: onDay(1) }),
+      makeItem({ id: "undated-pick", title: "Someday", category: "Other" }),
+    ];
+    const file = buildIcsForScope([], { kind: "cards", items }, now, 60);
+    expect(file.filename).toBe("daystack-cards-2026-06-15.ics");
+    expect(file.calendarName).toBe("Daystack cards");
+    expect(file.eventCount).toBe(2);
+    const lines = linesOf(file.content);
+    expect(lines).toContain("X-WR-CALNAME:Daystack cards");
+    expect(lines).toContain(`DTSTART:${dtstamp(new Date(2026, 5, 17, 17, 0, 0))}`);
+    expect(lines).toContain("DTSTART;VALUE=DATE:20260616");
+    expect(file.content).not.toContain("Someday");
+    expect(lines.filter((line) => line === "TRIGGER:-PT1H")).toHaveLength(2);
+  });
+});
