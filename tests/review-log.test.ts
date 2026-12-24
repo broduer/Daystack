@@ -192,7 +192,7 @@ describe("review move log", () => {
         React.createElement(ReviewMoveLog, {
           entries,
           onClear: () => undefined,
-          onUndoClear: () => undefined,
+          onUndoClear: () => true,
         }),
       ),
     );
