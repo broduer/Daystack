@@ -20,7 +20,7 @@ export function usePantryDeleteAction({
       const outcome = deletePantryItem(before, id, new Date(), uid);
       if (!outcome.deleted) return false;
       applyPantryData(outcome.data);
-      keptUndo?.recordDeletedItem({
+      keptUndo?.record("deletedItem", {
         item: { ...target },
         index: Math.max(0, index),
         historyEntryId: outcome.historyEntryId,

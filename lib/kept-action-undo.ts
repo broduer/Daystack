@@ -451,8 +451,146 @@ export function createPantryAddUndoRecord(
   return { savedAt: now.toISOString(), title, payload };
 }
 
+/* ---------- Bulk card close or snooze ---------- */
+
+export const BULK_CARDS_UNDO_STORAGE_KEY = KEPT_UNDO_KEYS.bulkCards;
+
+export interface BulkCloseUndoEntry {
+  completedItem: Item;
+  spawnedItem: Item | null;
+  historyEntryId: string | null;
+  spawnedHistoryEntryId: string | null;
+}
+
+export interface BulkSnoozeUndoEntry {
+  before: Item;
+  after: Item;
+}
+
+export type BulkCardsUndoPayload =
+  | { kind: "close"; entries: BulkCloseUndoEntry[] }
+  | { kind: "snooze"; entries: BulkSnoozeUndoEntry[] };
+
+const bulkCloseEntrySchema = z.object({
+  completedItem: itemSchema,
+  spawnedItem: itemSchema.nullable(),
+  historyEntryId: z.string().min(1).nullable(),
+  spawnedHistoryEntryId: z.string().min(1).nullable(),
+});
+
+const bulkSnoozeEntrySchema = z.object({
+  before: itemSchema,
+  after: itemSchema,
+});
+
+const bulkCardsPayloadSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("close"),
+    entries: z.array(bulkCloseEntrySchema).min(1).max(100),
+  }),
+  z.object({
+    kind: z.literal("snooze"),
+    entries: z.array(bulkSnoozeEntrySchema).min(1).max(100),
+  }),
+]);
+
+export const bulkCardsUndoStore = createActionUndoStore<BulkCardsUndoPayload>(
+  BULK_CARDS_UNDO_STORAGE_KEY,
+  (value) => {
+    const parsed = bulkCardsPayloadSchema.safeParse(value);
+    if (!parsed.success) return null;
+    if (parsed.data.kind === "close") {
+      const seen = new Set<string>();
+      for (const entry of parsed.data.entries) {
+        if (seen.has(entry.completedItem.id)) return null;
+        seen.add(entry.completedItem.id);
+        if (entry.spawnedItem && entry.spawnedItem.id === entry.completedItem.id) return null;
+      }
+      return {
+        kind: "close",
+        entries: parsed.data.entries.map((entry) => ({
+          completedItem: entry.completedItem as Item,
+          spawnedItem: entry.spawnedItem as Item | null,
+          historyEntryId: entry.historyEntryId,
+          spawnedHistoryEntryId: entry.spawnedHistoryEntryId,
+        })),
+      };
+    }
+    const seen = new Set<string>();
+    for (const entry of parsed.data.entries) {
+      if (entry.before.id !== entry.after.id) return null;
+      if (seen.has(entry.after.id)) return null;
+      seen.add(entry.after.id);
+    }
+    return {
+      kind: "snooze",
+      entries: parsed.data.entries.map((entry) => ({
+        before: entry.before as Item,
+        after: entry.after as Item,
+      })),
+    };
+  },
+);
+
+/** Plain words for a bulk kept copy, such as “2 closed cards”. */
+export function bulkCardsUndoTitle(payload: BulkCardsUndoPayload): string {
+  const count = payload.entries.length;
+  if (payload.kind === "close") {
+    return `${count} closed ${count === 1 ? "card" : "cards"}`;
+  }
+  return `${count} snoozed ${count === 1 ? "card" : "cards"}`;
+}
+
+export function createBulkCardsUndoRecord(
+  payload: BulkCardsUndoPayload,
+  now: Date = new Date(),
+): KeptActionRecord<BulkCardsUndoPayload> {
+  return { savedAt: now.toISOString(), title: bulkCardsUndoTitle(payload), payload };
+}
+
+/** Shared toast copy for undo and refusal of one bulk kept copy. */
+export const BULK_CARDS_UNDO_SUCCESS = {
+  title: "Bulk change undone",
+  description: "The changed cards are back as they were.",
+  tone: "default" as const,
+};
+export const BULK_CARDS_UNDO_FAILURE_DESCRIPTION =
+  "The 24-hour Undo copy has expired, a newer bulk change replaced it, or a card changed.";
+
+export function bulkCardsUndoFailureTitle(kind?: "close" | "snooze"): string {
+  return kind ? `Could not undo ${kind}` : "Could not undo bulk change";
+}
+
+/** Every kept action slot, keyed for typed table-driven record and undo calls. */
+export interface PantryKeptActionPayloadMap {
+  deletedItem: DeletedItemUndoPayload;
+  restock: RestockUndoPayload;
+  shoppingRow: ShoppingRowUndoPayload;
+  cardEdit: CardEditUndoPayload;
+  repeat: RepeatUndoPayload;
+  cardComplete: CardCompleteUndoPayload;
+  cardSplit: CardSplitUndoPayload;
+  pantryAdd: PantryAddUndoPayload;
+  bulkCards: BulkCardsUndoPayload;
+}
+
+export type PantryKeptActionId = keyof PantryKeptActionPayloadMap;
+
+/** Inputs written by actions; shopping row snapshots are added from live data. */
+export interface PantryKeptActionInputMap
+  extends Omit<PantryKeptActionPayloadMap, "shoppingRow"> {
+  shoppingRow: ShoppingRowUndoInput;
+}
+
 /** Records kept action copies from Pantry domain hooks. */
 export interface PantryKeptUndoRecorder {
+  /** Generic slot writer; a new undoable action adds one slot table entry. */
+  record<K extends PantryKeptActionId>(
+    id: K,
+    payload: PantryKeptActionInputMap[K],
+    title?: string,
+  ): boolean;
+  /** Older named writers kept for existing callers and tests. */
   recordDeletedItem(payload: DeletedItemUndoPayload): boolean;
   recordRestock(payload: RestockUndoPayload, title: string): boolean;
   recordShoppingRow(payload: ShoppingRowUndoInput, title: string): boolean;

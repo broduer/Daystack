@@ -3,6 +3,7 @@
 import * as React from "react";
 import type { Item } from "@/lib/types";
 import { useApp, type CompleteResult } from "@/components/app-provider";
+import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { useToast } from "@/components/ui/toast";
 
 interface CompleteToastOptions {
@@ -16,40 +17,34 @@ interface CompleteToastOptions {
  * any exit animation.
  */
 export function useCompletion() {
-  const { completeItem, undoKeptCardComplete, getCardCompleteUndoToken } = useApp();
+  const { completeItem, undoKeptAction, getKeptActionToken } = useApp();
   const { toast } = useToast();
+  const { undoAction } = useKeptActionToast();
 
   return React.useCallback(
     (item: Item, options: CompleteToastOptions): CompleteResult | null => {
       const result = completeItem(item.id);
       if (!result) return null;
-      const undoToken = getCardCompleteUndoToken() ?? undefined;
+      const undoToken = getKeptActionToken("cardComplete") ?? undefined;
       toast({
         title: `${options.title} · ${result.title}`,
         description: options.describe(result),
         tone: "success",
-        action: {
-          label: "Undo",
-          onClick: () => {
-            if (!undoKeptCardComplete(undoToken)) {
-              toast({
-                title: "Could not undo complete",
-                description:
-                  "The 24-hour Undo copy has expired, a newer complete replaced it, or the card or its repeat changed.",
-                tone: "danger",
-              });
-              return;
-            }
-            toast({
-              title: "Complete undone",
-              description: `“${result.title}” is back on your stack.`,
-              tone: "success",
-            });
+        action: undoAction(() => undoKeptAction("cardComplete", undoToken), {
+          success: {
+            title: "Complete undone",
+            description: `“${result.title}” is back on your stack.`,
+            tone: "success",
           },
-        },
+          failure: {
+            title: "Could not undo complete",
+            description:
+              "The 24-hour Undo copy has expired, a newer complete replaced it, or the card or its repeat changed.",
+          },
+        }),
       });
       return result;
     },
-    [completeItem, undoKeptCardComplete, getCardCompleteUndoToken, toast],
+    [completeItem, undoKeptAction, getKeptActionToken, toast, undoAction],
   );
 }

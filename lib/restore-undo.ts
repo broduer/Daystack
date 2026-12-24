@@ -42,6 +42,7 @@ export interface RestoreUndoKeptUndos {
   cardComplete: string | null;
   cardSplit: string | null;
   pantryAdd: string | null;
+  bulkCards: string | null;
   shoppingTrip: string | null;
 }
 
@@ -78,6 +79,7 @@ export const EMPTY_RESTORE_KEPT_UNDOS: RestoreUndoKeptUndos = {
   cardComplete: null,
   cardSplit: null,
   pantryAdd: null,
+  bulkCards: null,
   shoppingTrip: null,
 };
 
@@ -99,6 +101,7 @@ const keptUndosFileSchema = z.object({
   cardComplete: keptUndoRawSchema.optional(),
   cardSplit: keptUndoRawSchema.optional(),
   pantryAdd: keptUndoRawSchema.optional(),
+  bulkCards: keptUndoRawSchema.optional(),
   shoppingTrip: keptUndoRawSchema.optional(),
 });
 
@@ -124,6 +127,7 @@ function normalizeKeptUndos(
     cardComplete: value?.cardComplete ?? null,
     cardSplit: value?.cardSplit ?? null,
     pantryAdd: value?.pantryAdd ?? null,
+    bulkCards: value?.bulkCards ?? null,
     shoppingTrip: value?.shoppingTrip ?? null,
   };
 }

@@ -34,7 +34,7 @@ export function usePantryShoppingActions({
       const outcome = gotPantryShoppingRow(readPantryData(), entry, new Date());
       if (!outcome.undo) return null;
       applyPantryData(outcome.data);
-      keptUndo?.recordShoppingRow({ kind: "got", token: outcome.undo }, entry.title);
+      keptUndo?.record("shoppingRow", { kind: "got", token: outcome.undo }, entry.title);
       return outcome.undo;
     },
     [applyPantryData, readPantryData, keptUndo],
@@ -45,7 +45,7 @@ export function usePantryShoppingActions({
       const outcome = markPantryShoppingNotFound(readPantryData(), entry, new Date());
       if (!outcome.undo) return null;
       applyPantryData(outcome.data);
-      keptUndo?.recordShoppingRow({ kind: "not-found", token: outcome.undo }, entry.title);
+      keptUndo?.record("shoppingRow", { kind: "not-found", token: outcome.undo }, entry.title);
       return outcome.undo;
     },
     [applyPantryData, readPantryData, keptUndo],
@@ -56,7 +56,7 @@ export function usePantryShoppingActions({
       const outcome = clearPantryShoppingNotFound(readPantryData(), entry);
       if (!outcome.undo) return null;
       applyPantryData(outcome.data);
-      keptUndo?.recordShoppingRow({ kind: "clear-not-found", token: outcome.undo }, entry.title);
+      keptUndo?.record("shoppingRow", { kind: "clear-not-found", token: outcome.undo }, entry.title);
       return outcome.undo;
     },
     [applyPantryData, readPantryData, keptUndo],
@@ -67,7 +67,7 @@ export function usePantryShoppingActions({
       const outcome = movePantryShoppingToNextWeek(readPantryData(), entry, new Date());
       if (!outcome.undo || !outcome.until) return null;
       applyPantryData(outcome.data);
-      keptUndo?.recordShoppingRow({ kind: "move-next-week", token: outcome.undo }, entry.title);
+      keptUndo?.record("shoppingRow", { kind: "move-next-week", token: outcome.undo }, entry.title);
       return { undo: outcome.undo, until: outcome.until };
     },
     [applyPantryData, readPantryData, keptUndo],
@@ -85,7 +85,7 @@ export function usePantryShoppingActions({
       const outcome = addPantryShoppingItem(readPantryData(), entry, new Date(), uid);
       if (!outcome.result || !outcome.undo) return null;
       applyPantryData(outcome.data);
-      keptUndo?.recordPantryAdd(outcome.undo, entry.title);
+      keptUndo?.record("pantryAdd", outcome.undo, entry.title);
       return outcome.result;
     },
     [applyPantryData, readPantryData, keptUndo],

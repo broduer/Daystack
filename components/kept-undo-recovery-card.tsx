@@ -2,6 +2,13 @@
 
 import * as React from "react";
 import { Button } from "@/components/ui/button";
+import { useOptionalApp } from "@/components/app-provider";
+import { useOptionalToast } from "@/components/ui/toast";
+import {
+  BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
+  BULK_CARDS_UNDO_SUCCESS,
+  bulkCardsUndoFailureTitle,
+} from "@/lib/kept-action-undo";
 import {
   clearBrowserStorageValue,
   getBrowserUndoStorage,
@@ -16,23 +23,56 @@ import {
 import { KEPT_UNDO_KEYS } from "@/lib/kept-undo-keys";
 import { SHOPPING_TRIP_SUMMARY_CHANGED_EVENT } from "@/lib/shopping-trip";
 
+/** Undo button for the active bulk copy; mounted only when that copy exists. */
+function BulkRecoveryUndoAction({ label, onDone }: { label: string; onDone?: () => void }) {
+  const app = useOptionalApp();
+  const toastContext = useOptionalToast();
+  return (
+    <Button
+      type="button"
+      variant="secondary"
+      size="sm"
+      disabled={!app}
+      onClick={() => {
+        if (!app) return;
+        if (app.undoKeptAction("bulkCards")) {
+          toastContext?.toast(BULK_CARDS_UNDO_SUCCESS);
+        } else {
+          toastContext?.toast({
+            title: bulkCardsUndoFailureTitle(),
+            description: BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
+            tone: "danger",
+          });
+        }
+        onDone?.();
+      }}
+      aria-label={`Undo kept copy: ${label}`}
+      className="h-11 shrink-0 px-3 text-xs"
+    >
+      Undo
+    </Button>
+  );
+}
+
 /** Presentational list of active kept Undo copies with time left and Clear. */
 export function KeptUndoRecoveryList({
   entries,
   nowMs,
   onClear,
+  onUndoDone,
 }: {
   entries: KeptUndoRecoveryEntry[];
   nowMs: number;
   onClear: (id: KeptUndoRecoveryId) => void;
+  onUndoDone?: () => void;
 }) {
   return (
     <>
       {entries.length === 0 ? (
         <p className="mt-4 rounded-2xl border border-dashed border-line-strong bg-canvas/30 px-3.5 py-3 text-xs leading-relaxed text-faint">
           No kept Undo copies are active. Cleared logs, deleted items, restock changes, shopping
-          changes, card edits, repeat changes, completed cards, splits, Pantry adds, and restore
-          snapshots show here for 24 hours.
+          changes, card edits, repeat changes, completed cards, splits, Pantry adds, bulk changes,
+          and restore snapshots show here for 24 hours.
         </p>
       ) : (
         <ul className="mt-4 space-y-2" aria-label="Active kept Undo copies">
@@ -52,16 +92,21 @@ export function KeptUndoRecoveryList({
                   Restores {entry.restores}.
                 </p>
               </div>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => onClear(entry.id)}
-                aria-label={`Clear kept Undo: ${entry.label}`}
-                className="h-11 shrink-0 px-3 text-xs"
-              >
-                Clear
-              </Button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {entry.id === "bulkCards" ? (
+                  <BulkRecoveryUndoAction label={entry.label} onDone={onUndoDone} />
+                ) : null}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => onClear(entry.id)}
+                  aria-label={`Clear kept Undo: ${entry.label}`}
+                  className="h-11 shrink-0 px-3 text-xs"
+                >
+                  Clear
+                </Button>
+              </div>
             </li>
           ))}
         </ul>
@@ -139,7 +184,12 @@ export function KeptUndoRecoveryCard() {
       <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
         Every active Undo copy is kept for 24 hours. Clear one here to remove it right away.
       </p>
-      <KeptUndoRecoveryList entries={entries} nowMs={nowMs} onClear={handleClear} />
+      <KeptUndoRecoveryList
+        entries={entries}
+        nowMs={nowMs}
+        onClear={handleClear}
+        onUndoDone={refresh}
+      />
     </section>
   );
 }

@@ -4,6 +4,7 @@ import * as React from "react";
 import { Pencil } from "lucide-react";
 import { useApp } from "@/components/app-provider";
 import { useToast } from "@/components/ui/toast";
+import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { FieldLabel, Input, Select } from "@/components/ui/input";
@@ -65,8 +66,9 @@ export function CardEditButton({ item, className }: { item: Item; className?: st
 
 /** Edit sheet shared by card surfaces and by deep links that open one card. */
 export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => void }) {
-  const { updateItem, undoKeptCardEdit, getCardEditUndoToken } = useApp();
+  const { updateItem, undoKeptAction, getKeptActionToken } = useApp();
   const { toast } = useToast();
+  const { undoAction } = useKeptActionToast();
   const [input, setInput] = React.useState<CardEditInput>(() => cardEditInputFromItem(item));
   const [errors, setErrors] = React.useState<CardEditErrors>({});
   const idPrefix = `card-edit-${React.useId().replace(/:/g, "")}`;
@@ -146,31 +148,24 @@ export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => v
       return;
     }
     const saved = result.item;
-    const undoToken = getCardEditUndoToken() ?? undefined;
+    const undoToken = getKeptActionToken("cardEdit") ?? undefined;
     onClose();
     toast({
       title: "Card saved",
       description: `“${saved.title}” is updated.`,
       tone: "success",
-      action: {
-        label: "Undo",
-        onClick: () => {
-          if (!undoKeptCardEdit(undoToken)) {
-            toast({
-              title: "Could not undo edit",
-              description:
-                "The 24-hour Undo copy has expired, a newer edit replaced it, or the card changed.",
-              tone: "danger",
-            });
-            return;
-          }
-          toast({
-            title: "Edit undone",
-            description: `“${saved.title}” is back as it was.`,
-            tone: "default",
-          });
+      action: undoAction(() => undoKeptAction("cardEdit", undoToken), {
+        success: {
+          title: "Edit undone",
+          description: `“${saved.title}” is back as it was.`,
+          tone: "default",
         },
-      },
+        failure: {
+          title: "Could not undo edit",
+          description:
+            "The 24-hour Undo copy has expired, a newer edit replaced it, or the card changed.",
+        },
+      }),
     });
   };
 

@@ -2,93 +2,99 @@
 
 import { KeptUndoNotice } from "@/components/kept-undo-notice";
 import { useApp } from "@/components/app-provider";
-import { useToast } from "@/components/ui/toast";
+import { useKeptActionToast } from "@/components/use-kept-action-toast";
+import {
+  BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
+  BULK_CARDS_UNDO_SUCCESS,
+  bulkCardsUndoFailureTitle,
+} from "@/lib/kept-action-undo";
 
 /**
- * Shared kept notices for card edits, repeat changes, completed cards, and
- * splits. It sits above page content so a notice stays visible after the card
- * moves, changes, or reloads.
+ * Shared kept notices for card edits, repeat changes, completed cards, splits,
+ * and bulk changes. It sits above page content so a notice stays visible after
+ * the card moves, changes, or reloads.
  */
 export function KeptCardUndoNotices() {
-  const {
-    cardEditUndo,
-    repeatUndo,
-    cardCompleteUndo,
-    cardSplitUndo,
-    undoKeptCardEdit,
-    undoKeptRepeatChange,
-    undoKeptCardComplete,
-    undoKeptCardSplit,
-  } = useApp();
-  const { toast } = useToast();
+  const { keptActionInfo, undoKeptAction } = useApp();
+  const { runUndo } = useKeptActionToast();
 
-  if (!cardEditUndo && !repeatUndo && !cardCompleteUndo && !cardSplitUndo) return null;
+  const cardEditUndo = keptActionInfo("cardEdit");
+  const repeatUndo = keptActionInfo("repeat");
+  const cardCompleteUndo = keptActionInfo("cardComplete");
+  const cardSplitUndo = keptActionInfo("cardSplit");
+  const bulkCardsUndo = keptActionInfo("bulkCards");
+
+  if (!cardEditUndo && !repeatUndo && !cardCompleteUndo && !cardSplitUndo && !bulkCardsUndo) {
+    return null;
+  }
 
   const handleUndoCardEdit = (title: string) => {
-    if (!undoKeptCardEdit()) {
-      toast({
+    runUndo(() => undoKeptAction("cardEdit"), {
+      success: {
+        title: "Edit undone",
+        description: `“${title}” is back as it was.`,
+        tone: "default",
+      },
+      failure: {
         title: "Could not undo edit",
         description:
           "The 24-hour Undo copy has expired, a newer edit replaced it, or the card changed.",
-        tone: "danger",
-      });
-      return;
-    }
-    toast({
-      title: "Edit undone",
-      description: `“${title}” is back as it was.`,
-      tone: "default",
+      },
     });
   };
 
   const handleUndoRepeat = (title: string) => {
-    if (!undoKeptRepeatChange()) {
-      toast({
+    runUndo(() => undoKeptAction("repeat"), {
+      success: {
+        title: "Repeat change undone",
+        description: `“${title}” is back as it was.`,
+        tone: "default",
+      },
+      failure: {
         title: "Could not undo repeat change",
         description:
           "The 24-hour Undo copy has expired, a newer repeat change replaced it, or the card changed.",
-        tone: "danger",
-      });
-      return;
-    }
-    toast({
-      title: "Repeat change undone",
-      description: `“${title}” is back as it was.`,
-      tone: "default",
+      },
     });
   };
 
   const handleUndoComplete = (title: string) => {
-    if (!undoKeptCardComplete()) {
-      toast({
+    runUndo(() => undoKeptAction("cardComplete"), {
+      success: {
+        title: "Complete undone",
+        description: `“${title}” is back on your stack.`,
+        tone: "success",
+      },
+      failure: {
         title: "Could not undo complete",
         description:
           "The 24-hour Undo copy has expired, a newer complete replaced it, or the card or its repeat changed.",
-        tone: "danger",
-      });
-      return;
-    }
-    toast({
-      title: "Complete undone",
-      description: `“${title}” is back on your stack.`,
-      tone: "success",
+      },
     });
   };
 
   const handleUndoSplit = (title: string) => {
-    if (!undoKeptCardSplit()) {
-      toast({
+    runUndo(() => undoKeptAction("cardSplit"), {
+      success: {
+        title: "Split undone",
+        description: `“${title}” is back as it was.`,
+        tone: "default",
+      },
+      failure: {
         title: "Could not undo split",
         description:
           "The 24-hour Undo copy has expired, a newer split replaced it, or the card or first step changed.",
-        tone: "danger",
-      });
-      return;
-    }
-    toast({
-      title: "Split undone",
-      description: `“${title}” is back as it was.`,
-      tone: "default",
+      },
+    });
+  };
+
+  const handleUndoBulk = () => {
+    runUndo(() => undoKeptAction("bulkCards"), {
+      success: BULK_CARDS_UNDO_SUCCESS,
+      failure: {
+        title: bulkCardsUndoFailureTitle(),
+        description: BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
+      },
     });
   };
 
@@ -120,6 +126,13 @@ export function KeptCardUndoNotices() {
           message={`Split “${cardSplitUndo.title}” is kept for Undo for 24 hours.`}
           onUndo={() => handleUndoSplit(cardSplitUndo.title)}
           actionLabel="Undo split"
+        />
+      ) : null}
+      {bulkCardsUndo ? (
+        <KeptUndoNotice
+          message={`Bulk change (${bulkCardsUndo.title}) is kept for Undo for 24 hours.`}
+          onUndo={handleUndoBulk}
+          actionLabel="Undo bulk change"
         />
       ) : null}
     </div>

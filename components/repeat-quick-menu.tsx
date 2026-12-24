@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { ChevronLeft, Repeat2 } from "lucide-react";
 import { useApp } from "@/components/app-provider";
 import { useToast } from "@/components/ui/toast";
+import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { Button } from "@/components/ui/button";
 import { formatShortDate, fromDateInputValue, toDateInputValue } from "@/lib/dates";
 import {
@@ -47,10 +48,11 @@ export function RepeatQuickMenu({
     quickRepeatAction,
     changeQuickRepeatCycle,
     pauseQuickRepeatUntil,
-    undoKeptRepeatChange,
-    getRepeatUndoToken,
+    undoKeptAction,
+    getKeptActionToken,
   } = useApp();
   const { toast } = useToast();
+  const { runUndo } = useKeptActionToast();
   const [open, setOpen] = React.useState(false);
   const [view, setView] = React.useState<MenuView>("main");
   const [focusRequest, setFocusRequest] = React.useState<FocusRequest>("first");
@@ -172,19 +174,17 @@ export function RepeatQuickMenu({
   if (!repeating) return null;
 
   const handleUndoRepeat = (title: string, expectedToken?: string) => {
-    if (!undoKeptRepeatChange(expectedToken)) {
-      toast({
+    runUndo(() => undoKeptAction("repeat", expectedToken), {
+      success: {
+        title: "Repeat change undone",
+        description: `“${title}” is back as it was.`,
+        tone: "default",
+      },
+      failure: {
         title: "Could not undo repeat change",
         description:
           "The 24-hour Undo copy has expired, a newer repeat change replaced it, or the card changed.",
-        tone: "danger",
-      });
-      return;
-    }
-    toast({
-      title: "Repeat change undone",
-      description: `“${title}” is back as it was.`,
-      tone: "default",
+      },
     });
   };
 
@@ -198,7 +198,7 @@ export function RepeatQuickMenu({
       });
       return;
     }
-    const undoToken = getRepeatUndoToken() ?? undefined;
+    const undoToken = getKeptActionToken("repeat") ?? undefined;
     closeMenu(true);
     const line = repeatStatusLine(result.item, now);
     const copy: Record<QuickRepeatAction, { title: string; description: string }> = {
@@ -242,7 +242,7 @@ export function RepeatQuickMenu({
       });
       return;
     }
-    const undoToken = getRepeatUndoToken() ?? undefined;
+    const undoToken = getKeptActionToken("repeat") ?? undefined;
     closeMenu(true);
     toast({
       title: "Repeat cycle changed",
@@ -271,7 +271,7 @@ export function RepeatQuickMenu({
       });
       return;
     }
-    const undoToken = getRepeatUndoToken() ?? undefined;
+    const undoToken = getKeptActionToken("repeat") ?? undefined;
     const untilDate = fromDateInputValue(result.dateKey);
     const untilLabel = untilDate ? formatShortDate(untilDate) : result.dateKey;
     closeMenu(true);

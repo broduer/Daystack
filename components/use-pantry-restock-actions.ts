@@ -25,7 +25,8 @@ export function usePantryRestockActions({
       const outcome = buyPantryRestock(readPantryData(), itemId, newExpiry, quantity, new Date(), uid);
       if (!outcome.purchase) return null;
       applyPantryData(outcome.data);
-      keptUndo?.recordRestock(
+      keptUndo?.record(
+        "restock",
         { kind: "buy", purchaseId: outcome.purchase.id, itemId: outcome.purchase.itemId },
         outcome.purchase.title,
       );
@@ -66,7 +67,8 @@ export function usePantryRestockActions({
       const outcome = completePantryRestock(readPantryData(), purchaseId, new Date(), uid);
       applyPantryData(outcome.data);
       if (outcome.completed) {
-        keptUndo?.recordRestock(
+        keptUndo?.record(
+          "restock",
           { kind: "complete", completed: outcome.completed },
           outcome.completed.title,
         );

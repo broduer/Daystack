@@ -22,6 +22,11 @@ export function useToast(): ToastContextValue {
   return context;
 }
 
+/** For shared UI that can render without the toast provider in tests. */
+export function useOptionalToast(): ToastContextValue | null {
+  return React.useContext(ToastContext);
+}
+
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const { toasts, toast, dismiss } = useToastState();
   const [mounted, setMounted] = React.useState(false);

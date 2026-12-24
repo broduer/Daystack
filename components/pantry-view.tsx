@@ -34,6 +34,7 @@ import { KeptUndoNotice } from "@/components/kept-undo-notice";
 import { useApp } from "@/components/app-provider";
 import { useCompletion } from "@/components/use-completion";
 import { useToast } from "@/components/ui/toast";
+import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { useNow } from "@/components/hooks";
 import {
   RESTOCK_LATER_DAYS,
@@ -86,19 +87,17 @@ export function PantryView() {
     laterRestock,
     editRestockPurchase,
     completeRestockPurchase,
-    deletedItemUndo,
-    undoKeptDeleteItem,
-    getDeletedItemUndoToken,
-    pantryAddUndo,
-    undoKeptPantryAdd,
-    restockUndo,
-    undoKeptRestockChange,
-    getRestockUndoToken,
-    shoppingRowUndo,
-    undoKeptShoppingRowChange,
+    keptActionInfo,
+    undoKeptAction,
+    getKeptActionToken,
   } = useApp();
   const complete = useCompletion();
   const { toast } = useToast();
+  const { runUndo } = useKeptActionToast();
+  const deletedItemUndo = keptActionInfo("deletedItem");
+  const pantryAddUndo = keptActionInfo("pantryAdd");
+  const restockUndo = keptActionInfo("restock");
+  const shoppingRowUndo = keptActionInfo("shoppingRow");
   const now = useNow();
   const [addOpen, setAddOpen] = React.useState(false);
   const [deletingItem, setDeletingItem] = React.useState<Item | null>(null);
@@ -137,72 +136,63 @@ export function PantryView() {
   };
 
   const handleUndoDelete = (expectedSavedAt?: string) => {
-    const undone = undoKeptDeleteItem(expectedSavedAt);
-    toast(
-      undone
-        ? {
-            title: "Item restored",
-            description: "The deleted item is back in Pantry.",
-            tone: "success",
-          }
-        : {
-            title: "Could not undo delete",
-            description: "The 24-hour Undo copy has expired, a newer delete replaced it, or the item is already back.",
-            tone: "danger",
-          },
-    );
+    runUndo(() => undoKeptAction("deletedItem", expectedSavedAt), {
+      success: {
+        title: "Item restored",
+        description: "The deleted item is back in Pantry.",
+        tone: "success",
+      },
+      failure: {
+        title: "Could not undo delete",
+        description:
+          "The 24-hour Undo copy has expired, a newer delete replaced it, or the item is already back.",
+      },
+    });
   };
 
   const handleUndoRestock = (expectedSavedAt?: string) => {
-    const undone = undoKeptRestockChange(expectedSavedAt);
-    toast(
-      undone
-        ? {
-            title: "Restock change undone",
-            description: "The restock row or stock is back as it was.",
-            tone: "success",
-          }
-        : {
-            title: "Could not undo restock",
-            description: "The 24-hour Undo copy has expired, a newer restock change replaced it, or the item changed.",
-            tone: "danger",
-          },
-    );
+    runUndo(() => undoKeptAction("restock", expectedSavedAt), {
+      success: {
+        title: "Restock change undone",
+        description: "The restock row or stock is back as it was.",
+        tone: "success",
+      },
+      failure: {
+        title: "Could not undo restock",
+        description:
+          "The 24-hour Undo copy has expired, a newer restock change replaced it, or the item changed.",
+      },
+    });
   };
 
   const handleUndoShoppingRow = () => {
-    const undone = undoKeptShoppingRowChange();
-    toast(
-      undone
-        ? {
-            title: "Shopping row restored",
-            description: "The shopping row is back as it was.",
-            tone: "success",
-          }
-        : {
-            title: "Could not undo shopping change",
-            description: "The 24-hour Undo copy has expired, a newer row change replaced it, or the row changed.",
-            tone: "danger",
-          },
-    );
+    runUndo(() => undoKeptAction("shoppingRow"), {
+      success: {
+        title: "Shopping row restored",
+        description: "The shopping row is back as it was.",
+        tone: "success",
+      },
+      failure: {
+        title: "Could not undo shopping change",
+        description:
+          "The 24-hour Undo copy has expired, a newer row change replaced it, or the row changed.",
+      },
+    });
   };
 
   const handleUndoPantryAdd = () => {
-    const undone = undoKeptPantryAdd();
-    toast(
-      undone
-        ? {
-            title: "Pantry add undone",
-            description: `“${pantryAddUndo?.title ?? "Pantry item"}” stock is back to before.`,
-            tone: "success",
-          }
-        : {
-            title: "Could not undo Pantry add",
-            description:
-              "The 24-hour Undo copy has expired, a newer Pantry add replaced it, or the item or shopping row changed.",
-            tone: "danger",
-          },
-    );
+    runUndo(() => undoKeptAction("pantryAdd"), {
+      success: {
+        title: "Pantry add undone",
+        description: `“${keptActionInfo("pantryAdd")?.title ?? "Pantry item"}” stock is back to before.`,
+        tone: "success",
+      },
+      failure: {
+        title: "Could not undo Pantry add",
+        description:
+          "The 24-hour Undo copy has expired, a newer Pantry add replaced it, or the item or shopping row changed.",
+      },
+    });
   };
 
   const handleDeleteConfirm = () => {
@@ -214,7 +204,7 @@ export function PantryView() {
       toast({ title: "Item is already gone", description: `“${title}” is no longer in Pantry.`, tone: "default" });
       return;
     }
-    const undoToken = getDeletedItemUndoToken() ?? undefined;
+    const undoToken = getKeptActionToken("deletedItem") ?? undefined;
     toast({
       title: `Deleted · ${title}`,
       description: "Removed from Pantry. Its item history is kept. Undo is kept for 24 hours.",
@@ -227,7 +217,7 @@ export function PantryView() {
     const purchase = buyRestock(card.itemId, newExpiry);
     if (!purchase) return;
     const expiry = fromDateInputValue(purchase.newExpiry);
-    const undoToken = getRestockUndoToken() ?? undefined;
+    const undoToken = getKeptActionToken("restock") ?? undefined;
     toast({
       title: "Added to shopping list",
       description: `${purchase.title} ×${purchase.quantity}${purchase.unit ? ` ${purchase.unit}` : ""} is on the list.${
@@ -252,7 +242,7 @@ export function PantryView() {
     const expiry = parseIso(completed.expiresAt);
     const added = quantityLabel({ quantity: completed.quantityAdded, unit: completed.unit });
     const after = quantityLabel({ quantity: completed.quantityAfter, unit: completed.unit });
-    const undoToken = getRestockUndoToken() ?? undefined;
+    const undoToken = getKeptActionToken("restock") ?? undefined;
     toast({
       title: `Restocked · ${completed.title}`,
       description: `+${added} added to stock (now ${after}).${

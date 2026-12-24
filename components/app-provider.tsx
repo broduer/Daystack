@@ -12,7 +12,11 @@ import {
 } from "@/lib/storage";
 import { emptyPersistedState } from "@/lib/reset-demo";
 import type { KeptClearUndoInfo } from "@/lib/kept-undo";
-import type { KeptActionUndoInfo } from "@/lib/kept-action-undo";
+import type {
+  BulkCardsUndoPayload,
+  KeptActionUndoInfo,
+  PantryKeptActionId,
+} from "@/lib/kept-action-undo";
 import type { RestoreUndoSummary } from "@/lib/restore-undo";
 import {
   FOCUS_LOG_STORAGE_KEY,
@@ -22,6 +26,7 @@ import {
 } from "@/lib/focus-log";
 import { readBrowserStorageValue, restoreBrowserStorageValue } from "@/lib/browser-storage";
 import { usePantryStore } from "@/components/use-pantry-store";
+import { PANTRY_SECTION_NAMES, pantrySectionStorageKey } from "@/lib/pantry-store";
 import { useReviewStore } from "@/components/use-review-store";
 import { useReminderStore } from "@/components/use-reminder-store";
 import { useBackupTools } from "@/components/use-backup-tools";
@@ -93,7 +98,7 @@ interface AppContextValue {
   reset: ResetState;
   hydrated: boolean;
   addItems: (drafts: ItemDraft[], source: ItemSource) => Item[];
-  completeItem: (id: string, options?: { keepUndo?: boolean }) => CompleteResult | null;
+  completeItem: (id: string) => CompleteResult | null;
   undoComplete: (
     id: string,
     spawnedId: string | null,
@@ -102,6 +107,10 @@ interface AppContextValue {
   ) => void;
   snoozeDueReminder: (id: string, choice?: DueReminderSnoozeAction | number) => Item | null;
   snoozeItem: (id: string) => string | null;
+  /** Closes several cards with one multi-card kept Undo copy. */
+  bulkCloseItems: (ids: string[]) => BulkCardsUndoPayload | null;
+  /** Snoozes several cards with one multi-card kept Undo copy. */
+  bulkSnoozeItems: (ids: string[]) => BulkCardsUndoPayload | null;
   wakeItem: (id: string) => void;
   splitItem: (id: string) => SplitResult | null;
   undoSplit: (originalId: string, firstStepId: string, previousEffort: number, historyEntryId?: string | null) => void;
@@ -109,12 +118,12 @@ interface AppContextValue {
   restoreItem: (previous: Item, historyEntryIds?: string[]) => void;
   /** Removes a card; a Food item leaves one Deleted row in item history. */
   deleteItem: (id: string) => boolean;
-  /** The last deleted Pantry item is kept for Undo for up to 24 hours. */
-  deletedItemUndo: KeptActionUndoInfo | null;
-  /** Puts the last deleted Pantry item back and clears its kept copy. */
-  undoKeptDeleteItem: (expectedSavedAt?: string) => boolean;
-  /** Saved time of the active deleted-item copy, for its own toast Undo. */
-  getDeletedItemUndoToken: () => string | null;
+  /** Kept copy info for one action slot, or null when none is active. */
+  keptActionInfo: (id: PantryKeptActionId) => KeptActionUndoInfo | null;
+  /** Undoes one kept action slot and clears its copy. */
+  undoKeptAction: (id: PantryKeptActionId, expectedToken?: string) => boolean;
+  /** Token of the active copy in one slot, for its own toast or notice. */
+  getKeptActionToken: (id: PantryKeptActionId) => string | null;
   quickRepeatAction: (id: string, action: QuickRepeatAction) => QuickRepeatResult | null;
   changeQuickRepeatCycle: (
     id: string,
@@ -180,38 +189,6 @@ interface AppContextValue {
   completeRestockPurchase: (purchaseId: string) => RestockCompleted | null;
   /** Restores the stock and expiry and removes the restock history row. */
   undoRestockCompletion: (completed: RestockCompleted) => boolean;
-  /** The last restock change is kept for Undo for up to 24 hours. */
-  restockUndo: KeptActionUndoInfo | null;
-  /** Undoes the kept restock change once and clears its kept copy. */
-  undoKeptRestockChange: (expectedSavedAt?: string) => boolean;
-  /** Saved time of the active restock copy, for its own toast Undo. */
-  getRestockUndoToken: () => string | null;
-  /** The last shopping row change is kept for Undo for up to 24 hours. */
-  shoppingRowUndo: KeptActionUndoInfo | null;
-  /** Undoes the kept shopping row change once and clears its kept copy. */
-  undoKeptShoppingRowChange: (expectedSavedAt?: string) => boolean;
-  /** Saved time of the active shopping-row copy, for its own toast Undo. */
-  getShoppingRowUndoToken: () => string | null;
-  /** The last card edit is kept for Undo for up to 24 hours. */
-  cardEditUndo: KeptActionUndoInfo | null;
-  undoKeptCardEdit: (expectedToken?: string) => boolean;
-  getCardEditUndoToken: () => string | null;
-  /** The last repeat change is kept for Undo for up to 24 hours. */
-  repeatUndo: KeptActionUndoInfo | null;
-  undoKeptRepeatChange: (expectedToken?: string) => boolean;
-  getRepeatUndoToken: () => string | null;
-  /** The last completed card is kept for Undo for up to 24 hours. */
-  cardCompleteUndo: KeptActionUndoInfo | null;
-  undoKeptCardComplete: (expectedToken?: string) => boolean;
-  getCardCompleteUndoToken: () => string | null;
-  /** The last split card is kept for Undo for up to 24 hours. */
-  cardSplitUndo: KeptActionUndoInfo | null;
-  undoKeptCardSplit: (expectedToken?: string) => boolean;
-  getCardSplitUndoToken: () => string | null;
-  /** The last Add to Pantry change is kept for Undo for up to 24 hours. */
-  pantryAddUndo: KeptActionUndoInfo | null;
-  undoKeptPantryAdd: (expectedToken?: string) => boolean;
-  getPantryAddUndoToken: () => string | null;
   adjustQuantity: (id: string, delta: number) => void;
   toggleResetStep: (stepId: string) => void;
   loadDemo: () => number;
@@ -235,6 +212,11 @@ export function useApp(): AppContextValue {
   const context = React.useContext(AppContext);
   if (!context) throw new Error("useApp must be used inside AppProvider");
   return context;
+}
+
+/** For parts that can render in a standalone card without the app provider. */
+export function useOptionalApp(): AppContextValue | null {
+  return React.useContext(AppContext);
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
@@ -301,30 +283,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   });
   const {
     recorder: pantryKeptUndoRecorder,
-    deletedItemUndo,
-    restockUndo,
-    shoppingRowUndo,
-    cardEditUndo,
-    repeatUndo,
-    cardCompleteUndo,
-    cardSplitUndo,
-    pantryAddUndo,
-    undoKeptDeleteItem,
-    undoKeptRestockChange,
-    undoKeptShoppingRowChange,
-    undoKeptCardEdit,
-    undoKeptRepeatChange,
-    undoKeptCardComplete,
-    undoKeptCardSplit,
-    undoKeptPantryAdd,
-    getDeletedItemUndoToken,
-    getRestockUndoToken,
-    getShoppingRowUndoToken,
-    getCardEditUndoToken,
-    getRepeatUndoToken,
-    getCardCompleteUndoToken,
-    getCardSplitUndoToken,
-    getPantryAddUndoToken,
+    keptActionInfo,
+    undoKeptAction,
+    getKeptActionToken,
     clearKeptPantryUndos,
   } = useKeptPantryUndos({
     stateRef,
@@ -420,17 +381,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [state, hydrated]);
 
-  // Keep multiple tabs in sync. The Pantry, review, and reminder stores follow
-  // storage events for their own keys.
+  // Keep multiple tabs in sync. Card and Pantry section storage events also
+  // prune kept copies here when another tab changed cards or stock.
   React.useEffect(() => {
+    const pantryKeys = new Set(
+      PANTRY_SECTION_NAMES.map((section) => pantrySectionStorageKey(section)),
+    );
     const onStorage = (event: StorageEvent) => {
-      if (event.key !== STORAGE_KEY || !event.newValue) return;
-      const parsed = parsePersisted(event.newValue, new Date());
-      if (parsed) commit(parsed);
+      if (!event.key) return;
+      let items = stateRef.current.items;
+      if (event.key === STORAGE_KEY) {
+        if (!event.newValue) return;
+        const parsed = parsePersisted(event.newValue, new Date());
+        if (!parsed) return;
+        commit(parsed);
+        items = parsed.items;
+      } else if (!pantryKeys.has(event.key)) {
+        return;
+      }
+      pantryKeptUndoRecorder.pruneStale({ items, ...getPantrySections() });
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [commit]);
+  }, [commit, pantryKeptUndoRecorder, getPantrySections]);
 
   // Clear the kept shopping trip summary at its 24-hour end even when Pantry
   // is not mounted. Startup also removes an expired stored summary.
@@ -604,30 +577,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       reset: state.reset,
       hydrated,
       ...pantryActions,
-      deletedItemUndo,
-      undoKeptDeleteItem,
-      getDeletedItemUndoToken,
-      restockUndo,
-      undoKeptRestockChange,
-      getRestockUndoToken,
-      shoppingRowUndo,
-      undoKeptShoppingRowChange,
-      getShoppingRowUndoToken,
-      cardEditUndo,
-      undoKeptCardEdit,
-      getCardEditUndoToken,
-      repeatUndo,
-      undoKeptRepeatChange,
-      getRepeatUndoToken,
-      cardCompleteUndo,
-      undoKeptCardComplete,
-      getCardCompleteUndoToken,
-      cardSplitUndo,
-      undoKeptCardSplit,
-      getCardSplitUndoToken,
-      pantryAddUndo,
-      undoKeptPantryAdd,
-      getPantryAddUndoToken,
+      keptActionInfo,
+      undoKeptAction,
+      getKeptActionToken,
       moveReviewToToday,
       rescheduleReview,
       undoReviewMoves,
@@ -664,30 +616,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       state.reset,
       hydrated,
       pantryActions,
-      deletedItemUndo,
-      undoKeptDeleteItem,
-      getDeletedItemUndoToken,
-      restockUndo,
-      undoKeptRestockChange,
-      getRestockUndoToken,
-      shoppingRowUndo,
-      undoKeptShoppingRowChange,
-      getShoppingRowUndoToken,
-      cardEditUndo,
-      undoKeptCardEdit,
-      getCardEditUndoToken,
-      repeatUndo,
-      undoKeptRepeatChange,
-      getRepeatUndoToken,
-      cardCompleteUndo,
-      undoKeptCardComplete,
-      getCardCompleteUndoToken,
-      cardSplitUndo,
-      undoKeptCardSplit,
-      getCardSplitUndoToken,
-      pantryAddUndo,
-      undoKeptPantryAdd,
-      getPantryAddUndoToken,
+      keptActionInfo,
+      undoKeptAction,
+      getKeptActionToken,
       moveReviewToToday,
       rescheduleReview,
       undoReviewMoves,

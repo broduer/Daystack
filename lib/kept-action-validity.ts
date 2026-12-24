@@ -1,4 +1,7 @@
 import type {
+  BulkCardsUndoPayload,
+  BulkCloseUndoEntry,
+  BulkSnoozeUndoEntry,
   CardCompleteUndoPayload,
   CardEditUndoPayload,
   CardSplitUndoPayload,
@@ -21,7 +24,8 @@ export type KeptActionRecoveryId =
   | "repeat"
   | "cardComplete"
   | "cardSplit"
-  | "pantryAdd";
+  | "pantryAdd"
+  | "bulkCards";
 
 /** Compares every saved card field. Used for exact after-change snapshots. */
 export function itemSnapshotsEqual(left: Item, right: Item): boolean {
@@ -152,6 +156,45 @@ export function isPantryAddUndoUsable(
   return shoppingRowsEqual(currentRow, payload.rowAfter);
 }
 
+export function isBulkCloseEntryUsable(
+  data: PantryDataState,
+  entry: BulkCloseUndoEntry,
+): boolean {
+  return isCardCompleteUndoUsable(data, entry);
+}
+
+export function isBulkSnoozeEntryUsable(
+  data: PantryDataState,
+  entry: BulkSnoozeUndoEntry,
+): boolean {
+  const current = data.items.find((item) => item.id === entry.after.id);
+  return Boolean(current && itemSnapshotsEqual(current, entry.after));
+}
+
+export function usableBulkCloseEntries(
+  data: PantryDataState,
+  payload: Extract<BulkCardsUndoPayload, { kind: "close" }>,
+): BulkCloseUndoEntry[] {
+  return payload.entries.filter((entry) => isBulkCloseEntryUsable(data, entry));
+}
+
+export function usableBulkSnoozeEntries(
+  data: PantryDataState,
+  payload: Extract<BulkCardsUndoPayload, { kind: "snooze" }>,
+): BulkSnoozeUndoEntry[] {
+  return payload.entries.filter((entry) => isBulkSnoozeEntryUsable(data, entry));
+}
+
+export function isBulkCardsUndoUsable(
+  data: PantryDataState,
+  payload: BulkCardsUndoPayload,
+): boolean {
+  if (payload.kind === "close") {
+    return payload.entries.some((entry) => isBulkCloseEntryUsable(data, entry));
+  }
+  return payload.entries.some((entry) => isBulkSnoozeEntryUsable(data, entry));
+}
+
 /** True when a kept copy for this action can still restore the saved result. */
 export function isKeptActionPayloadUsable(
   id: KeptActionRecoveryId,
@@ -176,5 +219,7 @@ export function isKeptActionPayloadUsable(
       return isCardSplitUndoUsable(data, payload as CardSplitUndoPayload);
     case "pantryAdd":
       return isPantryAddUndoUsable(data, payload as PantryAddUndoPayload, now);
+    case "bulkCards":
+      return isBulkCardsUndoUsable(data, payload as BulkCardsUndoPayload);
   }
 }

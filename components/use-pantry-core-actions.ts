@@ -3,6 +3,11 @@
 import * as React from "react";
 import type { CardEditInput, CardEditOutcome } from "@/lib/card-edit";
 import { notifyConnectorEvent } from "@/lib/connectors";
+import type {
+  BulkCardsUndoPayload,
+  BulkCloseUndoEntry,
+  BulkSnoozeUndoEntry,
+} from "@/lib/kept-action-undo";
 import { addDays, startOfDay } from "@/lib/dates";
 import {
   DUE_REMINDER_ACTION_SNOOZE,
@@ -77,19 +82,17 @@ export function usePantryCoreActions({
   );
 
   const completeItem = React.useCallback(
-    (id: string, options?: { keepUndo?: boolean }): CompleteResult | null => {
+    (id: string): CompleteResult | null => {
       const now = new Date();
       const outcome = completePantryItem(readPantryData(), id, now, uid);
       if (!outcome.result) return null;
       applyPantryData(outcome.data);
-      if (options?.keepUndo !== false) {
-        keptUndo?.recordCardComplete({
-          completedItem: outcome.result.completedItem,
-          spawnedItem: outcome.result.spawnedItem,
-          historyEntryId: outcome.result.historyEntryId,
-          spawnedHistoryEntryId: outcome.result.spawnedHistoryEntryId,
-        });
-      }
+      keptUndo?.record("cardComplete", {
+        completedItem: outcome.result.completedItem,
+        spawnedItem: outcome.result.spawnedItem,
+        historyEntryId: outcome.result.historyEntryId,
+        spawnedHistoryEntryId: outcome.result.spawnedHistoryEntryId,
+      });
       notifyConnectorEvent("item.completed", outcome.result.completedItem, now);
       return {
         title: outcome.result.title,
@@ -160,6 +163,64 @@ export function usePantryCoreActions({
     [stateRef, commit, readPantryData, keptUndo],
   );
 
+  const bulkCloseItems = React.useCallback(
+    (ids: string[]): BulkCardsUndoPayload | null => {
+      const now = new Date();
+      let data = readPantryData();
+      const entries: BulkCloseUndoEntry[] = [];
+      const seen = new Set<string>();
+      for (const id of ids) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const outcome = completePantryItem(data, id, now, uid);
+        if (!outcome.result) continue;
+        data = outcome.data;
+        entries.push({
+          completedItem: outcome.result.completedItem,
+          spawnedItem: outcome.result.spawnedItem,
+          historyEntryId: outcome.result.historyEntryId,
+          spawnedHistoryEntryId: outcome.result.spawnedHistoryEntryId,
+        });
+        notifyConnectorEvent("item.completed", outcome.result.completedItem, now);
+      }
+      if (entries.length === 0) return null;
+      applyPantryData(data);
+      const payload: BulkCardsUndoPayload = { kind: "close", entries };
+      keptUndo?.record("bulkCards", payload);
+      return payload;
+    },
+    [applyPantryData, readPantryData, keptUndo],
+  );
+
+  const bulkSnoozeItems = React.useCallback(
+    (ids: string[]): BulkCardsUndoPayload | null => {
+      const current = stateRef.current;
+      const now = new Date();
+      const until = addDays(startOfDay(now), 1);
+      until.setHours(8, 0, 0, 0);
+      const untilIso = until.toISOString();
+      let items = current.items;
+      const entries: BulkSnoozeUndoEntry[] = [];
+      const seen = new Set<string>();
+      for (const id of ids) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const before = items.find((item) => item.id === id);
+        if (!before || before.status === "done") continue;
+        const after: Item = { ...before, status: "snoozed", snoozedUntil: untilIso };
+        items = items.map((item) => (item.id === id ? after : item));
+        entries.push({ before, after });
+        notifyConnectorEvent("item.snoozed", after, now);
+      }
+      if (entries.length === 0) return null;
+      applyPantryData({ ...readPantryData(), items });
+      const payload: BulkCardsUndoPayload = { kind: "snooze", entries };
+      keptUndo?.record("bulkCards", payload);
+      return payload;
+    },
+    [stateRef, applyPantryData, readPantryData, keptUndo],
+  );
+
   const wakeItem = React.useCallback(
     (id: string) => {
       const current = stateRef.current;
@@ -182,7 +243,7 @@ export function usePantryCoreActions({
       const originalAfter = outcome.data.items.find((item) => item.id === id);
       const firstStep = outcome.data.items.find((item) => item.id === outcome.result!.firstStepId);
       if (originalAfter && firstStep) {
-        keptUndo?.recordCardSplit({
+        keptUndo?.record("cardSplit", {
           originalId: id,
           firstStepId: outcome.result.firstStepId,
           previousEffort: outcome.result.previousEffort,
@@ -222,7 +283,8 @@ export function usePantryCoreActions({
       if (!outcome.outcome) return null;
       if (outcome.outcome.ok) {
         applyPantryData(outcome.data);
-        keptUndo?.recordCardEdit(
+        keptUndo?.record(
+          "cardEdit",
           {
             itemId: id,
             previous: outcome.outcome.previous,
@@ -254,7 +316,8 @@ export function usePantryCoreActions({
       if (previous && outcome.result.changed) {
         const after = outcome.data.items.find((item) => item.id === id);
         if (after) {
-          keptUndo?.recordRepeat(
+          keptUndo?.record(
+            "repeat",
             { kind: action, previous, after, historyEntryIds: outcome.historyEntryIds },
             previous.title,
           );
@@ -275,7 +338,8 @@ export function usePantryCoreActions({
       if (previous && outcome.result.changed) {
         const after = outcome.data.items.find((item) => item.id === id);
         if (after) {
-          keptUndo?.recordRepeat(
+          keptUndo?.record(
+            "repeat",
             {
               kind: "cycle",
               previous,
@@ -301,7 +365,8 @@ export function usePantryCoreActions({
       if (previous && outcome.result.changed) {
         const after = outcome.data.items.find((item) => item.id === id);
         if (after) {
-          keptUndo?.recordRepeat(
+          keptUndo?.record(
+            "repeat",
             { kind: "pause-until", previous, after, historyEntryIds: [] },
             previous.title,
           );
@@ -326,6 +391,8 @@ export function usePantryCoreActions({
       snoozeDueReminder,
       undoComplete,
       snoozeItem,
+      bulkCloseItems,
+      bulkSnoozeItems,
       wakeItem,
       splitItem,
       undoSplit,
@@ -342,6 +409,8 @@ export function usePantryCoreActions({
       snoozeDueReminder,
       undoComplete,
       snoozeItem,
+      bulkCloseItems,
+      bulkSnoozeItems,
       wakeItem,
       splitItem,
       undoSplit,

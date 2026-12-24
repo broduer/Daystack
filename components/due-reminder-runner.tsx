@@ -5,6 +5,7 @@ import { useApp } from "@/components/app-provider";
 import { requestOpenCard } from "@/components/card-deep-link";
 import { useFocus } from "@/components/focus-provider";
 import { useToast } from "@/components/ui/toast";
+import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import {
   DUE_REMINDER_ACTION_DONE,
   DUE_REMINDER_ACTION_MESSAGE_TYPE,
@@ -113,14 +114,15 @@ export function DueReminderRunner() {
     items,
     hydrated,
     completeItem,
-    undoKeptCardComplete,
-    getCardCompleteUndoToken,
+    undoKeptAction,
+    getKeptActionToken,
     snoozeDueReminder,
     reminderHistory,
     recordReminderEvents,
   } = useApp();
   const { notify, hydrated: focusHydrated } = useFocus();
   const { toast } = useToast();
+  const { runUndo } = useKeptActionToast();
   const toastRef = React.useRef(toast);
   toastRef.current = toast;
   const historyRef = React.useRef(reminderHistory);
@@ -140,7 +142,7 @@ export function DueReminderRunner() {
       if (action === DUE_REMINDER_ACTION_DONE) {
         const result = completeItem(itemId);
         if (!result) return;
-        const undoToken = getCardCompleteUndoToken() ?? undefined;
+        const undoToken = getKeptActionToken("cardComplete") ?? undefined;
         const dueAt = target ? dueReminderTime(target) : null;
         if (target && dueAt !== null) {
           recordReminderEvents([
@@ -164,19 +166,17 @@ export function DueReminderRunner() {
             action: {
               label: "Undo",
               onClick: () => {
-                if (!undoKeptCardComplete(undoToken)) {
-                  toastRef.current({
+                runUndo(() => undoKeptAction("cardComplete", undoToken), {
+                  success: {
+                    title: "Complete undone",
+                    description: `“${result.title}” is back on your stack.`,
+                    tone: "success",
+                  },
+                  failure: {
                     title: "Could not undo complete",
                     description:
                       "The 24-hour Undo copy has expired, a newer complete replaced it, or the card or its repeat changed.",
-                    tone: "danger",
-                  });
-                  return;
-                }
-                toastRef.current({
-                  title: "Complete undone",
-                  description: `“${result.title}” is back on your stack.`,
-                  tone: "success",
+                  },
                 });
               },
             },
@@ -215,8 +215,9 @@ export function DueReminderRunner() {
     },
     [
       completeItem,
-      undoKeptCardComplete,
-      getCardCompleteUndoToken,
+      undoKeptAction,
+      getKeptActionToken,
+      runUndo,
       snoozeDueReminder,
       items,
       recordReminderEvents,

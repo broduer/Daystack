@@ -24,6 +24,7 @@ import { CalendarExportButton } from "@/components/calendar-export-button";
 import { CardEditButton } from "@/components/card-edit-button";
 import { RepeatQuickMenu, RepeatSummaryLine } from "@/components/repeat-quick-menu";
 import { useToast } from "@/components/ui/toast";
+import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { useApp } from "@/components/app-provider";
 import { useNow } from "@/components/hooks";
 import {
@@ -51,6 +52,11 @@ import {
   type SavedSearch,
 } from "@/lib/saved-searches";
 import { planBulkAction } from "@/lib/bulk";
+import {
+  BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
+  BULK_CARDS_UNDO_SUCCESS,
+  bulkCardsUndoFailureTitle,
+} from "@/lib/kept-action-undo";
 import { dueLabel, expiryLabel, formatDueTime, formatMoney, formatShortDate, parseIso } from "@/lib/dates";
 import { CATEGORIES, type Category, type Item } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -75,8 +81,16 @@ function parseAmount(value: string): number | null {
 }
 
 export function SearchView() {
-  const { items, hydrated, completeItem, undoComplete, snoozeItem, wakeItem } = useApp();
+  const {
+    items,
+    hydrated,
+    bulkCloseItems,
+    bulkSnoozeItems,
+    undoKeptAction,
+    getKeptActionToken,
+  } = useApp();
   const { toast } = useToast();
+  const { undoAction } = useKeptActionToast();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -227,60 +241,41 @@ export function SearchView() {
       return;
     }
     if (action === "close") {
-      const closed: Array<{
-        id: string;
-        spawnedId: string | null;
-        historyEntryId: string | null;
-        spawnedHistoryEntryId: string | null;
-      }> = [];
-      for (const id of plan.itemIds) {
-        // Bulk close keeps its own multi-card toast Undo and must not overwrite
-        // the single-card kept copy with only the last closed card.
-        const result = completeItem(id, { keepUndo: false });
-        if (result) {
-          closed.push({
-            id,
-            spawnedId: result.spawnedId,
-            historyEntryId: result.historyEntryId,
-            spawnedHistoryEntryId: result.spawnedHistoryEntryId,
-          });
-        }
-      }
-      if (closed.length === 0) return;
+      const payload = bulkCloseItems(plan.itemIds);
+      if (!payload) return;
+      const count = payload.entries.length;
+      const undoToken = getKeptActionToken("bulkCards") ?? undefined;
       setSelectedIds(new Set());
       toast({
-        title: `Closed ${closed.length} ${closed.length === 1 ? "card" : "cards"}`,
+        title: `Closed ${count} ${count === 1 ? "card" : "cards"}`,
         description: "They moved to Done and left the active stack.",
         tone: "success",
-        action: {
-          label: "Undo",
-          onClick: () =>
-            closed.forEach((entry) =>
-              undoComplete(
-                entry.id,
-                entry.spawnedId,
-                entry.historyEntryId,
-                entry.spawnedHistoryEntryId,
-              ),
-            ),
-        },
+        action: undoAction(() => undoKeptAction("bulkCards", undoToken), {
+          success: BULK_CARDS_UNDO_SUCCESS,
+          failure: {
+            title: bulkCardsUndoFailureTitle("close"),
+            description: BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
+          },
+        }),
       });
       return;
     }
-    const snoozed: string[] = [];
-    for (const id of plan.itemIds) {
-      if (snoozeItem(id)) snoozed.push(id);
-    }
-    if (snoozed.length === 0) return;
+    const payload = bulkSnoozeItems(plan.itemIds);
+    if (!payload) return;
+    const count = payload.entries.length;
+    const undoToken = getKeptActionToken("bulkCards") ?? undefined;
     setSelectedIds(new Set());
     toast({
-      title: `Snoozed ${snoozed.length} ${snoozed.length === 1 ? "card" : "cards"}`,
+      title: `Snoozed ${count} ${count === 1 ? "card" : "cards"}`,
       description: "They come back tomorrow at 8:00 AM.",
       tone: "default",
-      action: {
-        label: "Undo",
-        onClick: () => snoozed.forEach((id) => wakeItem(id)),
-      },
+      action: undoAction(() => undoKeptAction("bulkCards", undoToken), {
+        success: BULK_CARDS_UNDO_SUCCESS,
+        failure: {
+          title: bulkCardsUndoFailureTitle("snooze"),
+          description: BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
+        },
+      }),
     });
   };
 

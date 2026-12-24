@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useApp } from "@/components/app-provider";
 import { useToast } from "@/components/ui/toast";
+import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import {
   quantityLabel,
   shoppingListText,
@@ -95,16 +96,15 @@ export function usePantryShopping(now: Date) {
     markShoppingNotFound,
     clearShoppingNotFound,
     moveShoppingToNextWeek,
-    undoKeptShoppingRowChange,
-    getShoppingRowUndoToken,
-    undoKeptPantryAdd,
-    getPantryAddUndoToken,
+    undoKeptAction,
+    getKeptActionToken,
     addShoppingItemToPantry,
     dismissShoppingOffer,
     completeShoppingTrip,
     undoShoppingTrip,
   } = useApp();
   const { toast } = useToast();
+  const { runUndo } = useKeptActionToast();
   const [copied, setCopied] = React.useState(false);
   const [tripDraft, setTripDraft] = React.useState<ShoppingTripDraft>(emptyShoppingTripDraft);
   const [tripDraftLoaded, setTripDraftLoaded] = React.useState(false);
@@ -242,26 +242,24 @@ export function usePantryShopping(now: Date) {
   };
 
   const handleUndoShoppingRow = (title: string, expectedSavedAt?: string) => {
-    if (!undoKeptShoppingRowChange(expectedSavedAt)) {
-      toast({
+    runUndo(() => undoKeptAction("shoppingRow", expectedSavedAt), {
+      success: {
+        title: "Shopping row restored",
+        description: `“${title}” is back as it was.`,
+        tone: "default",
+      },
+      failure: {
         title: "Could not undo shopping change",
         description:
           "The 24-hour Undo copy has expired, a newer change replaced it, or the row or item changed.",
-        tone: "danger",
-      });
-      return;
-    }
-    toast({
-      title: "Shopping row restored",
-      description: `“${title}” is back as it was.`,
-      tone: "default",
+      },
     });
   };
 
   const handleGotShopping = (entry: ShoppingItem) => {
     const undo = gotShoppingItem(entry);
     if (!undo) return;
-    const expectedSavedAt = getShoppingRowUndoToken() ?? undefined;
+    const expectedSavedAt = getKeptActionToken("shoppingRow") ?? undefined;
     const offer = buildPantryOffer(entry, items, now);
     toast({
       title: `Got it · ${entry.title}`,
@@ -277,19 +275,17 @@ export function usePantryShopping(now: Date) {
   };
 
   const handleUndoPantryAdd = (title: string, expectedToken?: string) => {
-    if (!undoKeptPantryAdd(expectedToken)) {
-      toast({
+    runUndo(() => undoKeptAction("pantryAdd", expectedToken), {
+      success: {
+        title: "Pantry add undone",
+        description: `“${title}” stock is back to before.`,
+        tone: "default",
+      },
+      failure: {
         title: "Could not undo Pantry add",
         description:
           "The 24-hour Undo copy has expired, a newer Pantry add replaced it, or the item or shopping row changed.",
-        tone: "danger",
-      });
-      return;
-    }
-    toast({
-      title: "Pantry add undone",
-      description: `“${title}” stock is back to before.`,
-      tone: "default",
+      },
     });
   };
 
@@ -303,7 +299,7 @@ export function usePantryShopping(now: Date) {
       });
       return;
     }
-    const undoToken = getPantryAddUndoToken() ?? undefined;
+    const undoToken = getKeptActionToken("pantryAdd") ?? undefined;
     const amount = quantityLabel({ quantity: added.quantityAdded, unit: added.unit });
     const after = quantityLabel({ quantity: added.quantityAfter, unit: added.unit });
     toast({
@@ -325,7 +321,7 @@ export function usePantryShopping(now: Date) {
     if (entry.notFound) {
       const undo = clearShoppingNotFound(entry);
       if (!undo) return;
-      const expectedSavedAt = getShoppingRowUndoToken() ?? undefined;
+      const expectedSavedAt = getKeptActionToken("shoppingRow") ?? undefined;
       toast({
         title: `Mark cleared · ${entry.title}`,
         description: "The shopping row is active again.",
@@ -339,7 +335,7 @@ export function usePantryShopping(now: Date) {
     }
     const undo = markShoppingNotFound(entry);
     if (!undo) return;
-    const expectedSavedAt = getShoppingRowUndoToken() ?? undefined;
+    const expectedSavedAt = getKeptActionToken("shoppingRow") ?? undefined;
     toast({
       title: `Not found · ${entry.title}`,
       description: "Kept on the list and marked Not found. Move it to next week when you are ready.",
@@ -354,7 +350,7 @@ export function usePantryShopping(now: Date) {
   const handleMoveShoppingNextWeek = (entry: ShoppingItem) => {
     const moved = moveShoppingToNextWeek(entry);
     if (!moved) return;
-    const expectedSavedAt = getShoppingRowUndoToken() ?? undefined;
+    const expectedSavedAt = getKeptActionToken("shoppingRow") ?? undefined;
     const until = parseIso(moved.until);
     toast({
       title: `Moved to next week · ${entry.title}`,
