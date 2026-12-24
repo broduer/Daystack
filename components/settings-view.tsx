@@ -9,7 +9,6 @@ import { useToast } from "@/components/ui/toast";
 import { useApp } from "@/components/app-provider";
 import { useFocus } from "@/components/focus-provider";
 import { ReminderHistoryList } from "@/components/reminder-history-list";
-import { KeptUndoNotice } from "@/components/kept-undo-notice";
 import { KeptUndoRecoveryCard } from "@/components/kept-undo-recovery-card";
 import type { FocusNotificationPermission } from "@/lib/focus";
 import {
@@ -23,7 +22,6 @@ export function SettingsView() {
   const {
     hydrated,
     reminderHistory,
-    reminderHistoryUndo,
     clearReminderHistory,
     undoClearReminderHistory,
     getReminderHistoryUndoToken,
@@ -121,7 +119,7 @@ export function SettingsView() {
     setConfirmOpen(false);
     toast({
       title: "Reminder history cleared",
-      description: `${count === 1 ? "1 reminder is" : `${count} reminders are`} hidden for now. Undo is kept for 24 hours in Settings.`,
+      description: `${count === 1 ? "1 reminder is" : `${count} reminders are`} hidden for now. Undo is kept for 24 hours.`,
       tone: "success",
       duration: 7000,
       action: {
@@ -279,21 +277,6 @@ export function SettingsView() {
             ariaLabel="Reminder history"
           />
         </div>
-        {reminderHistoryUndo ? (
-          <div className="mt-4">
-            <KeptUndoNotice
-              message={
-                <>
-                  {reminderHistoryUndo.count === 1
-                    ? "1 cleared reminder is"
-                    : `${reminderHistoryUndo.count} cleared reminders are`}{" "}
-                  kept for Undo for 24 hours.
-                </>
-              }
-              onUndo={() => handleUndoClearReminderHistory()}
-            />
-          </div>
-        ) : null}
         {reminderHistory.length > 0 ? (
           <div className="mt-4 rounded-2xl border border-line/70 bg-canvas/30 p-3">
             <Button

@@ -3,7 +3,6 @@
 import * as React from "react";
 import { Trash2 } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
-import { KeptUndoNotice } from "@/components/kept-undo-notice";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { formatShortDate, formatTime, fromDateInputValue, parseIso } from "@/lib/dates";
@@ -85,7 +84,7 @@ export function ReviewMoveLog({
         {entries.length === 0 ? (
           <p className="mt-2 rounded-2xl border border-dashed border-line-strong bg-canvas/30 px-3.5 py-3 text-xs leading-relaxed text-faint">
             {keptUndo
-              ? "Move log cleared. The last clear is kept for Undo below."
+              ? "Move log cleared. The last clear is kept for Undo for 24 hours."
               : "No review moves yet. Move an overdue card and it shows here."}
           </p>
         ) : (
@@ -133,21 +132,6 @@ export function ReviewMoveLog({
             </Button>
           </>
         )}
-        {keptUndo ? (
-          <div className="mt-2">
-            <KeptUndoNotice
-              message={
-                <>
-                  {keptUndo.count === 1
-                    ? "1 cleared move is"
-                    : `${keptUndo.count} cleared moves are`}{" "}
-                  kept for Undo for 24 hours.
-                </>
-              }
-              onUndo={() => handleUndoClear()}
-            />
-          </div>
-        ) : null}
       </div>
 
       <Modal

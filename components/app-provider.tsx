@@ -11,20 +11,39 @@ import {
   type ResetState,
 } from "@/lib/storage";
 import { emptyPersistedState } from "@/lib/reset-demo";
-import type { KeptClearUndoInfo } from "@/lib/kept-undo";
+import {
+  keptUndoCopyToken,
+  type KeptClearUndoInfo,
+  type KeptUndoActiveCopy,
+  type KeptUndoOutcome,
+} from "@/lib/kept-undo";
 import type {
   BulkCardsUndoPayload,
   KeptActionUndoInfo,
   PantryKeptActionId,
 } from "@/lib/kept-action-undo";
-import type { RestoreUndoSummary } from "@/lib/restore-undo";
+import {
+  loadStoredRestoreUndo,
+  restoreUndoSummary,
+  type RestoreUndoRecord,
+  type RestoreUndoSummary,
+} from "@/lib/restore-undo";
+import {
+  restoreKeptUndoCopyMeta,
+  shoppingTripKeptUndoCopyMeta,
+  type KeptUndoRecoveryId,
+} from "@/lib/kept-undo-catalog";
 import {
   FOCUS_LOG_STORAGE_KEY,
   parseFocusLog,
   serializeFocusLog,
   type FocusLogEntry,
 } from "@/lib/focus-log";
-import { readBrowserStorageValue, restoreBrowserStorageValue } from "@/lib/browser-storage";
+import {
+  getBrowserUndoStorage,
+  readBrowserStorageValue,
+  restoreBrowserStorageValue,
+} from "@/lib/browser-storage";
 import { usePantryStore } from "@/components/use-pantry-store";
 import { PANTRY_SECTION_NAMES, pantrySectionStorageKey } from "@/lib/pantry-store";
 import { useReviewStore } from "@/components/use-review-store";
@@ -42,10 +61,14 @@ import type { BackupRestoreSession } from "@/lib/backup-restore-session";
 import {
   SHOPPING_TRIP_SUMMARY_CHANGED_EVENT,
   SHOPPING_TRIP_SUMMARY_STORAGE_KEY,
+  SHOPPING_TRIP_SUMMARY_TTL_MS,
   clearStoredShoppingTripDraft,
   clearStoredShoppingTripSummary,
+  isShoppingTripSummaryActive,
   loadStoredShoppingTripSummary,
+  persistStoredShoppingTripSummary,
   shoppingTripSummaryExpiresAt,
+  type ShoppingTripSummaryRecord,
 } from "@/lib/shopping-trip";
 import { parseIso, weekKey } from "@/lib/dates";
 import { nextRepeatDate } from "@/lib/repeat";
@@ -127,6 +150,14 @@ interface AppContextValue {
   undoKeptAction: (id: PantryKeptActionId, expectedToken?: string) => boolean;
   /** Token of the active copy in one slot, for its own toast or notice. */
   getKeptActionToken: (id: PantryKeptActionId) => string | null;
+  /** Every active kept copy, newest first, with table metadata. */
+  keptUndoActiveCopies: KeptUndoActiveCopy[];
+  /** Token for one Recovery row, so a stale click refuses. */
+  getKeptUndoCopyToken: (id: KeptUndoRecoveryId) => string | null;
+  /** Undoes one kept copy by id with token safety and a reason on refusal. */
+  undoKeptCopy: (id: KeptUndoRecoveryId, expectedToken?: string) => KeptUndoOutcome;
+  /** Undoes the newest active kept copy, refusing a stale command token. */
+  undoNewestKeptCopy: (expectedToken?: string) => KeptUndoOutcome;
   quickRepeatAction: (id: string, action: QuickRepeatAction) => QuickRepeatResult | null;
   changeQuickRepeatCycle: (
     id: string,
@@ -181,6 +212,10 @@ interface AppContextValue {
   completeShoppingTrip: (entries: ShoppingTripEntryInput[]) => ShoppingTripCompleted | null;
   /** Restores every row and stock value from one shopping trip. */
   undoShoppingTrip: (token: ShoppingTripUndoToken) => boolean;
+  /** Token of the kept shopping trip summary, or null when none is active. */
+  getShoppingTripUndoToken: () => string | null;
+  /** Undoes the kept shopping trip summary with token safety. */
+  undoShoppingTripSummary: (expectedToken?: string) => KeptUndoOutcome;
   /** Adds a bought restock card to the shopping list and removes the card. */
   buyRestock: (itemId: string, newExpiry: string, quantity?: number) => RestockPurchase | null;
   /** Hides a restock card for three days; returns the hidden-until ISO time. */
@@ -225,6 +260,7 @@ export function useOptionalApp(): AppContextValue | null {
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = React.useState<PersistedState>(() => emptyPersistedState());
   const [hydrated, setHydrated] = React.useState(false);
+  const [shoppingTripCopy, setShoppingTripCopy] = React.useState<ShoppingTripSummaryRecord | null>(null);
   const {
     restockState,
     itemHistory,
@@ -323,6 +359,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     save: saveRestoreUndo,
     clear: clearRestoreUndo,
     undo: undoRestore,
+    undoWithReason: undoRestoreWithReason,
     getToken: getRestoreUndoToken,
   } = useRestoreUndo({
     stateRef,
@@ -355,6 +392,160 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setPantrySections,
     keptUndo: pantryKeptUndoRecorder,
   });
+
+  const getShoppingTripUndoToken = React.useCallback((): string | null => {
+    try {
+      return loadStoredShoppingTripSummary(getBrowserUndoStorage(), new Date())?.completedAt ?? null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  /** Undoes the kept shopping trip summary only when its token still matches. */
+  const undoShoppingTripSummary = React.useCallback(
+    (expectedToken?: string): KeptUndoOutcome => {
+      const storage = getBrowserUndoStorage();
+      if (!storage) return { undone: false, reason: "unavailable" };
+      const now = new Date();
+      const raw = readBrowserStorageValue(SHOPPING_TRIP_SUMMARY_STORAGE_KEY);
+      const stored = loadStoredShoppingTripSummary(storage, now);
+      if (!stored) {
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw) as { completedAt?: unknown };
+            const completedAt =
+              typeof parsed.completedAt === "string"
+                ? new Date(parsed.completedAt).getTime()
+                : NaN;
+            if (
+              Number.isFinite(completedAt) &&
+              completedAt + SHOPPING_TRIP_SUMMARY_TTL_MS <= now.getTime()
+            ) {
+              return { undone: false, reason: "expired" };
+            }
+          } catch {
+            // A bad summary is reported as changed.
+          }
+          return { undone: false, reason: "changed" };
+        }
+        return { undone: false, reason: "missing" };
+      }
+      if (expectedToken !== undefined && stored.completedAt !== expectedToken) {
+        return { undone: false, reason: "replaced" };
+      }
+      if (!pantryActions.undoShoppingTrip(stored.summary.undo)) {
+        return { undone: false, reason: "changed" };
+      }
+      clearStoredShoppingTripDraft();
+      persistStoredShoppingTripSummary(storage, null);
+      return { undone: true };
+    },
+    [pantryActions],
+  );
+
+  const undoKeptCopy = React.useCallback(
+    (id: KeptUndoRecoveryId, expectedToken?: string): KeptUndoOutcome => {
+      if (id === "restore") return undoRestoreWithReason(expectedToken);
+      if (id === "shoppingTrip") return undoShoppingTripSummary(expectedToken);
+      return keptUndoSlots.undoWithReason(id, expectedToken);
+    },
+    [undoRestoreWithReason, undoShoppingTripSummary, keptUndoSlots.undoWithReason],
+  );
+
+  const getKeptUndoCopyToken = React.useCallback(
+    (id: KeptUndoRecoveryId): string | null => {
+      if (id === "restore") return getRestoreUndoToken();
+      if (id === "shoppingTrip") return getShoppingTripUndoToken();
+      return keptUndoSlots.token(id);
+    },
+    [getRestoreUndoToken, getShoppingTripUndoToken, keptUndoSlots.token],
+  );
+
+  const keptUndoActiveCopies = React.useMemo<KeptUndoActiveCopy[]>(() => {
+    const now = new Date();
+    const list: KeptUndoActiveCopy[] = [...keptUndoSlots.copies];
+    if (restoreUndo) {
+      const token = getRestoreUndoToken();
+      if (token) {
+        list.push({
+          id: "restore",
+          token,
+          savedAt: restoreUndo.savedAt,
+          expiresAt: restoreUndo.expiresAt,
+          copy: restoreKeptUndoCopyMeta(restoreUndo),
+        });
+      }
+    }
+    if (shoppingTripCopy && isShoppingTripSummaryActive(shoppingTripCopy, now)) {
+      list.push({
+        id: "shoppingTrip",
+        token: shoppingTripCopy.completedAt,
+        savedAt: shoppingTripCopy.completedAt,
+        expiresAt: shoppingTripSummaryExpiresAt(shoppingTripCopy),
+        copy: shoppingTripKeptUndoCopyMeta(shoppingTripCopy),
+      });
+    }
+    return list.sort((a, b) => {
+      const time = Date.parse(b.savedAt) - Date.parse(a.savedAt);
+      return time !== 0 ? time : a.id.localeCompare(b.id);
+    });
+  }, [keptUndoSlots.copies, restoreUndo, getRestoreUndoToken, shoppingTripCopy]);
+
+  const liveKeptCopies = React.useCallback(
+    (now: Date): KeptUndoActiveCopy[] => {
+      const list: KeptUndoActiveCopy[] = [...keptUndoSlots.liveCopies(now)];
+      const storage = getBrowserUndoStorage();
+      let storedRestore: RestoreUndoRecord | null = null;
+      try {
+        storedRestore = loadStoredRestoreUndo(storage, now);
+      } catch {
+        storedRestore = null;
+      }
+      const restoreToken = getRestoreUndoToken();
+      if (storedRestore && restoreToken) {
+        const summary = restoreUndoSummary(storedRestore);
+        list.push({
+          id: "restore",
+          token: restoreToken,
+          savedAt: summary.savedAt,
+          expiresAt: summary.expiresAt,
+          copy: restoreKeptUndoCopyMeta(summary),
+        });
+      }
+      let storedTrip: ShoppingTripSummaryRecord | null = null;
+      try {
+        storedTrip = loadStoredShoppingTripSummary(storage, now);
+      } catch {
+        storedTrip = null;
+      }
+      if (storedTrip) {
+        list.push({
+          id: "shoppingTrip",
+          token: storedTrip.completedAt,
+          savedAt: storedTrip.completedAt,
+          expiresAt: shoppingTripSummaryExpiresAt(storedTrip),
+          copy: shoppingTripKeptUndoCopyMeta(storedTrip),
+        });
+      }
+      return list.sort((a, b) => {
+        const time = Date.parse(b.savedAt) - Date.parse(a.savedAt);
+        return time !== 0 ? time : a.id.localeCompare(b.id);
+      });
+    },
+    [keptUndoSlots.liveCopies, getRestoreUndoToken],
+  );
+
+  const undoNewestKeptCopy = React.useCallback(
+    (expectedToken?: string): KeptUndoOutcome => {
+      const newest = liveKeptCopies(new Date())[0] ?? null;
+      if (!newest) return { undone: false, reason: "missing" };
+      if (expectedToken !== undefined && keptUndoCopyToken(newest) !== expectedToken) {
+        return { undone: false, reason: "replaced" };
+      }
+      return undoKeptCopy(newest.id, newest.token);
+    },
+    [liveKeptCopies, undoKeptCopy],
+  );
 
   // Load once from local storage after mount, so server and client HTML match.
   React.useEffect(() => {
@@ -434,12 +625,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         window.clearTimeout(timer);
         timer = null;
       }
-      let record = null;
+      let record: ShoppingTripSummaryRecord | null = null;
       try {
         record = loadStoredShoppingTripSummary(window.localStorage, new Date());
       } catch {
         record = null;
       }
+      setShoppingTripCopy(record);
       if (!record) return;
       const delay = Math.max(0, shoppingTripSummaryExpiresAt(record) - Date.now());
       if (delay <= 0) {
@@ -616,6 +808,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       keptActionInfo,
       undoKeptAction,
       getKeptActionToken,
+      keptUndoActiveCopies,
+      getKeptUndoCopyToken,
+      undoKeptCopy,
+      undoNewestKeptCopy,
+      getShoppingTripUndoToken,
+      undoShoppingTripSummary,
       moveReviewToToday,
       rescheduleReview,
       undoReviewMoves,
@@ -655,6 +853,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       keptActionInfo,
       undoKeptAction,
       getKeptActionToken,
+      keptUndoActiveCopies,
+      getKeptUndoCopyToken,
+      undoKeptCopy,
+      undoNewestKeptCopy,
+      getShoppingTripUndoToken,
+      undoShoppingTripSummary,
       moveReviewToToday,
       rescheduleReview,
       undoReviewMoves,

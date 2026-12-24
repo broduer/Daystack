@@ -5,14 +5,10 @@ import { Button } from "@/components/ui/button";
 import { useOptionalApp } from "@/components/app-provider";
 import { useOptionalToast } from "@/components/ui/toast";
 import {
-  BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
-  BULK_CARDS_UNDO_SUCCESS,
-  bulkCardsUndoFailureTitle,
-} from "@/lib/kept-action-undo";
-import {
   clearBrowserStorageValue,
   getBrowserUndoStorage,
 } from "@/lib/browser-storage";
+import { keptUndoOutcomeToast } from "@/lib/kept-undo";
 import {
   formatKeptUndoTimeLeft,
   keptUndoStorageKey,
@@ -23,38 +19,30 @@ import {
 import { KEPT_UNDO_KEYS } from "@/lib/kept-undo-keys";
 import { SHOPPING_TRIP_SUMMARY_CHANGED_EVENT } from "@/lib/shopping-trip";
 
-/** Undo button for an active bulk copy; mounted only when that copy exists. */
-function BulkRecoveryUndoAction({
-  label,
-  slotId,
+/** Undo button for one active copy; every row uses its own slot metadata. */
+function RecoveryUndoAction({
+  entry,
   onDone,
 }: {
-  label: string;
-  slotId: "bulkCards" | "reviewBulkMove";
+  entry: KeptUndoRecoveryEntry;
   onDone?: () => void;
 }) {
   const app = useOptionalApp();
   const toastContext = useOptionalToast();
+  const token = app ? app.getKeptUndoCopyToken(entry.id) : null;
   return (
     <Button
       type="button"
       variant="secondary"
       size="sm"
-      disabled={!app}
+      disabled={!app || !token}
       onClick={() => {
-        if (!app) return;
-        if (app.undoKeptAction(slotId)) {
-          toastContext?.toast(BULK_CARDS_UNDO_SUCCESS);
-        } else {
-          toastContext?.toast({
-            title: bulkCardsUndoFailureTitle(slotId === "bulkCards" ? undefined : "move"),
-            description: BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
-            tone: "danger",
-          });
-        }
+        if (!app || !token) return;
+        const outcome = app.undoKeptCopy(entry.id, token);
+        toastContext?.toast(keptUndoOutcomeToast(outcome, entry.copy));
         onDone?.();
       }}
-      aria-label={`Undo kept copy: ${label}`}
+      aria-label={`Undo kept copy: ${entry.label}`}
       className="h-11 shrink-0 px-3 text-xs"
     >
       Undo
@@ -62,7 +50,7 @@ function BulkRecoveryUndoAction({
   );
 }
 
-/** Presentational list of active kept Undo copies with time left and Clear. */
+/** Presentational list of active kept Undo copies with time left, Undo, and Clear. */
 export function KeptUndoRecoveryList({
   entries,
   nowMs,
@@ -80,7 +68,7 @@ export function KeptUndoRecoveryList({
         <p className="mt-4 rounded-2xl border border-dashed border-line-strong bg-canvas/30 px-3.5 py-3 text-xs leading-relaxed text-faint">
           No kept Undo copies are active. Cleared logs, deleted items, restock changes, shopping
           changes, card edits, repeat changes, completed cards, splits, Pantry adds, bulk changes,
-          Week review bulk moves, and restore snapshots show here for 24 hours.
+          Week review bulk moves, shopping trips, and restore snapshots show here for 24 hours.
         </p>
       ) : (
         <ul className="mt-4 space-y-2" aria-label="Active kept Undo copies">
@@ -101,13 +89,7 @@ export function KeptUndoRecoveryList({
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
-                {entry.id === "bulkCards" || entry.id === "reviewBulkMove" ? (
-                  <BulkRecoveryUndoAction
-                    label={entry.label}
-                    slotId={entry.id}
-                    onDone={onUndoDone}
-                  />
-                ) : null}
+                <RecoveryUndoAction entry={entry} onDone={onUndoDone} />
                 <Button
                   type="button"
                   variant="secondary"
@@ -194,7 +176,8 @@ export function KeptUndoRecoveryCard() {
         Kept Undo copies.
       </h2>
       <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
-        Every active Undo copy is kept for 24 hours. Clear one here to remove it right away.
+        Every active Undo copy is kept for 24 hours. Undo puts it back. Clear removes the copy
+        right away.
       </p>
       <KeptUndoRecoveryList
         entries={entries}

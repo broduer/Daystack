@@ -30,7 +30,6 @@ import {
 } from "@/components/pantry-dialogs";
 import { usePantryHistory } from "@/components/use-pantry-history";
 import { usePantryShopping } from "@/components/use-pantry-shopping";
-import { KeptUndoNotice } from "@/components/kept-undo-notice";
 import { useApp } from "@/components/app-provider";
 import { useCompletion } from "@/components/use-completion";
 import { useToast } from "@/components/ui/toast";
@@ -87,17 +86,12 @@ export function PantryView() {
     laterRestock,
     editRestockPurchase,
     completeRestockPurchase,
-    keptActionInfo,
     undoKeptAction,
     getKeptActionToken,
   } = useApp();
   const complete = useCompletion();
   const { toast } = useToast();
   const { runUndo } = useKeptActionToast();
-  const deletedItemUndo = keptActionInfo("deletedItem");
-  const pantryAddUndo = keptActionInfo("pantryAdd");
-  const restockUndo = keptActionInfo("restock");
-  const shoppingRowUndo = keptActionInfo("shoppingRow");
   const now = useNow();
   const [addOpen, setAddOpen] = React.useState(false);
   const [deletingItem, setDeletingItem] = React.useState<Item | null>(null);
@@ -161,36 +155,6 @@ export function PantryView() {
         title: "Could not undo restock",
         description:
           "The 24-hour Undo copy has expired, a newer restock change replaced it, or the item changed.",
-      },
-    });
-  };
-
-  const handleUndoShoppingRow = () => {
-    runUndo(() => undoKeptAction("shoppingRow"), {
-      success: {
-        title: "Shopping row restored",
-        description: "The shopping row is back as it was.",
-        tone: "success",
-      },
-      failure: {
-        title: "Could not undo shopping change",
-        description:
-          "The 24-hour Undo copy has expired, a newer row change replaced it, or the row changed.",
-      },
-    });
-  };
-
-  const handleUndoPantryAdd = () => {
-    runUndo(() => undoKeptAction("pantryAdd"), {
-      success: {
-        title: "Pantry add undone",
-        description: `“${keptActionInfo("pantryAdd")?.title ?? "Pantry item"}” stock is back to before.`,
-        tone: "success",
-      },
-      failure: {
-        title: "Could not undo Pantry add",
-        description:
-          "The 24-hour Undo copy has expired, a newer Pantry add replaced it, or the item or shopping row changed.",
       },
     });
   };
@@ -316,39 +280,6 @@ export function PantryView() {
           ) : undefined
         }
       />
-
-      {deletedItemUndo || restockUndo || shoppingRowUndo || pantryAddUndo ? (
-        <div className="mt-5 space-y-2">
-          {deletedItemUndo ? (
-            <KeptUndoNotice
-              message={`Deleted “${deletedItemUndo.title}” is kept for Undo for 24 hours.`}
-              onUndo={handleUndoDelete}
-              actionLabel="Undo delete"
-            />
-          ) : null}
-          {restockUndo ? (
-            <KeptUndoNotice
-              message={`Restock change for “${restockUndo.title}” is kept for Undo for 24 hours.`}
-              onUndo={handleUndoRestock}
-              actionLabel="Undo change"
-            />
-          ) : null}
-          {shoppingRowUndo ? (
-            <KeptUndoNotice
-              message={`Shopping row change for “${shoppingRowUndo.title}” is kept for Undo for 24 hours.`}
-              onUndo={handleUndoShoppingRow}
-              actionLabel="Undo change"
-            />
-          ) : null}
-          {pantryAddUndo ? (
-            <KeptUndoNotice
-              message={`Add to Pantry for “${pantryAddUndo.title}” is kept for Undo for 24 hours.`}
-              onUndo={handleUndoPantryAdd}
-              actionLabel="Undo add"
-            />
-          ) : null}
-        </div>
-      ) : null}
 
       {food.length === 0 ? (
         <PantryEmpty

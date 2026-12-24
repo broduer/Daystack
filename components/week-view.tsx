@@ -29,7 +29,6 @@ import { CalendarReminderCard } from "@/components/calendar-settings";
 import { Modal } from "@/components/ui/modal";
 import { FieldLabel, Input } from "@/components/ui/input";
 import { ConnectorHelpers } from "@/components/connector-helpers";
-import { KeptUndoNotice } from "@/components/kept-undo-notice";
 import { useApp } from "@/components/app-provider";
 import { useFocus } from "@/components/focus-provider";
 import { useCompletion } from "@/components/use-completion";
@@ -554,22 +553,6 @@ export function WeekView() {
                 })}
               </ul>
             )}
-
-            {focusHistoryUndo ? (
-              <div className="mt-4">
-                <KeptUndoNotice
-                  message={
-                    <>
-                      {focusHistoryUndo.count === 1
-                        ? "1 cleared session is"
-                        : `${focusHistoryUndo.count} cleared sessions are`}{" "}
-                      kept for Undo for 24 hours.
-                    </>
-                  }
-                  onUndo={() => handleUndoFocusClear()}
-                />
-              </div>
-            ) : null}
 
             {focusHistory.length > 0 ? (
               <div className="mt-4 rounded-2xl border border-line/70 bg-canvas/30 p-3">

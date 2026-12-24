@@ -38,6 +38,7 @@ import {
   type ShoppingRowUndoInput,
 } from "./kept-action-undo";
 import type { KeptClearUndoRecord } from "./kept-clear-undo";
+import type { KeptUndoCopyMeta } from "./kept-undo";
 import {
   isKeptActionPayloadUsable,
   usableBulkCloseEntries,
@@ -104,6 +105,8 @@ export interface KeptActionSlotSpec {
   ) => KeptActionRecord<unknown>;
   apply: (data: PantryDataState, payload: unknown, now: Date) => PantryDataState | null;
   recovery: (record: unknown) => { label: string; restores: string };
+  /** Copy wording shared by Recovery, notices, and the newest-copy command. */
+  copy: (record: unknown) => KeptUndoCopyMeta;
   /** Shrinks a still-usable copy to the entries it can still restore. */
   pruneRecord?: (record: unknown, data: PantryDataState) => unknown;
   /** Other slots to drop right after this action saves its copy. */
@@ -123,6 +126,8 @@ export interface KeptClearSlotSpec {
   buildRecord: (entries: unknown[], now: Date) => KeptClearUndoRecord<unknown>;
   apply: (access: KeptUndoClearAccess, record: unknown) => boolean;
   recovery: (record: unknown) => { label: string; restores: string };
+  /** Copy wording shared by Recovery, notices, and the newest-copy command. */
+  copy: (record: unknown) => KeptUndoCopyMeta;
 }
 
 export type KeptUndoSlotSpec = KeptActionSlotSpec | KeptClearSlotSpec;
@@ -138,6 +143,7 @@ function defineActionSlot<P>(spec: {
   ) => KeptActionRecord<P>;
   apply: (data: PantryDataState, payload: P, now: Date) => PantryDataState | null;
   recovery: (record: KeptActionRecord<P>) => { label: string; restores: string };
+  copy: (record: KeptActionRecord<P>) => KeptUndoCopyMeta;
   pruneRecord?: (record: KeptActionRecord<P>, data: PantryDataState) => KeptActionRecord<P>;
   afterRecord?: (
     payload: P,
@@ -154,6 +160,7 @@ function defineActionSlot<P>(spec: {
       spec.buildRecord(payload as P, title, now, data) as KeptActionRecord<unknown>,
     apply: (data, payload, now) => spec.apply(data, payload as P, now),
     recovery: (record) => spec.recovery(record as KeptActionRecord<P>),
+    copy: (record) => spec.copy(record as KeptActionRecord<P>),
     pruneRecord: spec.pruneRecord
       ? (record, data) => spec.pruneRecord!(record as KeptActionRecord<P>, data)
       : undefined,
@@ -170,6 +177,7 @@ function defineClearSlot<TEntry>(spec: {
   buildRecord: (entries: TEntry[], now: Date) => KeptClearUndoRecord<TEntry>;
   apply: (access: KeptUndoClearAccess, record: KeptClearUndoRecord<TEntry>) => boolean;
   recovery: (record: KeptClearUndoRecord<TEntry>) => { label: string; restores: string };
+  copy: (record: KeptClearUndoRecord<TEntry>) => KeptUndoCopyMeta;
 }): KeptClearSlotSpec {
   return {
     kind: "clear",
@@ -181,6 +189,7 @@ function defineClearSlot<TEntry>(spec: {
     apply: (access, record) =>
       spec.apply(access, record as KeptClearUndoRecord<TEntry>),
     recovery: (record) => spec.recovery(record as KeptClearUndoRecord<TEntry>),
+    copy: (record) => spec.copy(record as KeptClearUndoRecord<TEntry>),
   };
 }
 
@@ -259,6 +268,24 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
         restores: `${count} cleared ${count === 1 ? "move" : "moves"} in the Week review move log`,
       };
     },
+    copy: (record) => {
+      const count = record.entries.length;
+      const moves = count === 1 ? "move" : "moves";
+      return {
+        command: `Clear review move log (${count} ${moves})`,
+        notice: {
+          message: `${count} cleared ${moves} ${count === 1 ? "is" : "are"} kept for Undo for 24 hours.`,
+          actionLabel: "Undo clear",
+        },
+        success: {
+          title: "Move log restored",
+          description: "The cleared moves are back. Newer moves stay too.",
+          tone: "success",
+        },
+        failureTitle: "Could not undo clear",
+        failureChanged: "The move log changed while Undo was running.",
+      };
+    },
   }),
   defineClearSlot<ReminderHistoryEntry>({
     id: "reminderHistory",
@@ -278,6 +305,24 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
         restores: `${count} cleared ${count === 1 ? "reminder" : "reminders"} in reminder history`,
       };
     },
+    copy: (record) => {
+      const count = record.entries.length;
+      const reminders = count === 1 ? "reminder" : "reminders";
+      return {
+        command: `Clear reminder history (${count} ${reminders})`,
+        notice: {
+          message: `${count} cleared ${reminders} ${count === 1 ? "is" : "are"} kept for Undo for 24 hours.`,
+          actionLabel: "Undo clear",
+        },
+        success: {
+          title: "Reminder history restored",
+          description: "The cleared reminders are back. Newer ones stay too.",
+          tone: "success",
+        },
+        failureTitle: "Could not undo clear",
+        failureChanged: "Reminder history changed while Undo was running.",
+      };
+    },
   }),
   defineClearSlot<FocusLogEntry>({
     id: "focusHistory",
@@ -295,6 +340,24 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
         restores: `${count} cleared focus ${count === 1 ? "session" : "sessions"}`,
       };
     },
+    copy: (record) => {
+      const count = record.entries.length;
+      const sessions = count === 1 ? "session" : "sessions";
+      return {
+        command: `Clear focus history (${count} ${sessions})`,
+        notice: {
+          message: `${count} cleared ${sessions} ${count === 1 ? "is" : "are"} kept for Undo for 24 hours.`,
+          actionLabel: "Undo clear",
+        },
+        success: {
+          title: "Focus history restored",
+          description: `${count === 1 ? "1 session is" : `${count} sessions are`} back. Newer sessions stay too.`,
+          tone: "success",
+        },
+        failureTitle: "Could not undo clear",
+        failureChanged: "Focus history changed while Undo was running.",
+      };
+    },
   }),
   defineActionSlot<DeletedItemUndoPayload>({
     id: "deletedItem",
@@ -308,6 +371,20 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
     recovery: (record) => ({
       label: "Deleted Pantry item",
       restores: `Deleted Pantry item “${record.title}” and its stock`,
+    }),
+    copy: (record) => ({
+      command: `Delete “${record.title}”`,
+      notice: {
+        message: `Deleted “${record.title}” is kept for Undo for 24 hours.`,
+        actionLabel: "Undo delete",
+      },
+      success: {
+        title: "Item restored",
+        description: "The deleted item is back in Pantry.",
+        tone: "success",
+      },
+      failureTitle: "Could not undo delete",
+      failureChanged: "The Pantry item is already back in Pantry.",
     }),
     afterRecord: (payload, getRecord, clearSlot) => {
       // Deleting an item prunes its restock purchases and removes its shopping row.
@@ -341,6 +418,20 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
       return outcome.restored ? outcome.data : null;
     },
     recovery: (record) => ({ label: "Restock change", restores: restockRestores(record) }),
+    copy: (record) => ({
+      command: `Restock change for “${record.title}”`,
+      notice: {
+        message: `Restock change for “${record.title}” is kept for Undo for 24 hours.`,
+        actionLabel: "Undo change",
+      },
+      success: {
+        title: "Restock change undone",
+        description: "The restock row or stock is back as it was.",
+        tone: "success",
+      },
+      failureTitle: "Could not undo restock",
+      failureChanged: "The restock row, Pantry item, or stock changed after the copy was made.",
+    }),
     afterRecord: (payload, getRecord, clearSlot) => {
       // A restock change can change stock, which invalidates a shopping row copy.
       const shopping = getRecord("shoppingRow");
@@ -371,6 +462,20 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
       return next === data ? null : next;
     },
     recovery: (record) => ({ label: "Shopping row change", restores: shoppingRowRestores(record) }),
+    copy: (record) => ({
+      command: `Shopping row change for “${record.title}”`,
+      notice: {
+        message: `Shopping row change for “${record.title}” is kept for Undo for 24 hours.`,
+        actionLabel: "Undo change",
+      },
+      success: {
+        title: "Shopping row restored",
+        description: "The shopping row is back as it was.",
+        tone: "success",
+      },
+      failureTitle: "Could not undo shopping change",
+      failureChanged: "The shopping row or Pantry item changed after the copy was made.",
+    }),
   }),
   defineActionSlot<CardEditUndoPayload>({
     id: "cardEdit",
@@ -385,6 +490,20 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
       label: "Card edit",
       restores: `Card details for “${record.title}” from before the edit`,
     }),
+    copy: (record) => ({
+      command: `Card edit to “${record.title}”`,
+      notice: {
+        message: `Card edit to “${record.title}” is kept for Undo for 24 hours.`,
+        actionLabel: "Undo edit",
+      },
+      success: {
+        title: "Edit undone",
+        description: `“${record.title}” is back as it was.`,
+        tone: "default",
+      },
+      failureTitle: "Could not undo edit",
+      failureChanged: "The card changed after the edit.",
+    }),
   }),
   defineActionSlot<RepeatUndoPayload>({
     id: "repeat",
@@ -398,6 +517,20 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
     recovery: (record) => ({
       label: "Repeat change",
       restores: `Repeat schedule for “${record.title}” from before ${repeatKindLabel(record.payload.kind)}`,
+    }),
+    copy: (record) => ({
+      command: `Repeat change for “${record.title}”`,
+      notice: {
+        message: `Repeat change for “${record.title}” is kept for Undo for 24 hours.`,
+        actionLabel: "Undo repeat",
+      },
+      success: {
+        title: "Repeat change undone",
+        description: `“${record.title}” is back as it was.`,
+        tone: "default",
+      },
+      failureTitle: "Could not undo repeat change",
+      failureChanged: "The card or its repeat schedule changed after the copy was made.",
     }),
   }),
   defineActionSlot<CardCompleteUndoPayload>({
@@ -420,6 +553,20 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
         ? `Completed card “${record.title}” and its repeat copy`
         : `Completed card “${record.title}”`,
     }),
+    copy: (record) => ({
+      command: `Complete “${record.title}”`,
+      notice: {
+        message: `Completed “${record.title}” is kept for Undo for 24 hours.`,
+        actionLabel: "Undo complete",
+      },
+      success: {
+        title: "Complete undone",
+        description: `“${record.title}” is back on your stack.`,
+        tone: "success",
+      },
+      failureTitle: "Could not undo complete",
+      failureChanged: "The card or its repeat copy changed after the copy was made.",
+    }),
   }),
   defineActionSlot<CardSplitUndoPayload>({
     id: "cardSplit",
@@ -439,6 +586,20 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
       label: "Split card",
       restores: `Card “${record.title}” and its 2-minute first step`,
     }),
+    copy: (record) => ({
+      command: `Split “${record.title}”`,
+      notice: {
+        message: `Split “${record.title}” is kept for Undo for 24 hours.`,
+        actionLabel: "Undo split",
+      },
+      success: {
+        title: "Split undone",
+        description: `“${record.title}” is back as it was.`,
+        tone: "default",
+      },
+      failureTitle: "Could not undo split",
+      failureChanged: "The card or its first step changed after the split.",
+    }),
   }),
   defineActionSlot<PantryAddUndoPayload>({
     id: "pantryAdd",
@@ -453,6 +614,20 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
     recovery: (record) => ({
       label: "Pantry add",
       restores: `Pantry stock and shopping row for “${record.title}” from before Add to Pantry`,
+    }),
+    copy: (record) => ({
+      command: `Add “${record.title}” to Pantry`,
+      notice: {
+        message: `Add to Pantry for “${record.title}” is kept for Undo for 24 hours.`,
+        actionLabel: "Undo add",
+      },
+      success: {
+        title: "Pantry add undone",
+        description: `“${record.title}” stock is back to before.`,
+        tone: "success",
+      },
+      failureTitle: "Could not undo Pantry add",
+      failureChanged: "The Pantry item or shopping row changed after the copy was made.",
     }),
   }),
   defineActionSlot<BulkCardsUndoPayload>({
@@ -485,6 +660,20 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
       };
     },
     recovery: (record) => bulkCardsRecovery(record.payload),
+    copy: (record) => ({
+      command: `Bulk change (${record.title})`,
+      notice: {
+        message: `Bulk change (${record.title}) is kept for Undo for 24 hours.`,
+        actionLabel: "Undo bulk change",
+      },
+      success: {
+        title: "Bulk change undone",
+        description: "The changed cards are back as they were.",
+        tone: "default",
+      },
+      failureTitle: "Could not undo bulk change",
+      failureChanged: "A card in the bulk change changed after the copy was made.",
+    }),
     pruneRecord: (record, data) => {
       const payload = record.payload;
       if (payload.kind === "close") {
@@ -528,6 +717,20 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
             : `${count} cards back on their old days`,
       };
     },
+    copy: (record) => ({
+      command: `Bulk move (${record.title})`,
+      notice: {
+        message: `Bulk change (${record.title}) is kept for Undo for 24 hours.`,
+        actionLabel: "Undo bulk move",
+      },
+      success: {
+        title: "Bulk change undone",
+        description: "The changed cards are back as they were.",
+        tone: "default",
+      },
+      failureTitle: "Could not undo move",
+      failureChanged: "A moved card changed after the copy was made.",
+    }),
     pruneRecord: (record, data) => {
       const entries = usableReviewBulkMoveEntries(data, record.payload);
       if (entries.length === record.payload.entries.length) return record;

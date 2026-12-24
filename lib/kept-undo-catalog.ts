@@ -4,14 +4,16 @@ import {
   loadStoredRestoreUndo,
   restoreUndoSummary,
   type RestoreUndoKeptUndos,
+  type RestoreUndoSummary,
 } from "./restore-undo";
 import {
   loadStoredShoppingTripSummary,
   parseShoppingTripSummary,
   SHOPPING_TRIP_SUMMARY_STORAGE_KEY,
   shoppingTripSummaryExpiresAt,
+  type ShoppingTripSummaryRecord,
 } from "./shopping-trip";
-import type { KeptUndoStorage } from "./kept-undo";
+import type { KeptUndoCopyMeta, KeptUndoStorage } from "./kept-undo";
 
 export type KeptUndoRecoveryId = KeptUndoKeyName;
 
@@ -22,6 +24,44 @@ export interface KeptUndoRecoveryEntry {
   restores: string;
   savedAt: string;
   expiresAt: number;
+  /** Recovery button, shared notice, and newest-copy wording for this copy. */
+  copy: KeptUndoCopyMeta;
+}
+
+/** Copy wording for the pre-restore snapshot kept for 24 hours. */
+export function restoreKeptUndoCopyMeta(
+  summary: Pick<RestoreUndoSummary, "cardCount">,
+): KeptUndoCopyMeta {
+  const cards = summary.cardCount === 1 ? "card" : "cards";
+  return {
+    command: `Restore backup (${summary.cardCount} ${cards})`,
+    success: {
+      title: "Restore undone",
+      description:
+        "Your cards, checklist, and saved sections are back as they were before the restore.",
+      tone: "success",
+    },
+    failureTitle: "Could not undo restore",
+    failureChanged: "The saved restore snapshot can no longer be applied.",
+  };
+}
+
+/** Copy wording for the kept shopping trip summary. */
+export function shoppingTripKeptUndoCopyMeta(
+  record: Pick<ShoppingTripSummaryRecord, "summary">,
+): KeptUndoCopyMeta {
+  const count = record.summary.count;
+  const rows = count === 1 ? "row" : "rows";
+  return {
+    command: `Shopping trip (${count} ${rows})`,
+    success: {
+      title: "Shopping trip undone",
+      description: "The trip rows and stock are back as they were.",
+      tone: "success",
+    },
+    failureTitle: "Could not undo shopping trip",
+    failureChanged: "Pantry stock changed after this trip.",
+  };
 }
 
 type RawKeptUndoField = keyof RestoreUndoKeptUndos;
@@ -119,6 +159,7 @@ export function loadKeptUndoRecoveryEntries(
       restores: "Cards, Sunday Reset checklist, and saved sections from before the last restore",
       savedAt: summary.savedAt,
       expiresAt: summary.expiresAt,
+      copy: restoreKeptUndoCopyMeta(summary),
     });
   }
 
@@ -132,6 +173,7 @@ export function loadKeptUndoRecoveryEntries(
       restores: recovery.restores,
       savedAt: slot.store.savedAt(record),
       expiresAt: slot.store.expiresAt(record),
+      copy: slot.copy(record),
     });
   }
 
@@ -143,6 +185,7 @@ export function loadKeptUndoRecoveryEntries(
       restores: "Rows and stock from the last completed shopping trip",
       savedAt: trip.completedAt,
       expiresAt: shoppingTripSummaryExpiresAt(trip),
+      copy: shoppingTripKeptUndoCopyMeta(trip),
     });
   }
 

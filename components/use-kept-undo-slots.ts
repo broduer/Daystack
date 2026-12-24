@@ -24,6 +24,7 @@ import {
 } from "@/lib/kept-action-slots";
 import { isKeptActionPayloadUsable } from "@/lib/kept-action-validity";
 import type { KeptClearUndoRecord } from "@/lib/kept-clear-undo";
+import type { KeptUndoActiveCopy, KeptUndoOutcome } from "@/lib/kept-undo";
 import type { PantryDataState } from "@/lib/pantry-actions";
 
 type RecordsMap = Partial<Record<KeptSlotId, KeptSlotRecord | null>>;
@@ -35,6 +36,12 @@ export interface KeptUndoSlotsApi {
   getRecord: (id: KeptSlotId) => KeptSlotRecord | null;
   /** Undoes one slot and clears its copy. */
   undo: (id: KeptSlotId, expectedToken?: string) => boolean;
+  /** Undoes one slot and says why when it refuses. */
+  undoWithReason: (id: KeptSlotId, expectedToken?: string) => KeptUndoOutcome;
+  /** Active copies from rendered records, newest first, with slot metadata. */
+  copies: KeptUndoActiveCopy[];
+  /** Fresh active copies from live refs and storage time, newest first. */
+  liveCopies: (now?: Date) => KeptUndoActiveCopy[];
   /** Token for the current copy; each save gets a new token. */
   token: (id: KeptSlotId) => string | null;
   clear: (id: KeptSlotId) => void;
@@ -66,6 +73,9 @@ export function useKeptUndoSlots({
 }): KeptUndoSlotsApi {
   const [records, setRecords] = React.useState<RecordsMap>({});
   const recordsRef = React.useRef<RecordsMap>({});
+  // Exact stored text for each rendered record, so Undo can refuse a copy that
+  // another tab replaced before this tab received its storage event.
+  const serializedRef = React.useRef<Partial<Record<KeptSlotId, string | null>>>({});
   const versionRef = React.useRef<Partial<Record<KeptSlotId, number>>>({});
   const clearAccessRef = React.useRef(clearAccess);
   clearAccessRef.current = clearAccess;
@@ -73,6 +83,26 @@ export function useKeptUndoSlots({
   const bumpVersion = React.useCallback((id: KeptSlotId) => {
     versionRef.current[id] = (versionRef.current[id] ?? 0) + 1;
   }, []);
+
+  const buildCopies = React.useCallback(
+    (source: RecordsMap, now: Date): KeptUndoActiveCopy[] => {
+      const list: KeptUndoActiveCopy[] = [];
+      for (const slot of KEPT_UNDO_SLOTS) {
+        const record = source[slot.id];
+        if (!record || !slot.store.isActive(record, now)) continue;
+        const savedAt = slot.store.savedAt(record);
+        list.push({
+          id: slot.id,
+          token: `${savedAt}#${versionRef.current[slot.id] ?? 0}`,
+          savedAt,
+          expiresAt: slot.store.expiresAt(record),
+          copy: slot.copy(record),
+        });
+      }
+      return list;
+    },
+    [],
+  );
 
   const setSlotRecord = React.useCallback(
     (id: KeptSlotId, next: KeptSlotRecord | null) => {
@@ -86,14 +116,20 @@ export function useKeptUndoSlots({
   // Load every slot once after mount, clean expired or bad values, and follow other tabs.
   React.useEffect(() => {
     const loaded: RecordsMap = {};
+    const storage = getBrowserUndoStorage();
     for (const slot of KEPT_UNDO_SLOTS) {
       let record: KeptSlotRecord | null = null;
       try {
-        record = slot.store.load(getBrowserUndoStorage(), new Date()) as KeptSlotRecord | null;
+        record = slot.store.load(storage, new Date()) as KeptSlotRecord | null;
       } catch {
         record = null;
       }
       loaded[slot.id] = record;
+      try {
+        serializedRef.current[slot.id] = record ? (storage?.getItem(slot.key) ?? null) : null;
+      } catch {
+        serializedRef.current[slot.id] = null;
+      }
     }
     recordsRef.current = loaded;
     for (const slot of KEPT_UNDO_SLOTS) bumpVersion(slot.id);
@@ -103,6 +139,7 @@ export function useKeptUndoSlots({
       if (!event.key) return;
       const slot = KEPT_UNDO_SLOTS.find((entry) => entry.key === event.key);
       if (!slot) return;
+      serializedRef.current[slot.id] = event.newValue;
       if (!event.newValue) {
         setSlotRecord(slot.id, null);
         return;
@@ -136,6 +173,7 @@ export function useKeptUndoSlots({
         const current = recordsRef.current[slot.id];
         if (!current || slot.store.isActive(current, now)) continue;
         clearBrowserStorageValue(slot.key);
+        serializedRef.current[slot.id] = null;
         recordsRef.current = { ...recordsRef.current, [slot.id]: null };
         bumpVersion(slot.id);
         changed = true;
@@ -149,6 +187,7 @@ export function useKeptUndoSlots({
     (id: KeptSlotId) => {
       const slot = keptUndoSlot(id);
       clearBrowserStorageValue(slot.key);
+      serializedRef.current[id] = null;
       setSlotRecord(id, null);
     },
     [setSlotRecord],
@@ -177,7 +216,9 @@ export function useKeptUndoSlots({
       if (storage) {
         try {
           slot.store.persist(storage, next);
-          notifyBrowserStorageKey(slot.key, slot.store.serialize(next));
+          const raw = slot.store.serialize(next);
+          serializedRef.current[slot.id] = raw;
+          notifyBrowserStorageKey(slot.key, raw);
         } catch (error) {
           console.warn("[daystack] Could not save the kept Undo snapshot.", error);
           try {
@@ -186,10 +227,12 @@ export function useKeptUndoSlots({
             // Storage is already failing; the old copy is gone.
           }
           clearBrowserStorageValue(slot.key);
+          serializedRef.current[slot.id] = null;
           setSlotRecord(slot.id, null);
           return false;
         }
       }
+      if (!storage) serializedRef.current[slot.id] = null;
       setSlotRecord(slot.id, next);
       return true;
     },
@@ -248,6 +291,7 @@ export function useKeptUndoSlots({
               if (storage) {
                 try {
                   slot.store.persist(storage, pruned);
+                  serializedRef.current[slot.id] = slot.store.serialize(pruned);
                 } catch {
                   // Storage may be blocked; the live copy still shrinks.
                 }
@@ -259,6 +303,7 @@ export function useKeptUndoSlots({
           continue;
         }
         clearBrowserStorageValue(slot.key);
+        serializedRef.current[slot.id] = null;
         recordsRef.current = { ...recordsRef.current, [slot.id]: null };
         bumpVersion(slot.id);
         changed = true;
@@ -268,17 +313,39 @@ export function useKeptUndoSlots({
     [bumpVersion],
   );
 
-  const undo = React.useCallback(
-    (id: KeptSlotId, expectedToken?: string): boolean => {
+  const undoWithReason = React.useCallback(
+    (id: KeptSlotId, expectedToken?: string): KeptUndoOutcome => {
       const current = recordsRef.current[id];
-      if (!current) return false;
-      if (expectedToken !== undefined && token(id) !== expectedToken) return false;
+      if (!current) return { undone: false, reason: "missing" };
+      if (expectedToken !== undefined && token(id) !== expectedToken) {
+        return { undone: false, reason: "replaced" };
+      }
       const slot = keptUndoSlot(id);
       const now = new Date();
+      // Refuse when another tab replaced or removed the stored copy before its
+      // storage event reached this tab. Never clear a newer copy.
+      const storage = getBrowserUndoStorage();
+      if (storage) {
+        let raw: string | null = null;
+        try {
+          raw = storage.getItem(slot.key);
+        } catch {
+          raw = null;
+        }
+        if (raw === null) {
+          serializedRef.current[id] = null;
+          setSlotRecord(id, null);
+          return { undone: false, reason: "missing" };
+        }
+        if (raw !== serializedRef.current[id]) {
+          return { undone: false, reason: "replaced" };
+        }
+      }
       if (!slot.store.isActive(current, now)) {
         clearBrowserStorageValue(slot.key);
+        serializedRef.current[id] = null;
         setSlotRecord(id, null);
-        return false;
+        return { undone: false, reason: "expired" };
       }
       let applied = false;
       try {
@@ -293,19 +360,40 @@ export function useKeptUndoSlots({
               applyPantryData(next);
               applied = true;
             }
+          } else {
+            return { undone: false, reason: "unavailable" };
           }
         } else {
-          applied = slot.apply(clearAccessRef.current ?? {}, current);
+          if (!clearAccessRef.current) return { undone: false, reason: "unavailable" };
+          applied = slot.apply(clearAccessRef.current, current);
         }
       } catch (error) {
         console.warn("[daystack] Could not undo the kept change.", error);
         applied = false;
       }
       clearBrowserStorageValue(slot.key);
+      serializedRef.current[id] = null;
       setSlotRecord(id, null);
-      return applied;
+      return applied ? { undone: true } : { undone: false, reason: "changed" };
     },
     [token, setSlotRecord, readPantryData, applyPantryData],
+  );
+
+  const undo = React.useCallback(
+    (id: KeptSlotId, expectedToken?: string): boolean =>
+      undoWithReason(id, expectedToken).undone,
+    [undoWithReason],
+  );
+
+  const copies = React.useMemo(
+    () => buildCopies(records, new Date()).sort((a, b) => b.expiresAt - a.expiresAt),
+    [records, buildCopies],
+  );
+
+  const liveCopies = React.useCallback(
+    (now: Date = new Date()): KeptUndoActiveCopy[] =>
+      buildCopies(recordsRef.current, now).sort((a, b) => b.expiresAt - a.expiresAt),
+    [buildCopies],
   );
 
   const info = React.useCallback(
@@ -323,7 +411,31 @@ export function useKeptUndoSlots({
   );
 
   return React.useMemo(
-    () => ({ info, getRecord, undo, token, clear, record, saveRecord, pruneStale }),
-    [info, getRecord, undo, token, clear, record, saveRecord, pruneStale],
+    () => ({
+      info,
+      getRecord,
+      undo,
+      undoWithReason,
+      copies,
+      liveCopies,
+      token,
+      clear,
+      record,
+      saveRecord,
+      pruneStale,
+    }),
+    [
+      info,
+      getRecord,
+      undo,
+      undoWithReason,
+      copies,
+      liveCopies,
+      token,
+      clear,
+      record,
+      saveRecord,
+      pruneStale,
+    ],
   );
 }

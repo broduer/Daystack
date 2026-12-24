@@ -13,6 +13,7 @@ import {
   captureKeptUndoRawValues,
   restoreKeptUndoRawValues,
 } from "@/lib/kept-undo-catalog";
+import { KEPT_UNDO_TTL_MS, type KeptUndoOutcome } from "@/lib/kept-undo";
 import type { PantryStoredSections } from "@/lib/pantry-store";
 import type { ReminderHistoryEntry } from "@/lib/reminder-history";
 import {
@@ -139,18 +140,32 @@ export function useRestoreUndo({
     updateRecord(null);
   }, [updateRecord]);
 
-  const undo = React.useCallback((expectedToken?: string): boolean => {
+  const undoWithReason = React.useCallback((expectedToken?: string): KeptUndoOutcome => {
     const storage = getBrowserUndoStorage();
-    const stored = loadStoredRestoreUndo(storage, new Date());
+    if (!storage) return { undone: false, reason: "unavailable" };
+    const now = new Date();
+    const raw = readBrowserStorageValue(RESTORE_UNDO_STORAGE_KEY);
+    const stored = loadStoredRestoreUndo(storage, now);
     if (!stored) {
       updateRecord(null);
-      return false;
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as { savedAt?: unknown };
+          const savedAt = typeof parsed.savedAt === "string" ? new Date(parsed.savedAt).getTime() : NaN;
+          if (Number.isFinite(savedAt) && savedAt + KEPT_UNDO_TTL_MS <= now.getTime()) {
+            return { undone: false, reason: "expired" };
+          }
+        } catch {
+          // A bad stored value is reported as missing.
+        }
+      }
+      return { undone: false, reason: raw ? "changed" : "missing" };
     }
     if (
       expectedToken !== undefined &&
       `${stored.savedAt}#${versionRef.current}` !== expectedToken
     ) {
-      return false;
+      return { undone: false, reason: "replaced" };
     }
     applyRestoreUndoRecord(stored, {
       applyMain: (items, reset) => {
@@ -176,8 +191,13 @@ export function useRestoreUndo({
     });
     clearBrowserStorageValue(RESTORE_UNDO_STORAGE_KEY);
     updateRecord(null);
-    return true;
+    return { undone: true };
   }, [commit, clearKeptUndos, setReviewEntries, setReminderEntries, setPantrySections, updateRecord]);
+
+  const undo = React.useCallback(
+    (expectedToken?: string): boolean => undoWithReason(expectedToken).undone,
+    [undoWithReason],
+  );
 
   const getToken = React.useCallback(() => {
     const current = recordRef.current;
@@ -190,7 +210,7 @@ export function useRestoreUndo({
   );
 
   return React.useMemo(
-    () => ({ info, capture, save, clear, undo, getToken }),
-    [info, capture, save, clear, undo, getToken],
+    () => ({ info, capture, save, clear, undo, undoWithReason, getToken }),
+    [info, capture, save, clear, undo, undoWithReason, getToken],
   );
 }

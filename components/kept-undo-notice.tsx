@@ -14,7 +14,10 @@ export function KeptUndoNotice({
   actionLabel?: string;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line/70 bg-canvas/30 px-3 py-2">
+    <div
+      data-kept-undo-notice
+      className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line/70 bg-canvas/30 px-3 py-2"
+    >
       <p className="text-[11px] font-semibold leading-relaxed text-muted">{message}</p>
       <Button
         type="button"

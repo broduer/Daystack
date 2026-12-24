@@ -1,5 +1,96 @@
+import type { KeptUndoKeyName } from "./kept-undo-keys";
+
 export const KEPT_UNDO_TTL_MS = 24 * 60 * 60 * 1000;
 export const KEPT_UNDO_FUTURE_SKEW_MS = 5 * 60 * 1000;
+
+export type KeptUndoFailureReason =
+  | "expired"
+  | "replaced"
+  | "changed"
+  | "missing"
+  | "unavailable";
+
+export interface KeptUndoOutcome {
+  undone: boolean;
+  reason?: KeptUndoFailureReason;
+}
+
+export interface KeptUndoNoticeCopy {
+  message: string;
+  actionLabel: string;
+}
+
+export interface KeptUndoCopyMeta {
+  /** Plain words for the action this copy undoes, e.g. “Card edit to “Milk””. */
+  command: string;
+  /** Shared notice shown on every screen; omitted for restore and trip copies. */
+  notice?: KeptUndoNoticeCopy;
+  success: { title: string; description: string; tone?: "default" | "success" };
+  failureTitle: string;
+  /** Why this copy can no longer restore because local data changed. */
+  failureChanged: string;
+}
+
+export interface KeptUndoActiveCopy {
+  id: KeptUndoKeyName;
+  /** Slot token; combine with the id through keptUndoCopyToken for commands. */
+  token: string;
+  savedAt: string;
+  expiresAt: number;
+  copy: KeptUndoCopyMeta;
+}
+
+export interface KeptUndoToastOptions {
+  title: string;
+  description: string;
+  tone: "default" | "success" | "danger";
+}
+
+/** Stable identity for one active copy, used by the newest-copy command. */
+export function keptUndoCopyToken(copy: Pick<KeptUndoActiveCopy, "id" | "token">): string {
+  return `${copy.id}:${copy.token}`;
+}
+
+/** Tells the user why an Undo call did nothing. */
+export function keptUndoFailureDescription(
+  reason: KeptUndoFailureReason | undefined,
+  copy: Pick<KeptUndoCopyMeta, "failureChanged">,
+): string {
+  switch (reason) {
+    case "expired":
+      return "The 24-hour Undo copy has expired. Nothing changed.";
+    case "replaced":
+      return "A newer change replaced this copy. Nothing changed.";
+    case "changed":
+      return `${copy.failureChanged} Nothing changed.`;
+    case "missing":
+      return "This Undo copy is no longer available. Nothing changed.";
+    case "unavailable":
+      return "Undo is not ready yet. Try again in a moment.";
+    default:
+      return "This Undo copy can no longer run. Nothing changed.";
+  }
+}
+
+/** Turns one Undo outcome and its slot metadata into toast copy. */
+export function keptUndoOutcomeToast(
+  outcome: KeptUndoOutcome,
+  copy: Pick<KeptUndoCopyMeta, "success" | "failureTitle" | "failureChanged">,
+  failureTitle?: string,
+): KeptUndoToastOptions {
+  if (outcome.undone) {
+    return {
+      title: copy.success.title,
+      description: copy.success.description,
+      tone: copy.success.tone ?? "default",
+    };
+  }
+  return {
+    title: failureTitle ?? copy.failureTitle,
+    description: keptUndoFailureDescription(outcome.reason, copy),
+    tone: "danger",
+  };
+}
 
 export interface KeptUndoStorage {
   getItem(key: string): string | null;

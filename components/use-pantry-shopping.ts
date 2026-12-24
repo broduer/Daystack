@@ -32,6 +32,8 @@ import {
   type ShoppingTripSummaryRecord,
 } from "@/lib/shopping-trip";
 import { formatShortDate, parseIso, toDateInputValue } from "@/lib/dates";
+import { keptUndoFailureDescription } from "@/lib/kept-undo";
+import { shoppingTripKeptUndoCopyMeta } from "@/lib/kept-undo-catalog";
 
 export interface PantryOfferView {
   entry: ShoppingItem;
@@ -101,7 +103,7 @@ export function usePantryShopping(now: Date) {
     addShoppingItemToPantry,
     dismissShoppingOffer,
     completeShoppingTrip,
-    undoShoppingTrip,
+    undoShoppingTripSummary,
   } = useApp();
   const { toast } = useToast();
   const { runUndo } = useKeptActionToast();
@@ -410,17 +412,23 @@ export function usePantryShopping(now: Date) {
 
   const undoTrip = () => {
     if (!tripSummaryRecord) return;
-    if (!undoShoppingTrip(tripSummaryRecord.summary.undo)) {
+    const outcome = undoShoppingTripSummary(tripSummaryRecord.completedAt);
+    if (!outcome.undone) {
       toast({
         title: "Could not undo trip",
-        description: "Pantry stock changed after this trip.",
+        description:
+          outcome.reason === "changed"
+            ? "Pantry stock changed after this trip."
+            : keptUndoFailureDescription(
+                outcome.reason,
+                shoppingTripKeptUndoCopyMeta(tripSummaryRecord),
+              ),
         tone: "danger",
       });
       return;
     }
     applyTripDraft(emptyShoppingTripDraft());
     setTripSummaryRecord(null);
-    clearStoredShoppingTripSummary();
   };
 
   return {
