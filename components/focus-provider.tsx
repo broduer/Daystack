@@ -291,11 +291,17 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
             description: "Daystack will alert you when a focus timer ends.",
             tone: "success",
           });
-        } else {
+        } else if (result === "denied") {
           toast({
             title: "Notifications are blocked",
             description: "Allow notifications for this site in your browser settings, or keep the in-app reminder.",
             tone: "danger",
+          });
+        } else {
+          toast({
+            title: "Notification prompt dismissed",
+            description: "Turn the switch on again and choose Allow to get timer alerts. The in-app reminder still shows.",
+            tone: "default",
           });
         }
       } catch {

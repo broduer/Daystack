@@ -349,7 +349,7 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
             </div>
           </div>
 
-          {cleared ? (
+          {cleared && plan.eligible.length === 0 ? (
             <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-accent/25 bg-accent/[0.07] px-4 py-3 text-xs leading-relaxed text-accent">
               <Check className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2.4} />
               <span>
