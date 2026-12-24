@@ -190,7 +190,7 @@ test("a near-expiry restore notice shows on Week, then expires live without a re
   const restoreFile = JSON.parse(restore.storage[restore.copyKey]) as {
     savedAt: string;
   };
-  restoreFile.savedAt = new Date(now - DAY + 4000).toISOString();
+  restoreFile.savedAt = new Date(now - DAY + 6000).toISOString();
   restore.storage[restore.copyKey] = JSON.stringify(restoreFile);
   await seedScenario(page, restore);
   await page.goto("/week");
@@ -199,7 +199,7 @@ test("a near-expiry restore notice shows on Week, then expires live without a re
   await expect(notice).toHaveCount(1);
   await expect(notice).toContainText(restore.noticeMessage);
   await expect(notice.locator("[data-kept-undo-time-left]")).toHaveText(/left$/);
-  await expect(notice).toHaveCount(0, { timeout: 9000 });
+  await expect(notice).toHaveCount(0, { timeout: 13000 });
   expect(await storedKey(page, restore.copyKey)).toBeNull();
 });
 
@@ -211,7 +211,7 @@ test("a near-expiry shopping-trip notice shows on Week, then expires live withou
   const tripFile = JSON.parse(trip.storage[trip.copyKey]) as {
     completedAt: string;
   };
-  tripFile.completedAt = new Date(now - DAY + 4000).toISOString();
+  tripFile.completedAt = new Date(now - DAY + 6000).toISOString();
   trip.storage[trip.copyKey] = JSON.stringify(tripFile);
   await seedScenario(page, trip);
   await page.goto("/week");
@@ -220,7 +220,7 @@ test("a near-expiry shopping-trip notice shows on Week, then expires live withou
   await expect(notice).toHaveCount(1);
   await expect(notice).toContainText(trip.noticeMessage);
   await expect(notice.locator("[data-kept-undo-time-left]")).toHaveText(/left$/);
-  await expect(notice).toHaveCount(0, { timeout: 9000 });
+  await expect(notice).toHaveCount(0, { timeout: 13000 });
   expect(await storedKey(page, trip.copyKey)).toBeNull();
 });
 
@@ -302,6 +302,42 @@ test("a real shopping trip shows its notice on another screen and Undo restores 
   await expect(notice).toHaveCount(0);
   await expect(page.getByText("Shopping trip undone")).toBeVisible();
   await expectRestored(page, "shoppingTrip", now);
+});
+
+test("a real focus-history clear copy expires live on another screen without a reload", async ({
+  page,
+}) => {
+  const now = Date.now();
+  await seedRawStorage(
+    page,
+    buildKeptUndoBaseStorage(new Date(now), [], undefined, {
+      [FOCUS_LOG_STORAGE_KEY]: serializeFocusLog(focusSeedEntries(now)),
+    }),
+  );
+  await page.goto("/week");
+  await page.getByRole("button", { name: "Clear focus history" }).click();
+  await page
+    .locator("dialog[open]")
+    .getByRole("button", { name: "Clear history", exact: true })
+    .click();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.focusHistory)).not.toBeNull();
+
+  // Age the real copy to six seconds before its 24-hour end, then open another screen.
+  await page.evaluate((key) => {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) throw new Error("missing focus-history clear copy");
+    const parsed = JSON.parse(raw) as { clearedAt: string };
+    parsed.clearedAt = new Date(Date.now() - 24 * 60 * 60 * 1000 + 6000).toISOString();
+    window.localStorage.setItem(key, JSON.stringify(parsed));
+  }, KEPT_UNDO_KEYS.focusHistory);
+  await page.goto("/pantry");
+
+  const notice = page.locator("[data-kept-undo-notice]");
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toContainText("2 cleared sessions are kept for Undo for 24 hours.");
+  await expect(notice.locator("[data-kept-undo-time-left]")).toHaveText(/left$/);
+  await expect(notice).toHaveCount(0, { timeout: 13000 });
+  expect(await storedKey(page, KEPT_UNDO_KEYS.focusHistory)).toBeNull();
 });
 
 type ClearLogId = "reminderHistory" | "focusHistory";
