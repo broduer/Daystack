@@ -33,6 +33,8 @@ export interface QuickRepeatResult {
 export interface QuickRepeatCycleResult {
   changed: boolean;
   item: Item;
+  /** Snapshot before the change, so the toast Undo can restore it. */
+  previous: Item;
   cycle: RepeatCycle;
   nextDateKey: string | null;
   nextDateLabel: string;
@@ -42,6 +44,8 @@ export interface QuickRepeatCycleResult {
 export interface QuickRepeatPauseResult {
   changed: boolean;
   item: Item;
+  /** Snapshot before the change, so the toast Undo can restore it. */
+  previous: Item;
   dateKey: string;
   nextDateKey: string | null;
   nextDateLabel: string;
@@ -229,6 +233,7 @@ export function applyQuickRepeatCycle(
     return {
       changed: false,
       item,
+      previous: item,
       cycle: isRepeatCycle(cycle) ? cycle : item.repeatCycle,
       nextDateKey: null,
       nextDateLabel: "",
@@ -239,6 +244,7 @@ export function applyQuickRepeatCycle(
     return {
       changed: false,
       item: preview.item,
+      previous: item,
       cycle: preview.cycle,
       nextDateKey: preview.nextDateKey,
       nextDateLabel: preview.nextDateLabel,
@@ -248,6 +254,7 @@ export function applyQuickRepeatCycle(
   return {
     changed: true,
     item: preview.item,
+    previous: item,
     cycle: preview.cycle,
     nextDateKey: preview.nextDateKey,
     nextDateLabel: preview.nextDateLabel,
@@ -308,6 +315,7 @@ export function applyPauseRepeatUntil(
     return {
       changed: false,
       item,
+      previous: item,
       dateKey,
       nextDateKey: null,
       nextDateLabel: "",
@@ -318,6 +326,7 @@ export function applyPauseRepeatUntil(
     return {
       changed: false,
       item: preview.item,
+      previous: item,
       dateKey: preview.dateKey,
       nextDateKey: preview.nextDateKey,
       nextDateLabel: preview.nextDateLabel,
@@ -327,6 +336,7 @@ export function applyPauseRepeatUntil(
   return {
     changed: true,
     item: preview.item,
+    previous: item,
     dateKey: preview.dateKey,
     nextDateKey: preview.nextDateKey,
     nextDateLabel: preview.nextDateLabel,

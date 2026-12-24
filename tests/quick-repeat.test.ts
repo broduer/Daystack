@@ -5,9 +5,12 @@ import { AppProvider } from "@/components/app-provider";
 import { CalendarSettingsProvider } from "@/components/calendar-settings";
 import { FocusProvider } from "@/components/focus-provider";
 import { ItemCard } from "@/components/item-card";
+import { PantryRow } from "@/components/pantry-view";
 import { SearchResultCard } from "@/components/search-view";
 import { ToastProvider } from "@/components/ui/toast";
+import { VaultCard } from "@/components/vault-view";
 import { AgendaRow } from "@/components/week-view";
+import { undoCardEdit } from "../lib/card-edit";
 import { formatShortDate, fromDateInputValue, toDateInputValue } from "../lib/dates";
 import { buildNextRepeatOccurrence, shouldSpawnRepeat } from "../lib/repeat";
 import {
@@ -65,8 +68,10 @@ function dateLabelFromKey(key: string): string {
   return formatShortDate(parsed);
 }
 
+type SurfaceName = "Today" | "Week" | "Search" | "Vault" | "Pantry";
+
 const SURFACES: Array<{
-  surface: "Today" | "Week" | "Search";
+  surface: SurfaceName;
   item: Item;
   skipDate: string;
   nextDateAfterSkip: string;
@@ -86,6 +91,36 @@ const SURFACES: Array<{
   {
     surface: "Search",
     item: makeItem({ id: "search-repeat", title: "Search repeat", dueAt: date("2026-12-26"), dueTime: "12:00" }),
+    skipDate: "2027-01-02",
+    nextDateAfterSkip: "2027-01-09",
+  },
+  {
+    surface: "Vault",
+    item: makeItem({
+      id: "vault-repeat",
+      title: "Vault repeat",
+      category: "Money",
+      dueAt: date("2026-12-25"),
+      dueTime: "17:00",
+      amount: 142,
+      repeatCycle: "weekly",
+    }),
+    skipDate: "2027-01-01",
+    nextDateAfterSkip: "2027-01-08",
+  },
+  {
+    surface: "Pantry",
+    item: makeItem({
+      id: "pantry-repeat",
+      title: "Pantry repeat",
+      category: "Food",
+      dueAt: null,
+      dueTime: null,
+      expiresAt: date("2026-12-26"),
+      quantity: 2,
+      locationHint: "Pantry",
+      repeatCycle: "weekly",
+    }),
     skipDate: "2027-01-02",
     nextDateAfterSkip: "2027-01-09",
   },
@@ -109,7 +144,7 @@ function renderWithProviders(node: React.ReactElement): string {
   );
 }
 
-function surfaceMarkup(surface: "Today" | "Week" | "Search", item: Item): string {
+function surfaceMarkup(surface: SurfaceName, item: Item): string {
   if (surface === "Today") {
     const entry: ScoredItem = {
       item,
@@ -122,6 +157,21 @@ function surfaceMarkup(surface: "Today" | "Week" | "Search", item: Item): string
   if (surface === "Week") {
     return renderWithProviders(
       React.createElement(AgendaRow, { item, now: NOW, onDone: () => undefined }),
+    );
+  }
+  if (surface === "Vault") {
+    return renderWithProviders(
+      React.createElement(VaultCard, { item, now: NOW, index: 0, onPaid: () => true }),
+    );
+  }
+  if (surface === "Pantry") {
+    return renderWithProviders(
+      React.createElement(PantryRow, {
+        item,
+        now: NOW,
+        onAdjust: () => undefined,
+        onDone: () => undefined,
+      }),
     );
   }
   return renderWithProviders(React.createElement(SearchResultCard, { item, now: NOW }));
@@ -193,7 +243,13 @@ describe("quick repeat controls", () => {
       expect(result.changed).toBe(true);
       expect(result.item.repeatCycle).toBe("weekly");
       expect(result.item.dueTime).toBe(item.dueTime);
-      expect(toDateInputValue(new Date(result.item.dueAt ?? ""))).toBe(skipDate);
+      if (item.dueAt) {
+        expect(toDateInputValue(new Date(result.item.dueAt ?? ""))).toBe(skipDate);
+        expect(result.item.expiresAt).toBe(item.expiresAt);
+      } else {
+        expect(result.item.dueAt).toBeNull();
+        expect(toDateInputValue(new Date(result.item.expiresAt ?? ""))).toBe(skipDate);
+      }
       expect(repeatNextDateKey(result.item, NOW)).toBe(nextDateAfterSkip);
       const line = repeatStatusLine(result.item, NOW);
       expect(line).toContain(`Next date: ${dateLabelFromKey(nextDateAfterSkip)}`);
@@ -206,6 +262,78 @@ describe("quick repeat controls", () => {
       expect(skippedWhilePaused.reason).toContain("Resume the repeat");
     });
   }
+
+  for (const { surface, item } of SURFACES.filter(
+    (entry) => entry.surface === "Vault" || entry.surface === "Pantry",
+  )) {
+    it(`changes the repeat cycle and pauses until a date from ${surface} with the next-date line`, () => {
+      const cyclePreview = previewQuickRepeatCycle(item, "monthly", NOW);
+      expect(cyclePreview.ok).toBe(true);
+      if (!cyclePreview.ok) throw new Error(cyclePreview.error);
+      expect(cyclePreview.changed).toBe(true);
+      expect(cyclePreview.nextDateKey).not.toBeNull();
+      const cycle = applyQuickRepeatCycle(item, "monthly", NOW);
+      expect(cycle.changed).toBe(true);
+      expect(cycle.previous).toEqual(item);
+      expect(cycle.item.repeatCycle).toBe("monthly");
+      expect(cycle.nextDateKey).toBe(cyclePreview.nextDateKey);
+      expect(repeatStatusLine(cycle.item, NOW)).toBe(
+        `Next date: ${dateLabelFromKey(cycle.nextDateKey!)}`,
+      );
+      const cycleMarkup = surfaceMarkup(surface, cycle.item);
+      expect(cycleMarkup).toContain("data-repeat-summary");
+      expect(cycleMarkup).toContain(`Next date: ${dateLabelFromKey(cycle.nextDateKey!)}`);
+      expect(cycleMarkup).toContain(`aria-label="Repeat options for ${item.title}"`);
+
+      const pausePreview = previewPauseRepeatUntil(item, "2026-12-31", NOW);
+      expect(pausePreview.ok).toBe(true);
+      if (!pausePreview.ok) throw new Error(pausePreview.error);
+      expect(pausePreview.changed).toBe(true);
+      expect(pausePreview.nextDateKey).not.toBeNull();
+      const paused = applyPauseRepeatUntil(item, "2026-12-31", NOW);
+      expect(paused.changed).toBe(true);
+      expect(paused.previous).toEqual(item);
+      expect(paused.item.repeatPaused).toBe(true);
+      expect(paused.item.repeatPausedBy).toBe(LOCAL_REPEAT_ACTOR);
+      expect(paused.item.repeatPausedUntil).toBe("2026-12-31");
+      expect(paused.nextDateKey).toBe(repeatNextDateKey(paused.item, NOW));
+      expect(paused.nextDateKey).toBe(pausePreview.nextDateKey);
+      const pausedMarkup = surfaceMarkup(surface, paused.item);
+      expect(pausedMarkup).toContain("data-repeat-summary");
+      expect(pausedMarkup).toContain("Paused by you until Dec 31");
+      expect(pausedMarkup).toContain(`Next date: ${dateLabelFromKey(paused.nextDateKey!)}`);
+    });
+  }
+
+  it("undoes the quick cycle change and pause-until save", () => {
+    const item = SURFACES[0].item;
+    const cycle = applyQuickRepeatCycle(item, "monthly", NOW);
+    expect(cycle.changed).toBe(true);
+    expect(cycle.previous).toEqual(item);
+    expect(undoCardEdit(cycle.item, cycle.previous)).toEqual(item);
+    const changedLater: Item = {
+      ...cycle.item,
+      status: "done",
+      completedAt: NOW.toISOString(),
+      quantity: 4,
+    };
+    const cycleUndoneLater = undoCardEdit(changedLater, cycle.previous);
+    expect(cycleUndoneLater.repeatCycle).toBe("weekly");
+    expect(toDateInputValue(new Date(cycleUndoneLater.dueAt ?? ""))).toBe("2026-12-24");
+    expect(cycleUndoneLater.status).toBe("done");
+    expect(cycleUndoneLater.quantity).toBe(4);
+
+    const paused = applyPauseRepeatUntil(item, "2026-12-31", NOW);
+    expect(paused.changed).toBe(true);
+    expect(paused.previous).toEqual(item);
+    expect(undoCardEdit(paused.item, paused.previous)).toEqual(item);
+    const pauseUndone = undoCardEdit({ ...paused.item, quantity: 5 }, paused.previous);
+    expect(pauseUndone.repeatPaused).toBeUndefined();
+    expect(pauseUndone.repeatPausedBy).toBeUndefined();
+    expect(pauseUndone.repeatPausedUntil).toBeUndefined();
+    expect(pauseUndone.dueAt).toBe(item.dueAt);
+    expect(pauseUndone.quantity).toBe(5);
+  });
 
   it("changes the repeat cycle from the quick menu and previews the next date before saving", () => {
     const item = makeItem({ dueAt: date("2026-12-24"), dueTime: "17:00", repeatCycle: "weekly" });

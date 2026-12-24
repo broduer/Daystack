@@ -19,6 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CalendarExportButton } from "@/components/calendar-export-button";
 import { CardEditButton } from "@/components/card-edit-button";
+import { RepeatQuickMenu, RepeatSummaryLine } from "@/components/repeat-quick-menu";
 import { Modal } from "@/components/ui/modal";
 import { FieldLabel, Input, Select } from "@/components/ui/input";
 import { useApp } from "@/components/app-provider";
@@ -277,7 +278,7 @@ export function VaultView() {
   );
 }
 
-function VaultCard({
+export function VaultCard({
   item,
   now,
   index,
@@ -385,14 +386,16 @@ function VaultCard({
                 </span>
               ) : null}
             </div>
+            <RepeatSummaryLine item={item} now={now} className="mt-2" />
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-3 border-t border-line/60 pt-3.5 sm:flex-col sm:items-end sm:justify-center sm:border-l sm:border-t-0 sm:pl-5 sm:pt-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line/60 pt-3.5 sm:flex-col sm:flex-nowrap sm:items-end sm:justify-center sm:border-l sm:border-t-0 sm:pl-5 sm:pt-0">
           <p className="font-display text-[1.7rem] font-semibold leading-none tracking-[-0.02em] text-ink sm:text-[1.9rem]">
             {item.amount !== null ? formatMoney(item.amount) : <span className="text-base font-sans font-semibold text-faint">No amount</span>}
           </p>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <RepeatQuickMenu item={item} now={now} />
             <CardEditButton item={item} />
             <CalendarExportButton
               items={[]}

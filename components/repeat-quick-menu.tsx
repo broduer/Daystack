@@ -33,7 +33,7 @@ interface MenuPosition {
 type MenuView = "main" | "cycle" | "pause";
 type FocusRequest = "first" | "cycle" | "pause";
 
-/** Small repeat menu shared by Today, Week, and Search cards. */
+/** Small repeat menu shared by Today, Week, Search, Vault, and Pantry cards. */
 export function RepeatQuickMenu({
   item,
   now,
@@ -43,7 +43,7 @@ export function RepeatQuickMenu({
   now: Date;
   className?: string;
 }) {
-  const { quickRepeatAction, changeQuickRepeatCycle, pauseQuickRepeatUntil } = useApp();
+  const { quickRepeatAction, changeQuickRepeatCycle, pauseQuickRepeatUntil, restoreItem } = useApp();
   const { toast } = useToast();
   const [open, setOpen] = React.useState(false);
   const [view, setView] = React.useState<MenuView>("main");
@@ -218,6 +218,17 @@ export function RepeatQuickMenu({
       title: "Repeat cycle changed",
       description: `“${item.title}” now repeats ${REPEAT_LABELS[result.cycle].toLowerCase()}. Next date: ${result.nextDateLabel}.`,
       tone: "success",
+      action: {
+        label: "Undo",
+        onClick: () => {
+          restoreItem(result.previous);
+          toast({
+            title: "Repeat cycle undone",
+            description: `“${item.title}” is back to ${REPEAT_LABELS[result.previous.repeatCycle].toLowerCase()}.`,
+            tone: "default",
+          });
+        },
+      },
     });
   };
 
@@ -247,6 +258,17 @@ export function RepeatQuickMenu({
       title: `Repeat paused until ${untilLabel}`,
       description: `“${item.title}” resumes after ${untilLabel}. Next date: ${result.nextDateLabel}.`,
       tone: "success",
+      action: {
+        label: "Undo",
+        onClick: () => {
+          restoreItem(result.previous);
+          toast({
+            title: "Pause undone",
+            description: `“${item.title}” is back as it was.`,
+            tone: "default",
+          });
+        },
+      },
     });
   };
 

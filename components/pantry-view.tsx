@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CalendarExportButton } from "@/components/calendar-export-button";
 import { CardEditButton } from "@/components/card-edit-button";
+import { RepeatQuickMenu, RepeatSummaryLine } from "@/components/repeat-quick-menu";
 import { Modal } from "@/components/ui/modal";
 import { FieldLabel, Input } from "@/components/ui/input";
 import { useApp } from "@/components/app-provider";
@@ -457,7 +458,7 @@ function SectionTitle({ id, title, count, hint }: { id: string; title: string; c
   );
 }
 
-function PantryRow({
+export function PantryRow({
   item,
   now,
   onAdjust,
@@ -505,11 +506,12 @@ function PantryRow({
               </span>
             ) : null}
           </div>
+          <RepeatSummaryLine item={item} now={now} className="mt-1.5" />
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center justify-between gap-2 sm:justify-end">
-        <div className="inline-flex items-center rounded-full border border-line bg-canvas/60 p-1">
+      <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:flex-nowrap sm:justify-end sm:gap-2">
+        <div className="inline-flex shrink-0 items-center rounded-full border border-line bg-canvas/60 p-1">
           <button
             type="button"
             onClick={() => onAdjust(-1)}
@@ -535,6 +537,7 @@ function PantryRow({
             <Plus className="h-4 w-4" strokeWidth={2.2} />
           </button>
         </div>
+        <RepeatQuickMenu item={item} now={now} />
         <CardEditButton item={item} />
         <CalendarExportButton
           items={[]}
@@ -551,7 +554,7 @@ function PantryRow({
           variant="secondary"
           size="sm"
           onClick={onDone}
-          className="h-11 border-accent/25 bg-accent/[0.08] px-3.5 text-[13px] text-accent hover:border-accent/40 hover:bg-accent/[0.14]"
+          className="ml-auto h-11 border-accent/25 bg-accent/[0.08] px-3.5 text-[13px] text-accent hover:border-accent/40 hover:bg-accent/[0.14] sm:ml-0"
           aria-label={`Mark ${item.title} as used`}
         >
           <Check className="h-4 w-4" strokeWidth={2.4} />
