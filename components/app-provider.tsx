@@ -13,7 +13,7 @@ import {
   type ResetState,
 } from "@/lib/storage";
 import { addDays, endOfDay, parseIso, startOfDay, weekKey } from "@/lib/dates";
-import { addRepeatCycle, nextRepeatDate } from "@/lib/repeat";
+import { nextRepeatDate, nextRepeatDates, shouldSpawnRepeat } from "@/lib/repeat";
 import { normalizeDrafts } from "@/lib/parser";
 import { createSeedItems } from "@/lib/seed";
 import { notifyConnectorEvent } from "@/lib/connectors";
@@ -27,8 +27,10 @@ import {
 import { FOCUS_LOG_STORAGE_KEY, parseFocusLog, serializeFocusLog } from "@/lib/focus-log";
 import { SAVED_SEARCHES_STORAGE_KEY, parseSavedSearches, serializeSavedSearches } from "@/lib/saved-searches";
 import {
-  moveOverdueToToday as moveOverdueCardToToday,
-  rescheduleOverdueItemToDateKey,
+  moveOverdueItemsToToday,
+  rescheduleOverdueItemsToDateKey,
+  restoreReviewDates,
+  type ReviewDateSnapshot,
 } from "@/lib/week-review";
 
 export interface CompleteResult {
@@ -55,8 +57,9 @@ interface AppContextValue {
   undoSplit: (originalId: string, firstStepId: string, previousEffort: number) => void;
   updateItem: (id: string, input: CardEditInput) => CardEditOutcome | null;
   restoreItem: (previous: Item) => void;
-  moveOverdueToToday: (id: string) => boolean;
-  rescheduleItem: (id: string, dateKey: string) => boolean;
+  moveReviewToToday: (ids: string[]) => ReviewDateSnapshot[];
+  rescheduleReview: (ids: string[], dateKey: string) => ReviewDateSnapshot[] | null;
+  undoReviewMoves: (snapshots: ReviewDateSnapshot[]) => void;
   adjustQuantity: (id: string, delta: number) => void;
   toggleResetStep: (stepId: string) => void;
   loadDemo: () => number;
@@ -110,29 +113,9 @@ function buildItemFromDraft(draft: ItemDraft, source: ItemSource, createdAt: str
 }
 
 function createNextOccurrence(item: Item, now: Date): Item | null {
-  if (item.repeatCycle === "none") return null;
-  const cycle = item.repeatCycle;
-  let dueAt: string | null = null;
-  let expiresAt: string | null = null;
-
-  if (item.expiresAt) {
-    const base = parseIso(item.expiresAt) ?? now;
-    const anchor = base.getTime() > now.getTime() ? base : now;
-    expiresAt = endOfDay(addRepeatCycle(anchor, cycle)).toISOString();
-  }
-  if (item.dueAt) {
-    const base = parseIso(item.dueAt) ?? now;
-    let next = addRepeatCycle(base, cycle);
-    let guard = 0;
-    while (next.getTime() <= now.getTime() && guard < 500) {
-      next = addRepeatCycle(next, cycle);
-      guard += 1;
-    }
-    dueAt = next.toISOString();
-  }
-  if (!item.dueAt && !item.expiresAt) {
-    dueAt = endOfDay(addRepeatCycle(now, cycle)).toISOString();
-  }
+  if (!shouldSpawnRepeat(item)) return null;
+  const dates = nextRepeatDates(item, now);
+  if (!dates) return null;
 
   return {
     ...item,
@@ -142,8 +125,8 @@ function createNextOccurrence(item: Item, now: Date): Item | null {
     completedAt: null,
     snoozedUntil: null,
     firstStepOf: null,
-    dueAt,
-    expiresAt,
+    dueAt: dates.dueAt,
+    expiresAt: dates.expiresAt,
   };
 }
 
@@ -401,34 +384,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [commit],
   );
 
-  const moveOverdueToToday = React.useCallback(
-    (id: string): boolean => {
+  const moveReviewToToday = React.useCallback(
+    (ids: string[]): ReviewDateSnapshot[] => {
       const current = stateRef.current;
-      const target = current.items.find((item) => item.id === id);
-      if (!target) return false;
-      const next = moveOverdueCardToToday(target, new Date());
-      if (next === target) return false;
-      commit({
-        ...current,
-        items: current.items.map((item) => (item.id === id ? next : item)),
-      });
-      return true;
+      const outcome = moveOverdueItemsToToday(current.items, ids, new Date());
+      if (outcome.moved.length > 0) commit({ ...current, items: outcome.items });
+      return outcome.moved;
     },
     [commit],
   );
 
-  const rescheduleItem = React.useCallback(
-    (id: string, dateKey: string): boolean => {
+  const rescheduleReview = React.useCallback(
+    (ids: string[], dateKey: string): ReviewDateSnapshot[] | null => {
       const current = stateRef.current;
-      const target = current.items.find((item) => item.id === id);
-      if (!target) return false;
-      const next = rescheduleOverdueItemToDateKey(target, dateKey, new Date());
-      if (!next || next === target) return false;
-      commit({
-        ...current,
-        items: current.items.map((item) => (item.id === id ? next : item)),
-      });
-      return true;
+      const outcome = rescheduleOverdueItemsToDateKey(current.items, ids, dateKey, new Date());
+      if (!outcome) return null;
+      if (outcome.moved.length > 0) commit({ ...current, items: outcome.items });
+      return outcome.moved;
+    },
+    [commit],
+  );
+
+  const undoReviewMoves = React.useCallback(
+    (snapshots: ReviewDateSnapshot[]) => {
+      const current = stateRef.current;
+      const items = restoreReviewDates(current.items, snapshots);
+      if (items === current.items) return;
+      commit({ ...current, items });
     },
     [commit],
   );
@@ -510,8 +492,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       undoSplit,
       updateItem,
       restoreItem,
-      moveOverdueToToday,
-      rescheduleItem,
+      moveReviewToToday,
+      rescheduleReview,
+      undoReviewMoves,
       adjustQuantity,
       toggleResetStep,
       loadDemo,
@@ -532,8 +515,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       undoSplit,
       updateItem,
       restoreItem,
-      moveOverdueToToday,
-      rescheduleItem,
+      moveReviewToToday,
+      rescheduleReview,
+      undoReviewMoves,
       adjustQuantity,
       toggleResetStep,
       loadDemo,

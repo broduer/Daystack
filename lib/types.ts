@@ -32,6 +32,8 @@ export interface Item {
   effortMins: number;
   locationHint: string | null;
   repeatCycle: RepeatCycle;
+  /** While true, completing a repeating card closes it without creating the next one. */
+  repeatPaused?: boolean;
   quantity: number;
   status: ItemStatus;
   source: ItemSource;

@@ -21,20 +21,107 @@ import {
   dueThisWeekLabel,
   overdueReason,
   rescheduleDateError,
+  type ReviewDateSnapshot,
 } from "@/lib/week-review";
 
 export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
-  const { moveOverdueToToday, rescheduleItem } = useApp();
+  const { moveReviewToToday, rescheduleReview, undoReviewMoves } = useApp();
   const { toast } = useToast();
-  const [rescheduleTarget, setRescheduleTarget] = React.useState<Item | null>(null);
+  const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
+  const [bulkError, setBulkError] = React.useState<string | null>(null);
+  const [rescheduleIds, setRescheduleIds] = React.useState<string[] | null>(null);
   const [rescheduleDate, setRescheduleDate] = React.useState("");
   const [rescheduleError, setRescheduleError] = React.useState<string | null>(null);
+  const selectAllRef = React.useRef<HTMLInputElement>(null);
   const todayDateKey = React.useMemo(() => toDateInputValue(now), [now]);
   const review = React.useMemo(() => buildWeekReview(items, now), [items, now]);
   const totalCards = review.overdue.length + review.dueThisWeek.length + review.done.length;
 
+  const overdueIds = React.useMemo(() => new Set(review.overdue.map((item) => item.id)), [review.overdue]);
+  const activeSelectedIds = React.useMemo(
+    () => selectedIds.filter((id) => overdueIds.has(id)),
+    [selectedIds, overdueIds],
+  );
+  const allSelected = review.overdue.length > 0 && activeSelectedIds.length === review.overdue.length;
+
+  React.useEffect(() => {
+    setSelectedIds((current) => {
+      const next = current.filter((id) => overdueIds.has(id));
+      return next.length === current.length ? current : next;
+    });
+  }, [overdueIds]);
+
+  React.useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = activeSelectedIds.length > 0 && !allSelected;
+    }
+  }, [activeSelectedIds.length, allSelected]);
+
+  const rescheduleSingle =
+    rescheduleIds?.length === 1 ? items.find((item) => item.id === rescheduleIds[0]) ?? null : null;
+
+  const toggleSelected = (id: string) => {
+    setBulkError(null);
+    setSelectedIds((current) =>
+      current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id],
+    );
+  };
+
+  const toggleSelectAll = () => {
+    setBulkError(null);
+    setSelectedIds(allSelected ? [] : review.overdue.map((item) => item.id));
+  };
+
+  const dropSelected = (ids: string[]) => {
+    setSelectedIds((current) => current.filter((id) => !ids.includes(id)));
+  };
+
+  const showMoveToast = (moved: ReviewDateSnapshot[], destination: "today" | Date) => {
+    if (moved.length === 0) return;
+    const count = moved.length;
+    const title = items.find((item) => item.id === moved[0].id)?.title ?? "this card";
+    const dateLabel = destination === "today" ? "today" : formatShortDate(destination);
+    const toastTitle =
+      count === 1
+        ? destination === "today"
+          ? "Moved to today"
+          : "New date saved"
+        : destination === "today"
+          ? `${count} cards moved to today`
+          : `${count} cards rescheduled`;
+    const description =
+      count === 1
+        ? destination === "today"
+          ? `Overdue dates for “${title}” are now today.`
+          : `Overdue dates for “${title}” are now set for ${dateLabel}.`
+        : destination === "today"
+          ? `Overdue dates for ${count} cards are now today.`
+          : `Overdue dates for ${count} cards are now set for ${dateLabel}.`;
+    toast({
+      title: toastTitle,
+      description,
+      tone: "success",
+      duration: 7000,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          undoReviewMoves(moved);
+          toast({
+            title: "Move undone",
+            description:
+              count === 1
+                ? `“${title}” is back on its old date.`
+                : `${count} cards are back on their old dates.`,
+            tone: "success",
+          });
+        },
+      },
+    });
+  };
+
   const handleMoveToToday = (item: Item) => {
-    if (!moveOverdueToToday(item.id)) {
+    const moved = moveReviewToToday([item.id]);
+    if (moved.length === 0) {
       toast({
         title: "Could not move this card",
         description: "It may have changed. Refresh the page and try again.",
@@ -42,45 +129,72 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
       });
       return;
     }
-    toast({
-      title: "Moved to today",
-      description: `Overdue dates for “${item.title}” are now today.`,
-      tone: "success",
-    });
+    dropSelected([item.id]);
+    showMoveToast(moved, "today");
   };
 
-  const openReschedule = (item: Item) => {
-    setRescheduleTarget(item);
+  const handleBulkToday = () => {
+    if (activeSelectedIds.length === 0) {
+      setBulkError("Pick at least one overdue card first.");
+      return;
+    }
+    const ids = activeSelectedIds;
+    const moved = moveReviewToToday(ids);
+    if (moved.length === 0) {
+      setBulkError("Those cards are no longer on your overdue list.");
+      return;
+    }
+    setBulkError(null);
+    dropSelected(ids);
+    showMoveToast(moved, "today");
+  };
+
+  const openReschedule = (ids: string[]) => {
+    setRescheduleIds(ids);
     setRescheduleDate(toDateInputValue(addDays(now, 1)));
     setRescheduleError(null);
   };
 
+  const openBulkReschedule = () => {
+    if (activeSelectedIds.length === 0) {
+      setBulkError("Pick at least one overdue card first.");
+      return;
+    }
+    setBulkError(null);
+    openReschedule(activeSelectedIds);
+  };
+
   const closeReschedule = () => {
-    setRescheduleTarget(null);
+    setRescheduleIds(null);
     setRescheduleError(null);
   };
 
   const handleRescheduleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!rescheduleTarget) return;
+    if (!rescheduleIds) return;
     const error = rescheduleDateError(rescheduleDate, now);
     if (error) {
       setRescheduleError(error);
       return;
     }
-    const title = rescheduleTarget.title;
-    if (!rescheduleItem(rescheduleTarget.id, rescheduleDate)) {
-      setRescheduleError("This card is no longer on your overdue list.");
+    const moved = rescheduleReview(rescheduleIds, rescheduleDate);
+    if (!moved) {
+      setRescheduleError("Pick a valid date like 2026-12-31.");
+      return;
+    }
+    if (moved.length === 0) {
+      setRescheduleError("These cards are no longer on your overdue list.");
       return;
     }
     const target = fromDateInputValue(rescheduleDate);
-    setRescheduleTarget(null);
+    if (!target) {
+      setRescheduleError("Pick a valid date like 2026-12-31.");
+      return;
+    }
+    setRescheduleIds(null);
     setRescheduleError(null);
-    toast({
-      title: "New date saved",
-      description: `Overdue dates for “${title}” are now set for ${target ? formatShortDate(target) : "the new date"}.`,
-      tone: "success",
-    });
+    dropSelected(rescheduleIds);
+    showMoveToast(moved, target);
   };
 
   return (
@@ -123,39 +237,104 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
                 <p className="mt-1 text-[11px] leading-relaxed text-faint">
                   Moving a card updates its overdue due or expiry date to the day you choose.
                 </p>
+                <div className="mt-2.5 rounded-2xl border border-line bg-canvas/30 p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex min-h-11 cursor-pointer items-center gap-2 px-1 text-xs font-bold text-muted">
+                      <input
+                        ref={selectAllRef}
+                        type="checkbox"
+                        checked={allSelected}
+                        onChange={toggleSelectAll}
+                        aria-label="Select all overdue cards"
+                        className="h-5 w-5 accent-accent"
+                      />
+                      {activeSelectedIds.length > 0
+                        ? `${activeSelectedIds.length} selected`
+                        : "Select all"}
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={handleBulkToday}
+                        className="h-11 px-3.5 text-xs"
+                      >
+                        Move selected to today
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={openBulkReschedule}
+                        className="h-11 px-3.5 text-xs"
+                      >
+                        Pick a date for selected
+                      </Button>
+                    </div>
+                  </div>
+                  {bulkError ? (
+                    <p role="alert" className="mt-1.5 px-1 text-xs text-danger">
+                      {bulkError}
+                    </p>
+                  ) : null}
+                </div>
                 <ul className="mt-2 space-y-2" aria-label="Overdue cards">
-                  {review.overdue.map((item) => (
-                    <li key={item.id} className="rounded-2xl border border-danger/20 bg-danger/[0.05] p-3">
-                      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-                        <p className="min-w-0 break-words text-sm font-bold text-ink">{item.title}</p>
-                        <p className="shrink-0 text-[11px] font-semibold text-danger">
-                          {overdueReason(item, now)}
-                        </p>
-                      </div>
-                      <div className="mt-2.5 flex flex-wrap gap-2">
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => handleMoveToToday(item)}
-                          aria-label={`Move ${item.title} to today`}
-                          className="h-11 px-3.5 text-xs"
-                        >
-                          Move to today
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => openReschedule(item)}
-                          aria-label={`Pick a new date for ${item.title}`}
-                          className="h-11 px-3.5 text-xs"
-                        >
-                          Pick new date
-                        </Button>
-                      </div>
-                    </li>
-                  ))}
+                  {review.overdue.map((item) => {
+                    const selected = activeSelectedIds.includes(item.id);
+                    return (
+                      <li
+                        key={item.id}
+                        className={`rounded-2xl border p-3 ${
+                          selected
+                            ? "border-accent/45 bg-accent/[0.07]"
+                            : "border-danger/20 bg-danger/[0.05]"
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <label className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-line bg-canvas/40">
+                            <input
+                              type="checkbox"
+                              checked={selected}
+                              onChange={() => toggleSelected(item.id)}
+                              aria-label={`Select ${item.title}`}
+                              className="h-5 w-5 accent-accent"
+                            />
+                          </label>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                              <p className="min-w-0 break-words text-sm font-bold text-ink">{item.title}</p>
+                              <p className="shrink-0 text-[11px] font-semibold text-danger">
+                                {overdueReason(item, now)}
+                              </p>
+                            </div>
+                            <div className="mt-2.5 flex flex-wrap gap-2">
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => handleMoveToToday(item)}
+                                aria-label={`Move ${item.title} to today`}
+                                className="h-11 px-3.5 text-xs"
+                              >
+                                Move to today
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => openReschedule([item.id])}
+                                aria-label={`Pick a new date for ${item.title}`}
+                                className="h-11 px-3.5 text-xs"
+                              >
+                                Pick new date
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               </>
             )}
@@ -234,10 +413,18 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
       </section>
 
       <Modal
-        open={Boolean(rescheduleTarget)}
+        open={Boolean(rescheduleIds)}
         onClose={closeReschedule}
-        title="Pick a new date"
-        description={rescheduleTarget ? `Move “${rescheduleTarget.title}” off the overdue list.` : ""}
+        title={rescheduleIds && rescheduleIds.length > 1 ? "Pick a new date for selected" : "Pick a new date"}
+        description={
+          rescheduleIds
+            ? rescheduleIds.length > 1
+              ? `Move ${rescheduleIds.length} overdue cards off the overdue list to one date.`
+              : rescheduleSingle
+                ? `Move “${rescheduleSingle.title}” off the overdue list.`
+                : ""
+            : ""
+        }
         footer={
           <>
             <Button variant="ghost" onClick={closeReschedule}>
@@ -272,7 +459,7 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
             ) : null}
           </div>
           <p className="text-[11px] leading-relaxed text-faint">
-            Overdue due or expiry dates move to this day. The card stays in your active stack.
+            Overdue due or expiry dates move to this day. The cards stay in your active stack.
           </p>
         </form>
       </Modal>

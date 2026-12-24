@@ -4,10 +4,13 @@ import { isOverdue } from "../lib/stack";
 import {
   buildWeekReview,
   dueThisWeekLabel,
+  moveOverdueItemsToToday,
   moveOverdueToToday,
   overdueReason,
   rescheduleDateError,
   rescheduleOverdueItemToDateKey,
+  rescheduleOverdueItemsToDateKey,
+  restoreReviewDates,
 } from "../lib/week-review";
 import type { Item } from "../lib/types";
 
@@ -204,5 +207,85 @@ describe("week review", () => {
     expect(rescheduleDateError("", NOW)).toContain("valid date");
     expect(rescheduleOverdueItemToDateKey(overdue, "2026-12-22", NOW)).toBeNull();
     expect(rescheduleOverdueItemToDateKey(overdue, "not-a-date", NOW)).toBeNull();
+  });
+
+  it("undoes a review move and puts the card back on its old date", () => {
+    const overdue = makeItem("overdue", {
+      title: "Overdue bill",
+      dueAt: date("2026-12-19"),
+      expiresAt: date("2026-12-21"),
+    });
+    const other = makeItem("other", { dueAt: date("2026-12-25") });
+    const initial = [overdue, other];
+
+    const move = moveOverdueItemsToToday(initial, ["overdue"], NOW);
+    expect(move.moved).toEqual([{ id: "overdue", dueAt: date("2026-12-19"), expiresAt: date("2026-12-21") }]);
+    const movedCard = move.items[0];
+    expect(toDateInputValue(new Date(movedCard.dueAt ?? ""))).toBe("2026-12-23");
+    expect(isOverdue(movedCard, NOW)).toBe(false);
+
+    // A later title edit must not be erased by undoing the date move.
+    const laterEdit = { ...movedCard, title: "Overdue bill, renamed" };
+    const restored = restoreReviewDates([laterEdit, other], move.moved);
+    expect(restored[0].title).toBe("Overdue bill, renamed");
+    expect(restored[0].dueAt).toBe(date("2026-12-19"));
+    expect(restored[0].expiresAt).toBe(date("2026-12-21"));
+    expect(restored[1]).toBe(other);
+    expect(isOverdue(restored[0], NOW)).toBe(true);
+
+    const untouched = [overdue];
+    expect(restoreReviewDates(untouched, [])).toBe(untouched);
+    expect(restoreReviewDates(untouched, [{ id: "missing", dueAt: null, expiresAt: null }])).toBe(untouched);
+  });
+
+  it("moves three picked overdue cards to today or to one new date", () => {
+    const first = makeItem("first", { dueAt: date("2026-12-18") });
+    const second = makeItem("second", { expiresAt: date("2026-12-20") });
+    const third = makeItem("third", { dueAt: date("2026-12-19"), expiresAt: date("2026-12-21") });
+    const future = makeItem("future", { dueAt: date("2026-12-26") });
+    const items = [first, second, third, future];
+
+    const toToday = moveOverdueItemsToToday(items, ["first", "second", "third"], NOW);
+    expect(toToday.moved.map((entry) => entry.id)).toEqual(["first", "second", "third"]);
+    expect(toDateInputValue(new Date(toToday.items[0].dueAt ?? ""))).toBe("2026-12-23");
+    expect(toDateInputValue(new Date(toToday.items[1].expiresAt ?? ""))).toBe("2026-12-23");
+    expect(toDateInputValue(new Date(toToday.items[2].dueAt ?? ""))).toBe("2026-12-23");
+    expect(toDateInputValue(new Date(toToday.items[2].expiresAt ?? ""))).toBe("2026-12-23");
+    expect(toToday.items[3]).toBe(future);
+    for (const entry of toToday.items.slice(0, 3)) expect(isOverdue(entry, NOW)).toBe(false);
+
+    const toNewDate = rescheduleOverdueItemsToDateKey(items, ["first", "second", "third"], "2026-12-30", NOW);
+    expect(toNewDate).not.toBeNull();
+    expect(toNewDate?.moved).toHaveLength(3);
+    expect(toDateInputValue(new Date(toNewDate?.items[0].dueAt ?? ""))).toBe("2026-12-30");
+    expect(toDateInputValue(new Date(toNewDate?.items[1].expiresAt ?? ""))).toBe("2026-12-30");
+    expect(toDateInputValue(new Date(toNewDate?.items[2].dueAt ?? ""))).toBe("2026-12-30");
+    expect(toDateInputValue(new Date(toNewDate?.items[2].expiresAt ?? ""))).toBe("2026-12-30");
+    expect(toNewDate?.items[3]).toBe(future);
+
+    const restored = restoreReviewDates(toNewDate?.items ?? [], toNewDate?.moved ?? []);
+    expect(restored[0].dueAt).toBe(date("2026-12-18"));
+    expect(restored[1].expiresAt).toBe(date("2026-12-20"));
+    expect(restored[2].dueAt).toBe(date("2026-12-19"));
+    expect(restored[2].expiresAt).toBe(date("2026-12-21"));
+    expect(rescheduleOverdueItemsToDateKey(items, ["first", "second", "third"], "2026-12-22", NOW)).toBeNull();
+  });
+
+  it("does nothing when a bulk move has no cards picked", () => {
+    const items = [makeItem("first", { dueAt: date("2026-12-18") })];
+    const today = moveOverdueItemsToToday(items, [], NOW);
+    expect(today.moved).toEqual([]);
+    expect(today.items).toBe(items);
+    expect(today.items[0]).toBe(items[0]);
+
+    const dated = rescheduleOverdueItemsToDateKey(items, [], "2026-12-30", NOW);
+    expect(dated).not.toBeNull();
+    expect(dated?.moved).toEqual([]);
+    expect(dated?.items).toBe(items);
+
+    const alreadyFuture = [makeItem("future", { dueAt: date("2026-12-26") })];
+    const skipped = moveOverdueItemsToToday(alreadyFuture, ["future"], NOW);
+    expect(skipped.moved).toEqual([]);
+    expect(skipped.items).toBe(alreadyFuture);
   });
 });

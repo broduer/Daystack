@@ -142,3 +142,66 @@ export function rescheduleOverdueItemToDateKey(item: Item, dateKey: string, now:
   if (!target) return null;
   return moveOverdueDates(item, target, now);
 }
+
+/** The old dates of one card moved during Week review, kept so Undo can restore them. */
+export interface ReviewDateSnapshot {
+  id: string;
+  dueAt: string | null;
+  expiresAt: string | null;
+}
+
+export interface ReviewMoveOutcome {
+  items: Item[];
+  /** One snapshot for each card that changed. Empty when nothing was picked or nothing moved. */
+  moved: ReviewDateSnapshot[];
+}
+
+function movePickedOverdueItems(items: Item[], ids: string[], targetEnd: Date, now: Date): ReviewMoveOutcome {
+  const picked = new Set(ids);
+  if (picked.size === 0) return { items, moved: [] };
+  const moved: ReviewDateSnapshot[] = [];
+  const next = items.map((item) => {
+    if (!picked.has(item.id)) return item;
+    const changed = moveOverdueDates(item, targetEnd, now);
+    if (changed === item) return item;
+    moved.push({ id: item.id, dueAt: item.dueAt, expiresAt: item.expiresAt });
+    return changed;
+  });
+  return moved.length === 0 ? { items, moved } : { items: next, moved };
+}
+
+/** Moves the picked overdue cards to today in one step. */
+export function moveOverdueItemsToToday(items: Item[], ids: string[], now: Date): ReviewMoveOutcome {
+  return movePickedOverdueItems(items, ids, endOfDay(now), now);
+}
+
+/** Moves the picked overdue cards to one new date, or returns null for a bad or past date. */
+export function rescheduleOverdueItemsToDateKey(
+  items: Item[],
+  ids: string[],
+  dateKey: string,
+  now: Date,
+): ReviewMoveOutcome | null {
+  if (rescheduleDateError(dateKey, now)) return null;
+  const target = fromDateInputValue(dateKey);
+  if (!target) return null;
+  return movePickedOverdueItems(items, ids, target, now);
+}
+
+/**
+ * Puts the moved cards back on their old dates. Other edits made after the move,
+ * such as a new title or status, stay intact.
+ */
+export function restoreReviewDates(items: Item[], snapshots: ReviewDateSnapshot[]): Item[] {
+  if (snapshots.length === 0) return items;
+  const byId = new Map(snapshots.map((snapshot) => [snapshot.id, snapshot]));
+  let changed = false;
+  const next = items.map((item) => {
+    const snapshot = byId.get(item.id);
+    if (!snapshot) return item;
+    if (item.dueAt === snapshot.dueAt && item.expiresAt === snapshot.expiresAt) return item;
+    changed = true;
+    return { ...item, dueAt: snapshot.dueAt, expiresAt: snapshot.expiresAt };
+  });
+  return changed ? next : items;
+}
