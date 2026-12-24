@@ -1,5 +1,5 @@
 /* Daystack service worker: offline app shell for the web/PWA build. */
-const CACHE_NAME = "daystack-shell-v12";
+const CACHE_NAME = "daystack-shell-v13";
 const SHARE_CACHE = "daystack-share-v1";
 const SHARE_META_KEY = "/__daystack-share-meta__";
 const SHARE_IMAGE_KEY = "/__daystack-share-image__";
@@ -199,6 +199,9 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const itemId = typeof data.itemId === "string" ? data.itemId : "";
   const targetUrl = typeof data.url === "string" && data.url.startsWith("/") ? data.url : "/";
+  const rawAction = typeof event.action === "string" ? event.action : "";
+  const action =
+    itemId && (rawAction === "done" || rawAction === "snooze-15") ? rawAction : "";
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
@@ -217,8 +220,19 @@ self.addEventListener("notificationclick", (event) => {
           // The window may already be closing; the message below is best-effort.
         }
         if ("postMessage" in client) {
-          client.postMessage({ type: "daystack:open-card", itemId });
+          if (action) {
+            client.postMessage({ type: "daystack:due-reminder-action", action, itemId });
+          } else {
+            client.postMessage({ type: "daystack:open-card", itemId });
+          }
         }
+        return;
+      }
+      if (action) {
+        const actionUrl = new URL("/", self.location.origin);
+        actionUrl.searchParams.set("reminderAction", action);
+        actionUrl.searchParams.set("reminderItem", itemId);
+        await self.clients.openWindow(actionUrl.href);
         return;
       }
       await self.clients.openWindow(targetUrl);

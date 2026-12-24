@@ -13,7 +13,8 @@ import {
   type ResetState,
 } from "@/lib/storage";
 import { addDays, endOfDay, parseIso, startOfDay, weekKey } from "@/lib/dates";
-import { buildNextRepeatOccurrence, nextRepeatDate } from "@/lib/repeat";
+import { nextRepeatDate } from "@/lib/repeat";
+import { finishDueReminderItem, snoozeDueReminderItem } from "@/lib/due-reminders";
 import { normalizeDrafts } from "@/lib/parser";
 import { createSeedItems } from "@/lib/seed";
 import { notifyConnectorEvent } from "@/lib/connectors";
@@ -71,6 +72,7 @@ interface AppContextValue {
   addItems: (drafts: ItemDraft[], source: ItemSource) => Item[];
   completeItem: (id: string) => CompleteResult | null;
   undoComplete: (id: string, spawnedId: string | null) => void;
+  snoozeDueReminder: (id: string) => Item | null;
   snoozeItem: (id: string) => string | null;
   wakeItem: (id: string) => void;
   splitItem: (id: string) => SplitResult | null;
@@ -137,10 +139,6 @@ function buildItemFromDraft(draft: ItemDraft, source: ItemSource, createdAt: str
     snoozedUntil: null,
     firstStepOf: null,
   };
-}
-
-function createNextOccurrence(item: Item, now: Date): Item | null {
-  return buildNextRepeatOccurrence(item, now, uid());
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
@@ -288,22 +286,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const target = current.items.find((item) => item.id === id);
       if (!target || target.status === "done") return null;
       const now = new Date();
-      const completed: Item = {
-        ...target,
-        status: "done",
-        completedAt: now.toISOString(),
-        snoozedUntil: null,
-      };
-      const next = createNextOccurrence(target, now);
-      const items = current.items.map((item) => (item.id === id ? completed : item));
-      if (next) items.push(next);
+      const outcome = finishDueReminderItem(target, now, uid());
+      if (!outcome) return null;
+      const items = current.items.map((item) => (item.id === id ? outcome.completed : item));
+      if (outcome.next) items.push(outcome.next);
       commit({ ...current, items });
-      notifyConnectorEvent("item.completed", completed, now);
+      notifyConnectorEvent("item.completed", outcome.completed, now);
       return {
         title: target.title,
-        spawnedId: next?.id ?? null,
-        nextDate: next?.dueAt ?? next?.expiresAt ?? null,
+        spawnedId: outcome.next?.id ?? null,
+        nextDate: outcome.next?.dueAt ?? outcome.next?.expiresAt ?? null,
       };
+    },
+    [commit],
+  );
+
+  const snoozeDueReminder = React.useCallback(
+    (id: string): Item | null => {
+      const current = stateRef.current;
+      const target = current.items.find((item) => item.id === id);
+      if (!target) return null;
+      const now = new Date();
+      const updated = snoozeDueReminderItem(target, now);
+      if (!updated) return null;
+      const items = current.items.map((item) => (item.id === id ? updated : item));
+      commit({ ...current, items });
+      notifyConnectorEvent("item.snoozed", updated, now);
+      return updated;
     },
     [commit],
   );
@@ -618,6 +627,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addItems,
       completeItem,
       undoComplete,
+      snoozeDueReminder,
       snoozeItem,
       wakeItem,
       splitItem,
@@ -647,6 +657,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addItems,
       completeItem,
       undoComplete,
+      snoozeDueReminder,
       snoozeItem,
       wakeItem,
       splitItem,

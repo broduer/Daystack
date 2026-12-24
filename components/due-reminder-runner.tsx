@@ -6,14 +6,21 @@ import { requestOpenCard } from "@/components/card-deep-link";
 import { useFocus } from "@/components/focus-provider";
 import { useToast } from "@/components/ui/toast";
 import {
+  DUE_REMINDER_ACTION_DONE,
+  DUE_REMINDER_ACTION_MESSAGE_TYPE,
+  DUE_REMINDER_ACTION_SNOOZE,
   DUE_REMINDER_KEYS_STORAGE_KEY,
-  DUE_REMINDER_NOTIFICATION_TYPE,
   appendDueReminderKeys,
+  buildDueReminderNotificationOptions,
   collectDueReminders,
+  dueReminderActionFromLocation,
+  parseDueReminderAction,
   parseDueReminderKeys,
   serializeDueReminderKeys,
   type DueReminder,
+  type DueReminderAction,
 } from "@/lib/due-reminders";
+import { formatDueTime, formatShortDate } from "@/lib/dates";
 import { getFocusNotificationPermission } from "@/lib/focus";
 
 const CHECK_INTERVAL_MS = 10_000;
@@ -34,6 +41,13 @@ function saveSentKeys(keys: string[]) {
   }
 }
 
+/** How many notification actions this browser can show; 0 means plain only. */
+function browserNotificationActionLimit(): number {
+  if (typeof Notification === "undefined") return 0;
+  const value = (Notification as typeof Notification & { maxActions?: unknown }).maxActions;
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
 /**
  * Sends one system notification for a timed card when its due time arrives.
  * Uses the service worker on installed PWAs and falls back to the window
@@ -45,17 +59,10 @@ async function showDueReminderNotification(reminder: DueReminder): Promise<boole
     if ("serviceWorker" in navigator) {
       const registration = await navigator.serviceWorker.getRegistration();
       if (registration && typeof registration.showNotification === "function") {
-        await registration.showNotification(reminder.title, {
-          body: reminder.body,
-          tag: reminder.tag,
-          icon: "/icons/icon-192.png",
-          badge: "/icons/icon-192.png",
-          data: {
-            type: DUE_REMINDER_NOTIFICATION_TYPE,
-            itemId: reminder.itemId,
-            url: reminder.url,
-          },
-        });
+        await registration.showNotification(
+          reminder.title,
+          buildDueReminderNotificationOptions(reminder, browserNotificationActionLimit()),
+        );
         return true;
       }
     }
@@ -84,11 +91,79 @@ async function showDueReminderNotification(reminder: DueReminder): Promise<boole
 
 /** Watches timed cards while the app is open and alerts once per card and due time. */
 export function DueReminderRunner() {
-  const { items, hydrated } = useApp();
+  const { items, hydrated, completeItem, undoComplete, snoozeDueReminder } = useApp();
   const { notify, hydrated: focusHydrated } = useFocus();
   const { toast } = useToast();
   const toastRef = React.useRef(toast);
   toastRef.current = toast;
+
+  const applyReminderAction = React.useCallback(
+    (action: DueReminderAction, itemId: string) => {
+      if (action === DUE_REMINDER_ACTION_DONE) {
+        const result = completeItem(itemId);
+        if (!result) return;
+        if (typeof document !== "undefined" && document.visibilityState === "visible") {
+          toastRef.current({
+            title: "Done from reminder",
+            description:
+              result.spawnedId && result.nextDate
+                ? `Next one is scheduled for ${formatShortDate(result.nextDate)}.`
+                : `“${result.title}” marked done.`,
+            tone: "success",
+            action: {
+              label: "Undo",
+              onClick: () => undoComplete(itemId, result.spawnedId),
+            },
+          });
+        }
+        return;
+      }
+      if (action === DUE_REMINDER_ACTION_SNOOZE) {
+        const updated = snoozeDueReminder(itemId);
+        if (!updated) return;
+        const timeLabel = formatDueTime(updated.dueTime) ?? updated.dueTime ?? "the new time";
+        if (typeof document !== "undefined" && document.visibilityState === "visible") {
+          toastRef.current({
+            title: "Snoozed 15 min",
+            description: `“${updated.title}” will remind again at ${timeLabel}.`,
+            tone: "default",
+          });
+        }
+      }
+    },
+    [completeItem, undoComplete, snoozeDueReminder],
+  );
+
+  React.useEffect(() => {
+    if (!hydrated) return;
+    const fromUrl = dueReminderActionFromLocation(window.location.search);
+    if (fromUrl) {
+      applyReminderAction(fromUrl.action, fromUrl.itemId);
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete("reminderAction");
+        url.searchParams.delete("reminderItem");
+        window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      } catch {
+        // A failed cleanup leaves the app on Today; the action already ran once.
+      }
+    }
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: unknown; action?: unknown; itemId?: unknown } | null;
+      if (!data || data.type !== DUE_REMINDER_ACTION_MESSAGE_TYPE) return;
+      const action = parseDueReminderAction(data.action);
+      if (!action || typeof data.itemId !== "string" || !data.itemId.trim()) return;
+      applyReminderAction(action, data.itemId);
+    };
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", onMessage);
+    }
+    return () => {
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.removeEventListener("message", onMessage);
+      }
+    };
+  }, [hydrated, applyReminderAction]);
 
   React.useEffect(() => {
     if (!hydrated || !focusHydrated || !notify) return;
