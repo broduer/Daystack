@@ -460,6 +460,25 @@ Route          Status     Time       Bytes  Result
 Result: PASSED — 9 checks passed (7 page routes, 2 endpoints).
 ```
 
+**Live verification for the bulk kept Undo, cross-tab pruning, and kept-slot table deploy (`2026-12-24T20:59:54Z`):** The deploy succeeded and production is published at [https://daystack.freebuff.site](https://daystack.freebuff.site). `npm run check:live` passed all nine checks after the deploy with a fresh request each:
+
+```text
+Daystack live check — https://daystack.freebuff.site
+Route          Status     Time       Bytes  Result
+/               200     0.67s     42511 B  OK
+/dump           200     0.16s     42935 B  OK
+/pantry         200     0.16s     42988 B  OK
+/vault          200     0.12s     42720 B  OK
+/week           200     0.15s     42974 B  OK
+/search         200     0.12s     42793 B  OK
+/settings       200     0.13s     42740 B  OK
+/api/parse      400     0.09s        40 B  OK (expected 400)
+/share-target   303     0.49s         0 B  OK (redirects to /dump)
+Result: PASSED — 9 checks passed (7 page routes, 2 endpoints).
+```
+
+This round passed `npm run typecheck`, `npx tsc --noEmit --strict --noUnusedLocals --noUnusedParameters`, `npm test` (**512 tests** in 60 suites), `npm run test:browser` (6 Playwright tests at 390px on the production build, 6 passed in 35.3s), `npm run build`, `npm run build:mobile`, and `npm run ios:sync` (Capacitor copied `out/` and wrote `@capacitor/local-notifications@9.0.1` into `Package.swift`). Production was inspected after the deploy: `published: true`, deployed at `2026-12-24T20:59:54.301Z`. The browser checks above ran on the local production build of the same commit; the live route check covered the deployed site.
+
 ### Live route check
 
 `npm run check:live` loads every page route on the live site with a fresh request, checks each route's heading, and checks `POST /api/parse` and `GET /share-target`. Each request adds a unique `live-check` query value, sends `Cache-Control: no-cache`, and uses `cache: "no-store"`.
