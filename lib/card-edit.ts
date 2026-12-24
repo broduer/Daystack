@@ -1,8 +1,11 @@
-import { fromDateInputValue, normalizeDueTime, parseIso, toDateInputValue } from "./dates";
-import { isCategory, type Category, type Item } from "./types";
+import { fromDateInputValue, normalizeDueTime, parseIso, startOfDay, toDateInputValue } from "./dates";
+import { nextRepeatDate } from "./repeat";
+import { isCategory, isRepeatCycle, type Category, type Item, type RepeatCycle } from "./types";
 
 export const MAX_EDIT_TITLE_LENGTH = 200;
 export const MAX_EDIT_NEXT_ACTION_LENGTH = 300;
+export const MIN_EDIT_EFFORT_MINS = 1;
+export const MAX_EDIT_EFFORT_MINS = 720;
 
 export interface CardEditInput {
   title: string;
@@ -10,6 +13,10 @@ export interface CardEditInput {
   category: string;
   dueDate: string;
   dueTime: string;
+  amount: string;
+  effortMins: string;
+  expiryDate: string;
+  repeatCycle: string;
 }
 
 export interface CardEditErrors {
@@ -18,6 +25,10 @@ export interface CardEditErrors {
   category?: string;
   dueDate?: string;
   dueTime?: string;
+  amount?: string;
+  effortMins?: string;
+  expiryDate?: string;
+  repeatCycle?: string;
 }
 
 export type CardEditOutcome =
@@ -27,12 +38,17 @@ export type CardEditOutcome =
 /** Builds the edit form values from a saved card. */
 export function cardEditInputFromItem(item: Item): CardEditInput {
   const due = parseIso(item.dueAt);
+  const expires = parseIso(item.expiresAt);
   return {
     title: item.title,
     nextAction: item.nextAction,
     category: item.category,
     dueDate: due ? toDateInputValue(due) : "",
     dueTime: item.dueTime ?? "",
+    amount: item.amount !== null && Number.isFinite(item.amount) ? String(item.amount) : "",
+    effortMins: String(item.effortMins),
+    expiryDate: expires ? toDateInputValue(expires) : "",
+    repeatCycle: item.repeatCycle,
   };
 }
 
@@ -46,6 +62,33 @@ function cleanNextAction(value: string): string {
     .map((line) => line.replace(/[ \t]+/g, " ").trim())
     .filter((line) => line.length > 0)
     .join("\n");
+}
+
+function parseAmountInput(value: string): { amount: number | null; error?: string } {
+  const raw = value.trim();
+  if (raw === "") return { amount: null };
+  const numeric = Number(raw);
+  if (!Number.isFinite(numeric) || numeric < 0) {
+    return { amount: null, error: "Use an amount of 0 or more, or leave it blank." };
+  }
+  return { amount: Math.round(numeric * 100) / 100 };
+}
+
+function parseEffortInput(value: string): { effort: number | null; error?: string } {
+  const raw = value.trim();
+  if (raw === "") {
+    return { effort: null, error: `Add effort in whole minutes from ${MIN_EDIT_EFFORT_MINS} to ${MAX_EDIT_EFFORT_MINS}.` };
+  }
+  const numeric = Number(raw);
+  if (
+    !Number.isFinite(numeric) ||
+    !Number.isInteger(numeric) ||
+    numeric < MIN_EDIT_EFFORT_MINS ||
+    numeric > MAX_EDIT_EFFORT_MINS
+  ) {
+    return { effort: null, error: `Use whole minutes from ${MIN_EDIT_EFFORT_MINS} to ${MAX_EDIT_EFFORT_MINS}.` };
+  }
+  return { effort: numeric };
 }
 
 export function validateCardEditInput(input: CardEditInput): CardEditErrors {
@@ -82,19 +125,57 @@ export function validateCardEditInput(input: CardEditInput): CardEditErrors {
     errors.dueTime = "Use a valid time like 17:00 or 5:00 PM.";
   }
 
+  const amountResult = parseAmountInput(input.amount);
+  if (amountResult.error) errors.amount = amountResult.error;
+
+  const effortResult = parseEffortInput(input.effortMins);
+  if (effortResult.error) errors.effortMins = effortResult.error;
+
+  const expiryRaw = input.expiryDate.trim();
+  if (expiryRaw && !fromDateInputValue(expiryRaw)) {
+    errors.expiryDate = "Use a valid expiry date like 2026-12-31.";
+  }
+
+  if (!isRepeatCycle(input.repeatCycle)) {
+    errors.repeatCycle = "Choose a repeat cycle.";
+  }
+
   return errors;
 }
 
 /**
  * Applies an edit to a saved card. Returns the updated card and the previous
- * snapshot so the caller can undo the last edit.
+ * snapshot so the caller can undo the last edit. Changing the repeat cycle
+ * keeps the next due date correct: an overdue date rolls forward to the next
+ * occurrence, and a missing due date (with no expiry date) gets the next
+ * occurrence from today.
  */
-export function applyCardEdit(item: Item, input: CardEditInput): CardEditOutcome {
+export function applyCardEdit(item: Item, input: CardEditInput, now: Date = new Date()): CardEditOutcome {
   const errors = validateCardEditInput(input);
   if (Object.keys(errors).length > 0) return { ok: false, errors };
 
   const dueDateRaw = input.dueDate.trim();
-  const dueDate = dueDateRaw ? fromDateInputValue(dueDateRaw) : null;
+  let dueDate = dueDateRaw ? fromDateInputValue(dueDateRaw) : null;
+  const expiryRaw = input.expiryDate.trim();
+  const expiry = expiryRaw ? fromDateInputValue(expiryRaw) : null;
+  const amount = parseAmountInput(input.amount).amount;
+  const effort = parseEffortInput(input.effortMins).effort;
+  const repeatCycle = input.repeatCycle as RepeatCycle;
+
+  if (repeatCycle !== item.repeatCycle && repeatCycle !== "none") {
+    const todayStart = startOfDay(now).getTime();
+    if (dueDate && dueDate.getTime() < todayStart) {
+      const next = nextRepeatDate(dueDate, repeatCycle, now);
+      dueDate = fromDateInputValue(toDateInputValue(next));
+    } else if (!dueDate && !expiry) {
+      const todayEnd = fromDateInputValue(toDateInputValue(now));
+      if (todayEnd) {
+        const next = nextRepeatDate(todayEnd, repeatCycle, now);
+        dueDate = fromDateInputValue(toDateInputValue(next));
+      }
+    }
+  }
+
   const dueTime = dueDate ? normalizeDueTime(input.dueTime) : null;
   const nextAction = cleanNextAction(input.nextAction);
   const updated: Item = {
@@ -104,14 +185,18 @@ export function applyCardEdit(item: Item, input: CardEditInput): CardEditOutcome
     category: input.category as Category,
     dueAt: dueDate ? dueDate.toISOString() : null,
     dueTime,
+    expiresAt: expiry ? expiry.toISOString() : null,
+    amount,
+    effortMins: effort ?? item.effortMins,
+    repeatCycle,
   };
   return { ok: true, item: updated, previous: item };
 }
 
 /**
- * Restores the editable fields saved before the last edit of the same card.
- * Status, completion, snooze, quantity, and repeat changes made after the edit
- * stay intact.
+ * Restores the edited fields saved before the last edit of the same card.
+ * Status, completion, snooze, quantity, pantry thresholds, and other changes
+ * made after the edit stay intact.
  */
 export function undoCardEdit(current: Item, previous: Item): Item {
   if (current.id !== previous.id) return current;
@@ -121,6 +206,10 @@ export function undoCardEdit(current: Item, previous: Item): Item {
     nextAction: previous.nextAction,
     category: previous.category,
     dueAt: previous.dueAt,
+    amount: previous.amount,
+    effortMins: previous.effortMins,
+    expiresAt: previous.expiresAt,
+    repeatCycle: previous.repeatCycle,
   };
   if (previous.dueTime === undefined) delete restored.dueTime;
   else restored.dueTime = normalizeDueTime(previous.dueTime);

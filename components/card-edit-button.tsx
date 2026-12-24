@@ -8,14 +8,31 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { FieldLabel, Input, Select } from "@/components/ui/input";
 import {
+  MAX_EDIT_EFFORT_MINS,
   MAX_EDIT_NEXT_ACTION_LENGTH,
   MAX_EDIT_TITLE_LENGTH,
+  MIN_EDIT_EFFORT_MINS,
   cardEditInputFromItem,
+  validateCardEditInput,
   type CardEditErrors,
   type CardEditInput,
 } from "@/lib/card-edit";
-import { CATEGORIES, type Item } from "@/lib/types";
+import {
+  CATEGORIES,
+  REPEAT_CYCLES,
+  REPEAT_LABELS,
+  type Item,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
+
+function FieldError({ id, message }: { id: string; message?: string }) {
+  if (!message) return null;
+  return (
+    <p id={id} role="alert" className="mt-1.5 text-xs text-danger">
+      {message}
+    </p>
+  );
+}
 
 /** Edit button and sheet shared by card surfaces. */
 export function CardEditButton({ item, className }: { item: Item; className?: string }) {
@@ -40,8 +57,22 @@ export function CardEditButton({ item, className }: { item: Item; className?: st
     setErrors((current) => ({ ...current, [key]: undefined }));
   };
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const form = event.currentTarget;
+    // Native date inputs report badInput when someone types an incomplete or impossible
+    // date; their value becomes empty, so catch it before validation treats it as blank.
+    const badDate = (field: string) => {
+      const element = form.elements.namedItem(`${idPrefix}-${field}`) as HTMLInputElement | null;
+      return Boolean(element?.validity?.badInput);
+    };
+    const dateErrors: CardEditErrors = {};
+    if (badDate("date")) dateErrors.dueDate = "Use a valid due date like 2026-12-31.";
+    if (badDate("expiry")) dateErrors.expiryDate = "Use a valid expiry date like 2026-12-31.";
+    if (Object.keys(dateErrors).length > 0) {
+      setErrors({ ...validateCardEditInput(input), ...dateErrors });
+      return;
+    }
     const result = updateItem(item.id, input);
     if (!result) {
       setErrors({ title: "This card is no longer on your stack." });
@@ -86,115 +117,167 @@ export function CardEditButton({ item, className }: { item: Item; className?: st
       </Button>
       {open ? (
         <Modal
-        open={open}
-        onClose={closeSheet}
-        title="Edit card"
-        description="Change the details on this card. The stack updates right away."
-        footer={
-          <>
-            <Button variant="ghost" onClick={closeSheet}>
-              Cancel
-            </Button>
-            <Button type="submit" form={formId} variant="primary">
-              Save changes
-            </Button>
-          </>
-        }
-      >
-        <form id={formId} onSubmit={handleSubmit} className="space-y-3.5" noValidate>
-          <div>
-            <FieldLabel htmlFor={`${idPrefix}-title`}>Title</FieldLabel>
-            <Input
-              id={`${idPrefix}-title`}
-              value={input.title}
-              onChange={(event) => setField("title", event.target.value)}
-              maxLength={MAX_EDIT_TITLE_LENGTH}
-              autoFocus
-              aria-invalid={Boolean(errors.title)}
-              aria-describedby={errors.title ? `${idPrefix}-title-error` : undefined}
-            />
-            {errors.title ? (
-              <p id={`${idPrefix}-title-error`} role="alert" className="mt-1.5 text-xs text-danger">
-                {errors.title}
-              </p>
-            ) : null}
-          </div>
-          <div>
-            <FieldLabel htmlFor={`${idPrefix}-next`}>Next step</FieldLabel>
-            <Input
-              id={`${idPrefix}-next`}
-              value={input.nextAction}
-              onChange={(event) => setField("nextAction", event.target.value)}
-              maxLength={MAX_EDIT_NEXT_ACTION_LENGTH}
-              aria-invalid={Boolean(errors.nextAction)}
-              aria-describedby={errors.nextAction ? `${idPrefix}-next-error` : undefined}
-            />
-            {errors.nextAction ? (
-              <p id={`${idPrefix}-next-error`} role="alert" className="mt-1.5 text-xs text-danger">
-                {errors.nextAction}
-              </p>
-            ) : null}
-          </div>
-          <div>
-            <FieldLabel htmlFor={`${idPrefix}-category`}>Category</FieldLabel>
-            <Select
-              id={`${idPrefix}-category`}
-              value={input.category}
-              onChange={(event) => setField("category", event.target.value)}
-              className="h-11 rounded-2xl py-0 text-sm"
-              aria-invalid={Boolean(errors.category)}
-            >
-              {CATEGORIES.map((category) => (
-                <option key={category} value={category}>
-                  {category}
-                </option>
-              ))}
-            </Select>
-            {errors.category ? (
-              <p role="alert" className="mt-1.5 text-xs text-danger">
-                {errors.category}
-              </p>
-            ) : null}
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="min-w-0">
-              <FieldLabel htmlFor={`${idPrefix}-date`}>Due date</FieldLabel>
+          open={open}
+          onClose={closeSheet}
+          title="Edit card"
+          description="Change the details on this card. The stack updates right away."
+          footer={
+            <>
+              <Button variant="ghost" onClick={closeSheet}>
+                Cancel
+              </Button>
+              <Button type="submit" form={formId} variant="primary">
+                Save changes
+              </Button>
+            </>
+          }
+        >
+          <form id={formId} onSubmit={handleSubmit} className="space-y-3.5" noValidate>
+            <div>
+              <FieldLabel htmlFor={`${idPrefix}-title`}>Title</FieldLabel>
               <Input
-                id={`${idPrefix}-date`}
-                type="date"
-                value={input.dueDate}
-                onChange={(event) => setField("dueDate", event.target.value)}
-                className="h-11 rounded-2xl py-0 text-sm"
-                aria-invalid={Boolean(errors.dueDate)}
+                id={`${idPrefix}-title`}
+                value={input.title}
+                onChange={(event) => setField("title", event.target.value)}
+                maxLength={MAX_EDIT_TITLE_LENGTH}
+                autoFocus
+                aria-invalid={Boolean(errors.title)}
+                aria-describedby={errors.title ? `${idPrefix}-title-error` : undefined}
               />
-              {errors.dueDate ? (
-                <p role="alert" className="mt-1.5 text-xs text-danger">
-                  {errors.dueDate}
-                </p>
-              ) : null}
+              <FieldError id={`${idPrefix}-title-error`} message={errors.title} />
             </div>
-            <div className="min-w-0">
-              <FieldLabel htmlFor={`${idPrefix}-time`}>Due time</FieldLabel>
+            <div>
+              <FieldLabel htmlFor={`${idPrefix}-next`}>Next step</FieldLabel>
               <Input
-                id={`${idPrefix}-time`}
-                value={input.dueTime}
-                onChange={(event) => setField("dueTime", event.target.value)}
-                placeholder="e.g. 17:00"
-                autoComplete="off"
-                className="h-11 rounded-2xl py-0 text-sm"
-                aria-invalid={Boolean(errors.dueTime)}
+                id={`${idPrefix}-next`}
+                value={input.nextAction}
+                onChange={(event) => setField("nextAction", event.target.value)}
+                maxLength={MAX_EDIT_NEXT_ACTION_LENGTH}
+                aria-invalid={Boolean(errors.nextAction)}
+                aria-describedby={errors.nextAction ? `${idPrefix}-next-error` : undefined}
               />
-              {errors.dueTime ? (
-                <p role="alert" className="mt-1.5 text-xs text-danger">
-                  {errors.dueTime}
-                </p>
-              ) : null}
+              <FieldError id={`${idPrefix}-next-error`} message={errors.nextAction} />
             </div>
-          </div>
-          <p className="text-[11px] leading-relaxed text-faint">
-            Leave the date blank to clear the due date and time. Due time accepts 24-hour time or a time like 5:00 PM.
-          </p>
-        </form>
+            <div>
+              <FieldLabel htmlFor={`${idPrefix}-category`}>Category</FieldLabel>
+              <Select
+                id={`${idPrefix}-category`}
+                value={input.category}
+                onChange={(event) => setField("category", event.target.value)}
+                className="h-11 rounded-2xl py-0 text-sm"
+                aria-invalid={Boolean(errors.category)}
+                aria-describedby={errors.category ? `${idPrefix}-category-error` : undefined}
+              >
+                {CATEGORIES.map((category) => (
+                  <option key={category} value={category}>
+                    {category}
+                  </option>
+                ))}
+              </Select>
+              <FieldError id={`${idPrefix}-category-error`} message={errors.category} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="min-w-0">
+                <FieldLabel htmlFor={`${idPrefix}-date`}>Due date</FieldLabel>
+                <Input
+                  id={`${idPrefix}-date`}
+                  type="date"
+                  value={input.dueDate}
+                  onChange={(event) => setField("dueDate", event.target.value)}
+                  className="h-11 rounded-2xl py-0 text-sm"
+                  aria-invalid={Boolean(errors.dueDate)}
+                  aria-describedby={errors.dueDate ? `${idPrefix}-date-error` : undefined}
+                />
+                <FieldError id={`${idPrefix}-date-error`} message={errors.dueDate} />
+              </div>
+              <div className="min-w-0">
+                <FieldLabel htmlFor={`${idPrefix}-time`}>Due time</FieldLabel>
+                <Input
+                  id={`${idPrefix}-time`}
+                  value={input.dueTime}
+                  onChange={(event) => setField("dueTime", event.target.value)}
+                  placeholder="e.g. 17:00"
+                  autoComplete="off"
+                  className="h-11 rounded-2xl py-0 text-sm"
+                  aria-invalid={Boolean(errors.dueTime)}
+                  aria-describedby={errors.dueTime ? `${idPrefix}-time-error` : undefined}
+                />
+                <FieldError id={`${idPrefix}-time-error`} message={errors.dueTime} />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="min-w-0">
+                <FieldLabel htmlFor={`${idPrefix}-amount`}>Amount ($)</FieldLabel>
+                <Input
+                  id={`${idPrefix}-amount`}
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  value={input.amount}
+                  onChange={(event) => setField("amount", event.target.value)}
+                  placeholder="Optional"
+                  className="h-11 rounded-2xl py-0 text-sm"
+                  aria-invalid={Boolean(errors.amount)}
+                  aria-describedby={errors.amount ? `${idPrefix}-amount-error` : undefined}
+                />
+                <FieldError id={`${idPrefix}-amount-error`} message={errors.amount} />
+              </div>
+              <div className="min-w-0">
+                <FieldLabel htmlFor={`${idPrefix}-effort`}>Effort (minutes)</FieldLabel>
+                <Input
+                  id={`${idPrefix}-effort`}
+                  type="number"
+                  inputMode="numeric"
+                  min={MIN_EDIT_EFFORT_MINS}
+                  max={MAX_EDIT_EFFORT_MINS}
+                  step={1}
+                  value={input.effortMins}
+                  onChange={(event) => setField("effortMins", event.target.value)}
+                  className="h-11 rounded-2xl py-0 text-sm"
+                  aria-invalid={Boolean(errors.effortMins)}
+                  aria-describedby={errors.effortMins ? `${idPrefix}-effort-error` : undefined}
+                />
+                <FieldError id={`${idPrefix}-effort-error`} message={errors.effortMins} />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="min-w-0">
+                <FieldLabel htmlFor={`${idPrefix}-expiry`}>Expiry date</FieldLabel>
+                <Input
+                  id={`${idPrefix}-expiry`}
+                  type="date"
+                  value={input.expiryDate}
+                  onChange={(event) => setField("expiryDate", event.target.value)}
+                  className="h-11 rounded-2xl py-0 text-sm"
+                  aria-invalid={Boolean(errors.expiryDate)}
+                  aria-describedby={errors.expiryDate ? `${idPrefix}-expiry-error` : undefined}
+                />
+                <FieldError id={`${idPrefix}-expiry-error`} message={errors.expiryDate} />
+              </div>
+              <div className="min-w-0">
+                <FieldLabel htmlFor={`${idPrefix}-repeat`}>Repeat</FieldLabel>
+                <Select
+                  id={`${idPrefix}-repeat`}
+                  value={input.repeatCycle}
+                  onChange={(event) => setField("repeatCycle", event.target.value)}
+                  className="h-11 rounded-2xl py-0 text-sm"
+                  aria-invalid={Boolean(errors.repeatCycle)}
+                  aria-describedby={errors.repeatCycle ? `${idPrefix}-repeat-error` : undefined}
+                >
+                  {REPEAT_CYCLES.map((cycle) => (
+                    <option key={cycle} value={cycle}>
+                      {REPEAT_LABELS[cycle]}
+                    </option>
+                  ))}
+                </Select>
+                <FieldError id={`${idPrefix}-repeat-error`} message={errors.repeatCycle} />
+              </div>
+            </div>
+            <p className="text-[11px] leading-relaxed text-faint">
+              Amount and expiry are optional. Leave the due date blank to clear it. Changing repeat moves an overdue
+              due date, or fills a missing due date, with the next repeat date.
+            </p>
+          </form>
         </Modal>
       ) : null}
     </>
