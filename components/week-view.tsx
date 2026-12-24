@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CategoryIcon } from "@/components/category-icon";
 import { BackupControls } from "@/components/backup-controls";
+import { CalendarExportButton } from "@/components/calendar-export-button";
 import { ConnectorHelpers } from "@/components/connector-helpers";
 import { useApp } from "@/components/app-provider";
 import { useCompletion } from "@/components/use-completion";
@@ -129,10 +130,21 @@ export function WeekView() {
         }
         description="See what lands on each day, close a few loops, and finish with a gentle Sunday reset. The week starts on Monday and resets itself."
         actions={
-          <Button variant="secondary" onClick={() => router.push("/dump")}>
-            <Plus className="h-4 w-4" strokeWidth={2.3} />
-            Dump something
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <CalendarExportButton
+              items={items}
+              scope={{ kind: "week", date: now }}
+              now={now}
+              label="Export week .ics"
+              ariaLabel="Download calendar file for the whole week"
+              title="Download .ics for this week"
+              className="h-11 px-4 text-xs"
+            />
+            <Button variant="secondary" onClick={() => router.push("/dump")}>
+              <Plus className="h-4 w-4" strokeWidth={2.3} />
+              Dump something
+            </Button>
+          </div>
         }
       />
 
@@ -225,7 +237,7 @@ export function WeekView() {
           </section>
 
           <section aria-labelledby="day-agenda-title">
-            <div className="mb-3.5 flex items-end justify-between gap-3">
+            <div className="mb-3.5 flex flex-wrap items-end justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h2
@@ -245,6 +257,15 @@ export function WeekView() {
                   {selectedDay.isToday ? " · Overdue cards roll into today" : ""}
                 </p>
               </div>
+              <CalendarExportButton
+                items={items}
+                scope={{ kind: "day", date: selectedDay.date }}
+                now={now}
+                label="Export day .ics"
+                ariaLabel={`Download calendar file for ${relativeDayLabel(selectedDay.date, now)}`}
+                title="Download .ics for this day"
+                className="h-10 shrink-0 px-4 text-xs"
+              />
             </div>
 
             {agenda.length === 0 ? (
