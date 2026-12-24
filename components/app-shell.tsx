@@ -27,6 +27,7 @@ import { useToast } from "@/components/ui/toast";
 import { useApp } from "@/components/app-provider";
 import { usePwa } from "@/components/pwa-provider";
 import { cn } from "@/lib/utils";
+import { pageHeadingForPath } from "@/lib/page-headings";
 
 interface NavItem {
   href: string;
@@ -118,6 +119,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const openCount = items.filter((item) => item.status === "open").length;
   const settingsActive = pathname === "/settings" || pathname.startsWith("/settings/");
+  const bootHeading = pageHeadingForPath(pathname);
 
   return (
     <div className="min-h-dvh">
@@ -295,7 +297,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {hydrated ? (
             children
           ) : (
-            <BootScreen />
+            <BootScreen heading={bootHeading} />
           )}
         </div>
       </main>
@@ -386,15 +388,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-function BootScreen() {
+function BootScreen({ heading }: { heading: string | null }) {
   return (
     <div aria-busy="true" aria-label="Loading Daystack" className="animate-fade">
       <div className="flex items-center gap-3">
         <span className="flex h-12 w-12 animate-soft-pulse items-center justify-center rounded-2xl border border-line bg-surface-2">
           <LogoMark className="h-8 w-8" />
         </span>
-        <div>
-          <p className="font-display text-3xl font-semibold text-ink">Today</p>
+        <div className="min-w-0">
+          {heading ? (
+            <h1 className="break-words font-display text-3xl font-semibold text-ink">{heading}</h1>
+          ) : (
+            <p className="font-display text-3xl font-semibold text-ink">Daystack</p>
+          )}
           <p className="mt-1 text-sm text-muted">Opening your stack…</p>
         </div>
       </div>
