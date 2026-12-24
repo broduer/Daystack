@@ -1,0 +1,414 @@
+import { describe, expect, it } from "vitest";
+import {
+  createFocusClearUndoRecord,
+  focusClearUndoStore,
+} from "../lib/focus-clear-undo";
+import {
+  createDeletedItemUndoRecord,
+  createRestockUndoRecord,
+  createShoppingRowUndoRecord,
+  deletedItemUndoStore,
+  restockUndoStore,
+  shoppingRowUndoStore,
+  type ShoppingRowUndoKind,
+} from "../lib/kept-action-undo";
+import { KEPT_UNDO_TTL_MS } from "../lib/kept-undo";
+import {
+  captureKeptUndoRawValues,
+  clearAllStoredKeptUndos,
+  formatKeptUndoTimeLeft,
+  loadKeptUndoRecoveryEntries,
+  removeStoredKeptUndoCopy,
+  restoreKeptUndoRawValues,
+} from "../lib/kept-undo-catalog";
+import { KEPT_UNDO_KEYS } from "../lib/kept-undo-keys";
+import { emptyRestockState } from "../lib/pantry";
+import {
+  completeShoppingTrip,
+  type PantryDataState,
+} from "../lib/pantry-actions";
+import {
+  createReminderClearUndoRecord,
+  persistStoredReminderClearUndo,
+} from "../lib/reminder-clear-undo";
+import {
+  createRestoreUndoRecord,
+  persistStoredRestoreUndo,
+} from "../lib/restore-undo";
+import {
+  createReviewClearUndoRecord,
+  persistStoredReviewClearUndo,
+} from "../lib/review-clear-undo";
+import { emptyShoppingState } from "../lib/shopping";
+import {
+  persistStoredShoppingTripSummary,
+  type ShoppingTripSummaryRecord,
+} from "../lib/shopping-trip";
+import { emptyReset } from "../lib/storage";
+import type { Item } from "../lib/types";
+import type { LocalBackupState } from "../lib/backup-restore";
+
+const NOW = new Date(2026, 11, 23, 9, 0, 0);
+const HOUR = 60 * 60 * 1000;
+const MILK_EXPIRY = new Date(2026, 11, 25, 23, 59, 59).toISOString();
+const DUE_AT = new Date(2026, 11, 24, 17, 0, 0).toISOString();
+
+function item(): Item {
+  return {
+    id: "milk",
+    title: "Milk",
+    category: "Food",
+    nextAction: "Use it.",
+    dueAt: null,
+    dueTime: null,
+    expiresAt: MILK_EXPIRY,
+    amount: null,
+    effortMins: 5,
+    locationHint: "Fridge",
+    repeatCycle: "none",
+    quantity: 1,
+    status: "open",
+    source: "manual",
+    confidence: 1,
+    createdAt: NOW.toISOString(),
+    completedAt: null,
+    snoozedUntil: null,
+    unit: "L",
+    lowStockThreshold: 1,
+  };
+}
+
+function fakeStorage(initial: Record<string, string> = {}) {
+  const data = new Map<string, string>(Object.entries(initial));
+  return {
+    data,
+    getItem(key: string) {
+      return data.get(key) ?? null;
+    },
+    setItem(key: string, value: string) {
+      data.set(key, value);
+    },
+    removeItem(key: string) {
+      data.delete(key);
+    },
+  };
+}
+
+const SECTIONS: LocalBackupState = {
+  focusHistory: [],
+  savedSearches: [],
+  itemHistory: [],
+  reminderHistory: [],
+  restockState: emptyRestockState(),
+  shoppingState: emptyShoppingState(),
+  reviewMoveLog: [],
+  focusGoalMinutes: 30,
+  heatmapRange: 30,
+  calendarReminderMinutes: 0,
+};
+
+function makeTripSummary(): ShoppingTripSummaryRecord {
+  const row = {
+    key: "milk",
+    title: "Milk",
+    quantity: 1,
+    unit: "L",
+    group: "low" as const,
+    reasons: ["Low stock"],
+  };
+  const data: PantryDataState = {
+    items: [item()],
+    restockState: emptyRestockState(),
+    itemHistory: [],
+    shoppingState: emptyShoppingState(),
+  };
+  let next = 0;
+  const outcome = completeShoppingTrip(
+    data,
+    [{ entry: row, newExpiry: "2027-01-05", quantity: 2 }],
+    NOW,
+    () => `new-${++next}`,
+  );
+  if (!outcome) throw new Error("trip did not complete");
+  return { summary: outcome.result, completedAt: NOW.toISOString() };
+}
+
+function seedAll(storage: ReturnType<typeof fakeStorage>) {
+  persistStoredReviewClearUndo(
+    storage,
+    createReviewClearUndoRecord(
+      [
+        {
+          id: "move-1",
+          movedAt: NOW.toISOString(),
+          itemId: "cards-1",
+          itemTitle: "Card 1",
+          fromDate: "2026-12-20",
+          toDate: "2026-12-23",
+        },
+      ],
+      NOW,
+    ),
+  );
+  persistStoredReminderClearUndo(
+    storage,
+    createReminderClearUndoRecord(
+      [
+        {
+          id: `card-1:${DUE_AT}`,
+          itemId: "card-1",
+          itemTitle: "Card 1",
+          dueAt: DUE_AT,
+          outcome: "shown",
+          snoozedTo: null,
+          occurredAt: NOW.toISOString(),
+        },
+        {
+          id: `card-2:${DUE_AT}`,
+          itemId: "card-2",
+          itemTitle: "Card 2",
+          dueAt: DUE_AT,
+          outcome: "shown",
+          snoozedTo: null,
+          occurredAt: NOW.toISOString(),
+        },
+      ],
+      NOW,
+    ),
+  );
+  focusClearUndoStore.persist(
+    storage,
+    createFocusClearUndoRecord(
+      [
+        { id: "f-1", itemId: "card-1", itemTitle: "Card 1", minutes: 25, finishedAt: NOW.toISOString() },
+        { id: "f-2", itemId: "card-2", itemTitle: "Card 2", minutes: 25, finishedAt: NOW.toISOString() },
+      ],
+      NOW,
+    ),
+  );
+  deletedItemUndoStore.persist(
+    storage,
+    createDeletedItemUndoRecord(
+      { item: item(), index: 0, historyEntryId: null, restockPurchases: [] },
+      NOW,
+    ),
+  );
+  restockUndoStore.persist(
+    storage,
+    createRestockUndoRecord({ kind: "buy", purchaseId: "buy-milk", itemId: "milk" }, "Milk", NOW),
+  );
+  shoppingRowUndoStore.persist(
+    storage,
+    createShoppingRowUndoRecord(
+      {
+        kind: "got",
+        token: { itemId: "milk", previous: null },
+        after: {
+          row: { quantity: 1, expiresAt: null, gotAt: NOW.toISOString() },
+          itemQuantity: 1,
+          itemExpiresAt: null,
+        },
+      },
+      "Milk",
+      NOW,
+    ),
+  );
+  persistStoredRestoreUndo(
+    storage,
+    createRestoreUndoRecord({ items: [], reset: emptyReset(NOW) }, SECTIONS, NOW),
+  );
+  persistStoredShoppingTripSummary(storage, makeTripSummary());
+}
+
+describe("kept Undo recovery catalog", () => {
+  it("lists every active kept Undo copy with what it restores and its expiry", () => {
+    const storage = fakeStorage();
+    seedAll(storage);
+    const now = new Date(NOW.getTime() + HOUR);
+    const entries = loadKeptUndoRecoveryEntries(storage, now);
+
+    expect(entries.map((entry) => entry.id).sort()).toEqual(
+      [
+        "restore",
+        "reviewLog",
+        "reminderHistory",
+        "focusHistory",
+        "deletedItem",
+        "restock",
+        "shoppingRow",
+        "shoppingTrip",
+      ].sort(),
+    );
+    const byId = new Map(entries.map((entry) => [entry.id, entry]));
+    expect(byId.get("reviewLog")?.restores).toBe("1 cleared move in the Week review move log");
+    expect(byId.get("reminderHistory")?.restores).toBe("2 cleared reminders in reminder history");
+    expect(byId.get("focusHistory")?.restores).toBe("2 cleared focus sessions");
+    expect(byId.get("deletedItem")?.restores).toBe("Deleted Pantry item “Milk” and its stock");
+    expect(byId.get("restock")?.restores).toBe("Restock purchase for “Milk” on the shopping list");
+    expect(byId.get("shoppingRow")?.restores).toBe("Shopping row “Milk” removed by Got it");
+    expect(byId.get("restore")?.restores).toContain("before the last restore");
+    expect(byId.get("shoppingTrip")?.restores).toBe(
+      "Rows and stock from the last completed shopping trip",
+    );
+    for (const entry of entries) {
+      expect(entry.expiresAt).toBeGreaterThan(now.getTime());
+      expect(entry.savedAt).toBe(NOW.toISOString());
+      expect(entry.label.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("describes each shopping row change with its own restore text", () => {
+    const later = new Date(NOW.getTime() + HOUR);
+    const cases: Array<{
+      kind: ShoppingRowUndoKind;
+      row: { quantity: number; expiresAt: string | null; gotAt?: string; notFoundAt?: string; laterUntil?: string } | null;
+      restores: string;
+    }> = [
+      {
+        kind: "got",
+        row: { quantity: 1, expiresAt: null, gotAt: NOW.toISOString() },
+        restores: "Shopping row “Milk” removed by Got it",
+      },
+      {
+        kind: "not-found",
+        row: { quantity: 1, expiresAt: null, notFoundAt: NOW.toISOString() },
+        restores: "Shopping row “Milk” without its Not found mark",
+      },
+      {
+        kind: "clear-not-found",
+        row: null,
+        restores: "Not found mark on shopping row “Milk”",
+      },
+      {
+        kind: "move-next-week",
+        row: {
+          quantity: 1,
+          expiresAt: null,
+          notFoundAt: NOW.toISOString(),
+          laterUntil: new Date(NOW.getTime() + 7 * 24 * HOUR).toISOString(),
+        },
+        restores: "Shopping row “Milk” moved to next week",
+      },
+    ];
+    for (const entry of cases) {
+      const storage = fakeStorage();
+      shoppingRowUndoStore.persist(
+        storage,
+        createShoppingRowUndoRecord(
+          {
+            kind: entry.kind,
+            token: { itemId: "milk", previous: null },
+            after: { row: entry.row, itemQuantity: 1, itemExpiresAt: null },
+          },
+          "Milk",
+          NOW,
+        ),
+      );
+      const listed = loadKeptUndoRecoveryEntries(storage, later);
+      expect(listed).toHaveLength(1);
+      expect(listed[0].restores).toBe(entry.restores);
+    }
+  });
+
+  it("keeps the older clear-log keys and snapshots raw kept copies for restore Undo", () => {
+    expect(KEPT_UNDO_KEYS.reviewLog).toBe("daystack:review-log-undo:v1");
+    expect(KEPT_UNDO_KEYS.reminderHistory).toBe("daystack:reminder-history-undo:v1");
+    expect(KEPT_UNDO_KEYS.restore).toBe("daystack:restore-undo:v1");
+    expect(KEPT_UNDO_KEYS.shoppingTrip).toBe("daystack:shopping-trip-summary:v1");
+
+    const storage = fakeStorage();
+    seedAll(storage);
+    const kept = captureKeptUndoRawValues((key) => storage.getItem(key), new Date(NOW.getTime() + HOUR));
+    expect(Object.values(kept).every((raw) => typeof raw === "string" && raw.length > 0)).toBe(true);
+
+    const written: Array<[string, string]> = [];
+    restoreKeptUndoRawValues(
+      (key, value) => written.push([key, value]),
+      kept,
+      new Date(NOW.getTime() + HOUR),
+    );
+    expect(written.map(([key]) => key).sort()).toEqual(
+      [
+        KEPT_UNDO_KEYS.reviewLog,
+        KEPT_UNDO_KEYS.reminderHistory,
+        KEPT_UNDO_KEYS.focusHistory,
+        KEPT_UNDO_KEYS.deletedItem,
+        KEPT_UNDO_KEYS.restock,
+        KEPT_UNDO_KEYS.shoppingRow,
+        KEPT_UNDO_KEYS.shoppingTrip,
+      ].sort(),
+    );
+
+    // Raw copies past 24 hours are not accepted back.
+    const expiredWrites: Array<[string, string]> = [];
+    restoreKeptUndoRawValues(
+      (key, value) => expiredWrites.push([key, value]),
+      kept,
+      new Date(NOW.getTime() + KEPT_UNDO_TTL_MS),
+    );
+    expect(expiredWrites).toEqual([]);
+  });
+
+  it("formats the time left in whole minutes, rounded up", () => {
+    const base = NOW.getTime();
+    expect(formatKeptUndoTimeLeft(base + 24 * HOUR, base)).toBe("24h left");
+    expect(formatKeptUndoTimeLeft(base + 23 * HOUR + 40 * 60_000, base)).toBe("23h 40m left");
+    expect(formatKeptUndoTimeLeft(base + HOUR, base)).toBe("1h left");
+    expect(formatKeptUndoTimeLeft(base + 30_000, base)).toBe("1m left");
+    expect(formatKeptUndoTimeLeft(base, base)).toBe("Expired");
+    expect(formatKeptUndoTimeLeft(base - 1, base)).toBe("Expired");
+  });
+
+  it("omits and removes an expired copy, and clears one chosen copy", () => {
+    const storage = fakeStorage();
+    persistStoredReviewClearUndo(
+      storage,
+      createReviewClearUndoRecord(
+        [
+          {
+            id: "move-1",
+            movedAt: NOW.toISOString(),
+            itemId: "card-1",
+            itemTitle: "Card 1",
+            fromDate: "2026-12-20",
+            toDate: "2026-12-23",
+          },
+        ],
+        NOW,
+      ),
+    );
+    const later = new Date(NOW.getTime() + HOUR);
+    deletedItemUndoStore.persist(
+      storage,
+      createDeletedItemUndoRecord(
+        { item: item(), index: 0, historyEntryId: null, restockPurchases: [] },
+        later,
+      ),
+    );
+    restockUndoStore.persist(
+      storage,
+      createRestockUndoRecord({ kind: "buy", purchaseId: "buy-milk", itemId: "milk" }, "Milk", later),
+    );
+
+    const beforeExpiry = loadKeptUndoRecoveryEntries(storage, new Date(NOW.getTime() + KEPT_UNDO_TTL_MS - 1));
+    expect(beforeExpiry.some((entry) => entry.id === "reviewLog")).toBe(true);
+
+    // At 24 hours the review copy is expired: it is hidden and removed from storage.
+    const atExpiry = new Date(NOW.getTime() + KEPT_UNDO_TTL_MS);
+    const activeAtExpiry = loadKeptUndoRecoveryEntries(storage, atExpiry);
+    expect(activeAtExpiry.some((entry) => entry.id === "reviewLog")).toBe(false);
+    expect(storage.data.has(KEPT_UNDO_KEYS.reviewLog)).toBe(false);
+    expect(activeAtExpiry.map((entry) => entry.id).sort()).toEqual(["deletedItem", "restock"]);
+
+    // A single Clear button removes only that copy.
+    expect(removeStoredKeptUndoCopy(storage, "deletedItem")).toBe(true);
+    expect(storage.data.has(KEPT_UNDO_KEYS.deletedItem)).toBe(false);
+    expect(loadKeptUndoRecoveryEntries(storage, atExpiry).map((entry) => entry.id)).toEqual([
+      "restock",
+    ]);
+
+    clearAllStoredKeptUndos(storage);
+    expect(storage.data.size).toBe(0);
+    expect(loadKeptUndoRecoveryEntries(storage, atExpiry)).toEqual([]);
+  });
+});

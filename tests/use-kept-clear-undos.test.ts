@@ -8,6 +8,7 @@ import type { ReminderHistoryEntry } from "../lib/reminder-history";
 import type { PantryStoredSections } from "../lib/pantry-store";
 import { RESTORE_UNDO_STORAGE_KEY } from "../lib/restore-undo";
 import type { ReviewMoveLogEntry } from "../lib/review-log";
+import type { FocusLogEntry } from "../lib/focus-log";
 import { emptyRestockState } from "../lib/pantry";
 import { emptyShoppingState } from "../lib/shopping";
 import { emptyReset, type PersistedState } from "../lib/storage";
@@ -26,6 +27,16 @@ function moveEntry(index: number): ReviewMoveLogEntry {
 }
 
 const DUE_AT = new Date(2026, 11, 24, 17, 0, 0).toISOString();
+
+function focusEntry(index: number): FocusLogEntry {
+  return {
+    id: `focus-${index}`,
+    itemId: `card-${index}`,
+    itemTitle: `Card ${index}`,
+    minutes: 25,
+    finishedAt: NOW.toISOString(),
+  };
+}
 
 function reminderEntry(index: number): ReminderHistoryEntry {
   return {
@@ -57,6 +68,7 @@ describe("useKeptClearUndos hook", () => {
     const captured = { api: null as ReturnType<typeof useKeptClearUndos> | null };
     let reviewEntries = [moveEntry(2), moveEntry(1)];
     let reminderEntries = [reminderEntry(2), reminderEntry(1)];
+    let focusEntries = [focusEntry(2), focusEntry(1)];
 
     function Probe() {
       const api = useKeptClearUndos({
@@ -67,6 +79,10 @@ describe("useKeptClearUndos hook", () => {
         getReminderEntries: () => reminderEntries,
         setReminderEntries: (next) => {
           reminderEntries = next;
+        },
+        getFocusEntries: () => focusEntries,
+        setFocusEntries: (next) => {
+          focusEntries = next;
         },
       });
       captured.api = api;
@@ -85,6 +101,7 @@ describe("useKeptClearUndos hook", () => {
     // Nothing to undo before a clear. Cancel keeps all entries and writes nothing.
     expect(api.undoClearReviewLog()).toBe(false);
     expect(api.undoClearReminderHistory()).toBe(false);
+    expect(api.undoClearFocusHistory()).toBe(false);
     api.clearReviewLog(false);
     expect(reviewEntries).toHaveLength(2);
     api.clearReminderHistory(false);
@@ -100,9 +117,16 @@ describe("useKeptClearUndos hook", () => {
     expect(api.undoClearReminderHistory()).toBe(true);
     expect(reminderEntries.map((entry) => entry.itemId)).toEqual(["card-2", "card-1"]);
 
+    const focusSnapshot = focusEntries;
+    focusEntries = [];
+    expect(api.recordFocusHistoryClear(focusSnapshot)).toBe(true);
+    expect(api.undoClearFocusHistory()).toBe(true);
+    expect(focusEntries.map((entry) => entry.id)).toEqual(["focus-1", "focus-2"]);
+
     api.clearKeptUndos();
     expect(reviewEntries).toHaveLength(2);
     expect(reminderEntries).toHaveLength(2);
+    expect(focusEntries).toHaveLength(2);
   });
 });
 
@@ -155,7 +179,15 @@ describe("useRestoreUndo hook", () => {
     expect(record.snapshot.reset.done).toEqual(["bills"]);
     expect(record.snapshot.sections.focusGoalMinutes).toBe(30);
     expect(record.snapshot.sections.focusHistory).toEqual([]);
-    expect(record.keptUndos).toEqual({ reviewLog: null, reminderHistory: null });
+    expect(record.keptUndos).toEqual({
+      reviewLog: null,
+      reminderHistory: null,
+      focusHistory: null,
+      deletedItem: null,
+      restock: null,
+      shoppingRow: null,
+      shoppingTrip: null,
+    });
     // Node has no browser storage, so there is nothing to undo here.
     expect(api.undo()).toBe(false);
     expect(clearedKept).toBe(0);

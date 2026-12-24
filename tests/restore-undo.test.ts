@@ -324,6 +324,11 @@ describe("restore Undo", () => {
     const kept: RestoreUndoKeptUndos = {
       reviewLog: "{\"version\":1,\"clearedAt\":\"2026-12-23T08:00:00.000Z\",\"entries\":[]}",
       reminderHistory: null,
+      focusHistory: "{\"version\":1,\"clearedAt\":\"2026-12-23T08:00:00.000Z\",\"entries\":[]}",
+      deletedItem: null,
+      restock: null,
+      shoppingRow: null,
+      shoppingTrip: null,
     };
     const record = createRestoreUndoRecord(makeState(), makeSections(), NOW, kept);
     expect(record.keptUndos).toEqual(kept);
@@ -338,6 +343,14 @@ describe("restore Undo", () => {
     const legacy = JSON.parse(serializeRestoreUndo(record)) as Record<string, unknown>;
     delete legacy.keptUndos;
     const parsedLegacy = parseRestoreUndo(JSON.stringify(legacy), NOW);
-    expect(parsedLegacy?.keptUndos).toEqual({ reviewLog: null, reminderHistory: null });
+    expect(parsedLegacy?.keptUndos).toEqual({
+      reviewLog: null,
+      reminderHistory: null,
+      focusHistory: null,
+      deletedItem: null,
+      restock: null,
+      shoppingRow: null,
+      shoppingTrip: null,
+    });
   });
 });
