@@ -14,7 +14,7 @@ export interface FocusLogEntry {
   finishedAt: string;
 }
 
-const focusLogEntrySchema = z.object({
+export const focusLogEntrySchema = z.object({
   id: z.string().min(1),
   itemId: z.string().min(1),
   itemTitle: z.string(),
@@ -121,4 +121,9 @@ export function focusMinutesThisWeek(entries: FocusLogEntry[], now: Date): numbe
 export function recentFocusSessions(entries: FocusLogEntry[], limit = 10): FocusLogEntry[] {
   const safeLimit = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 10;
   return normalizeEntries(entries).slice(0, safeLimit);
+}
+
+/** Clears the focus log only after the user confirms; cancel keeps every entry. */
+export function clearFocusHistory(entries: FocusLogEntry[], confirmed: boolean): FocusLogEntry[] {
+  return confirmed ? [] : entries;
 }

@@ -12,7 +12,7 @@ export interface SavedSearch {
   createdAt: string;
 }
 
-const savedSearchSchema = z.object({
+export const savedSearchSchema = z.object({
   id: z.string().min(1),
   name: z.string().trim().min(1).max(40),
   query: z.string(),
@@ -94,4 +94,14 @@ export function upsertSavedSearch(searches: SavedSearch[], next: SavedSearch): S
 
 export function deleteSavedSearch(searches: SavedSearch[], id: string): SavedSearch[] {
   return searches.filter((entry) => entry.id !== id);
+}
+
+/** Updates saved searches from another tab's storage event, ignoring unrelated keys. */
+export function savedSearchesFromStorageEvent(
+  key: string | null,
+  newValue: string | null,
+  current: SavedSearch[],
+): SavedSearch[] {
+  if (key !== SAVED_SEARCHES_STORAGE_KEY) return current;
+  return parseSavedSearches(newValue);
 }

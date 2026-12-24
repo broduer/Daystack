@@ -5,6 +5,7 @@ import type { Item, ItemDraft, ItemSource } from "@/lib/types";
 import {
   STORAGE_KEY,
   emptyReset,
+  parseBackup,
   parsePersisted,
   serializeBackup,
   serializePersisted,
@@ -17,6 +18,14 @@ import { normalizeDrafts } from "@/lib/parser";
 import { createSeedItems } from "@/lib/seed";
 import { notifyConnectorEvent } from "@/lib/connectors";
 import { uid } from "@/lib/utils";
+import {
+  applyCardEdit,
+  undoCardEdit,
+  type CardEditInput,
+  type CardEditOutcome,
+} from "@/lib/card-edit";
+import { FOCUS_LOG_STORAGE_KEY, parseFocusLog, serializeFocusLog } from "@/lib/focus-log";
+import { SAVED_SEARCHES_STORAGE_KEY, parseSavedSearches, serializeSavedSearches } from "@/lib/saved-searches";
 
 export interface CompleteResult {
   title: string;
@@ -40,6 +49,8 @@ interface AppContextValue {
   wakeItem: (id: string) => void;
   splitItem: (id: string) => SplitResult | null;
   undoSplit: (originalId: string, firstStepId: string, previousEffort: number) => void;
+  updateItem: (id: string, input: CardEditInput) => CardEditOutcome | null;
+  restoreItem: (previous: Item) => void;
   adjustQuantity: (id: string, delta: number) => void;
   toggleResetStep: (stepId: string) => void;
   loadDemo: () => number;
@@ -58,6 +69,25 @@ export function useApp(): AppContextValue {
 
 function initialState(): PersistedState {
   return { items: [], reset: emptyReset(new Date()) };
+}
+
+function readStorageValue(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+// Writes a restored section and notifies this same tab's providers, since
+// browsers only send storage events to other tabs.
+function restoreStorageValue(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue: value }));
+  } catch (error) {
+    console.warn("[daystack] Could not restore saved data.", error);
+  }
 }
 
 function buildItemFromDraft(draft: ItemDraft, source: ItemSource, createdAt: string): Item {
@@ -340,6 +370,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [commit],
   );
 
+  const updateItem = React.useCallback(
+    (id: string, input: CardEditInput): CardEditOutcome | null => {
+      const current = stateRef.current;
+      const target = current.items.find((item) => item.id === id);
+      if (!target) return null;
+      const outcome = applyCardEdit(target, input);
+      if (!outcome.ok) return outcome;
+      const items = current.items.map((item) => (item.id === id ? outcome.item : item));
+      commit({ ...current, items });
+      return outcome;
+    },
+    [commit],
+  );
+
+  const restoreItem = React.useCallback(
+    (previous: Item) => {
+      const current = stateRef.current;
+      const items = current.items.map((item) =>
+        item.id === previous.id ? undoCardEdit(item, previous) : item,
+      );
+      commit({ ...current, items });
+    },
+    [commit],
+  );
+
   const adjustQuantity = React.useCallback(
     (id: string, delta: number) => {
       const current = stateRef.current;
@@ -380,14 +435,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const now = new Date();
     const current = stateRef.current;
     const reset = current.reset.weekKey === weekKey(now) ? current.reset : emptyReset(now);
-    return serializeBackup({ items: current.items, reset }, now);
+    const focusHistory = parseFocusLog(readStorageValue(FOCUS_LOG_STORAGE_KEY));
+    const savedSearches = parseSavedSearches(readStorageValue(SAVED_SEARCHES_STORAGE_KEY));
+    return serializeBackup({ items: current.items, reset }, now, { focusHistory, savedSearches });
   }, []);
 
   const importBackup = React.useCallback(
     (raw: string): number | null => {
-      const parsed = parsePersisted(raw, new Date());
+      const parsed = parseBackup(raw, new Date());
       if (!parsed) return null;
-      commit(parsed);
+      commit({ items: parsed.items, reset: parsed.reset });
+      // Older version 1 backups have no focus history or saved searches. Keep the
+      // local copies in that case instead of wiping them.
+      if (parsed.focusHistory !== null) {
+        restoreStorageValue(FOCUS_LOG_STORAGE_KEY, serializeFocusLog(parsed.focusHistory));
+      }
+      if (parsed.savedSearches !== null) {
+        restoreStorageValue(SAVED_SEARCHES_STORAGE_KEY, serializeSavedSearches(parsed.savedSearches));
+      }
       return parsed.items.length;
     },
     [commit],
@@ -405,6 +470,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       wakeItem,
       splitItem,
       undoSplit,
+      updateItem,
+      restoreItem,
       adjustQuantity,
       toggleResetStep,
       loadDemo,
@@ -423,6 +490,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       wakeItem,
       splitItem,
       undoSplit,
+      updateItem,
+      restoreItem,
       adjustQuantity,
       toggleResetStep,
       loadDemo,

@@ -1,9 +1,12 @@
 import { z } from "zod";
 import { CATEGORIES, ITEM_SOURCES, ITEM_STATUSES, REPEAT_CYCLES, type Item } from "./types";
 import { normalizeDueTime, weekKey } from "./dates";
+import { focusLogEntrySchema, parseFocusLog, type FocusLogEntry } from "./focus-log";
+import { parseSavedSearches, savedSearchSchema, type SavedSearch } from "./saved-searches";
 
 export const STORAGE_KEY = "daystack:v1";
 export const STORAGE_VERSION = 1;
+export const BACKUP_VERSION = 2;
 export const BACKUP_MAX_BYTES = 5_000_000;
 
 const isoString = z.string().refine((value) => !Number.isNaN(new Date(value).getTime()), {
@@ -56,20 +59,36 @@ const uniqueItems = z
     message: "Duplicate item ids",
   });
 
+const resetSchema = z.object({
+  weekKey: z.string(),
+  done: z.array(z.string()),
+});
+
+const persistedFields = {
+  items: uniqueItems,
+  reset: resetSchema.optional(),
+};
+
 const persistedSchema = z.object({
   version: z.literal(STORAGE_VERSION),
   exportedAt: isoString.optional(),
-  items: uniqueItems,
-  reset: z
-    .object({
-      weekKey: z.string(),
-      done: z.array(z.string()),
-    })
-    .optional(),
+  ...persistedFields,
+});
+
+const backupSchema = z.object({
+  version: z.union([z.literal(1), z.literal(BACKUP_VERSION)]),
+  exportedAt: isoString.optional(),
+  ...persistedFields,
+  focusHistory: z.array(focusLogEntrySchema).optional(),
+  savedSearches: z.array(savedSearchSchema).optional(),
 });
 
 export function emptyReset(now: Date = new Date()): ResetState {
   return { weekKey: weekKey(now), done: [] };
+}
+
+function normalizeReset(reset: ResetState | undefined, now: Date): ResetState {
+  return reset && reset.weekKey === weekKey(now) ? reset : emptyReset(now);
 }
 
 export function parsePersisted(raw: string | null, now: Date = new Date()): PersistedState | null {
@@ -78,13 +97,9 @@ export function parsePersisted(raw: string | null, now: Date = new Date()): Pers
     const json: unknown = JSON.parse(raw);
     const parsed = persistedSchema.safeParse(json);
     if (!parsed.success) return null;
-    const reset =
-      parsed.data.reset && parsed.data.reset.weekKey === weekKey(now)
-        ? parsed.data.reset
-        : emptyReset(now);
     return {
       items: parsed.data.items as Item[],
-      reset,
+      reset: normalizeReset(parsed.data.reset, now),
     };
   } catch {
     return null;
@@ -95,18 +110,64 @@ export function serializePersisted(state: PersistedState): string {
   return JSON.stringify({ version: STORAGE_VERSION, items: state.items, reset: state.reset });
 }
 
-/** Human-readable JSON file for manual backup. Imports use the same schema as storage. */
-export function serializeBackup(state: PersistedState, now: Date = new Date()): string {
+export interface BackupExtras {
+  focusHistory?: FocusLogEntry[];
+  savedSearches?: SavedSearch[];
+}
+
+export interface ParsedBackup extends PersistedState {
+  version: 1 | typeof BACKUP_VERSION;
+  /** null when the backup file predates focus history, so local history stays untouched. */
+  focusHistory: FocusLogEntry[] | null;
+  /** null when the backup file predates saved searches, so local searches stay untouched. */
+  savedSearches: SavedSearch[] | null;
+}
+
+/** Human-readable JSON file for manual backup, version 2 with focus history and saved searches. */
+export function serializeBackup(
+  state: PersistedState,
+  now: Date = new Date(),
+  extras: BackupExtras = {},
+): string {
   return JSON.stringify(
     {
-      version: STORAGE_VERSION,
+      version: BACKUP_VERSION,
       exportedAt: now.toISOString(),
       items: state.items,
       reset: state.reset,
+      focusHistory: extras.focusHistory ?? [],
+      savedSearches: extras.savedSearches ?? [],
     },
     null,
     2,
   );
+}
+
+/** Restores backup version 2 and still accepts older version 1 files. */
+export function parseBackup(raw: string | null, now: Date = new Date()): ParsedBackup | null {
+  if (!raw) return null;
+  try {
+    const parsed = backupSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) return null;
+    const data = parsed.data;
+    const focusHistory =
+      data.focusHistory === undefined
+        ? null
+        : parseFocusLog(JSON.stringify({ version: 1, entries: data.focusHistory }));
+    const savedSearches =
+      data.savedSearches === undefined
+        ? null
+        : parseSavedSearches(JSON.stringify({ version: 1, searches: data.savedSearches }));
+    return {
+      version: data.version,
+      items: data.items as Item[],
+      reset: normalizeReset(data.reset, now),
+      focusHistory,
+      savedSearches,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function backupFilename(now: Date = new Date()): string {

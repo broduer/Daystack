@@ -6,12 +6,27 @@ import { useApp } from "@/components/app-provider";
 import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
-import { BACKUP_MAX_BYTES, backupFilename, parsePersisted } from "@/lib/storage";
+import { BACKUP_MAX_BYTES, backupFilename, parseBackup } from "@/lib/storage";
 
 interface PendingRestore {
   raw: string;
   count: number;
   name: string;
+  focusCount: number | null;
+  searchCount: number | null;
+}
+
+function pendingSummary(pending: PendingRestore): string {
+  const extras: string[] = [];
+  if (pending.focusCount !== null) {
+    extras.push(`${pending.focusCount} focus ${pending.focusCount === 1 ? "session" : "sessions"}`);
+  }
+  if (pending.searchCount !== null) {
+    extras.push(`${pending.searchCount} saved ${pending.searchCount === 1 ? "search" : "searches"}`);
+  }
+  return extras.length > 0
+    ? `${cardCount(pending.count)}, ${extras.join(", and ")}`
+    : cardCount(pending.count);
 }
 
 function cardCount(count: number): string {
@@ -74,7 +89,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       return;
     }
 
-    const parsed = parsePersisted(raw, new Date());
+    const parsed = parseBackup(raw, new Date());
     if (!parsed) {
       toast({
         title: "Could not restore that file",
@@ -84,12 +99,19 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       return;
     }
 
-    setPending({ raw, count: parsed.items.length, name: file.name });
+    setPending({
+      raw,
+      count: parsed.items.length,
+      name: file.name,
+      focusCount: parsed.focusHistory === null ? null : parsed.focusHistory.length,
+      searchCount: parsed.savedSearches === null ? null : parsed.savedSearches.length,
+    });
   };
 
   const confirmRestore = () => {
     if (!pending) return;
-    const count = importBackup(pending.raw);
+    const restoring = pending;
+    const count = importBackup(restoring.raw);
     setPending(null);
     if (count === null) {
       toast({
@@ -99,9 +121,10 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       });
       return;
     }
+    const extrasRestored = restoring.focusCount !== null || restoring.searchCount !== null;
     toast({
       title: "Backup restored",
-      description: `${cardCount(count)} ${count === 1 ? "is" : "are"} back on this device.`,
+      description: `${cardCount(count)} ${count === 1 ? "is" : "are"} back on this device.${extrasRestored ? " Focus history and saved searches are restored too." : " This older file has no focus history or saved searches, so those stay as they are."}`,
       tone: "success",
     });
   };
@@ -125,7 +148,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       title="Restore this backup?"
       description={
         pending
-          ? `${pending.name} has ${cardCount(pending.count)}. Restoring replaces the cards and Sunday Reset checklist on this device. This cannot be undone.`
+          ? `${pending.name} has ${pendingSummary(pending)}. Restoring replaces the cards and Sunday Reset checklist${pending.focusCount !== null ? ", focus history" : ""}${pending.searchCount !== null ? ", and saved searches" : ""} on this device.${pending.focusCount === null && pending.searchCount === null ? " This older file has no focus history or saved searches, so those stay as they are." : ""} This cannot be undone.`
           : ""
       }
       footer={
@@ -184,7 +207,8 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
           </span>
         </div>
         <p className="mt-2 text-xs leading-relaxed text-faint">
-          Saved only in this browser. Download a JSON copy to keep your stack safe or move it later.
+          Saved only in this browser. The backup holds cards, the Sunday Reset checklist, focus history, and saved
+          searches. Download a JSON copy to keep your stack safe or move it later.
         </p>
         <div className="mt-3.5 grid grid-cols-2 gap-2">
           <Button

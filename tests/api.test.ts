@@ -3,8 +3,10 @@ import { OPTIONS, POST } from "@/app/api/parse/route";
 import { parseWithAi, getAiConfig } from "@/lib/ai-parse";
 import {
   BACKUP_MAX_BYTES,
+  BACKUP_VERSION,
   backupFilename,
   emptyReset,
+  parseBackup,
   parsePersisted,
   serializeBackup,
   serializePersisted,
@@ -344,15 +346,15 @@ describe("local storage validation", () => {
     expect(parsed?.reset.done).toEqual([]);
   });
 
-  it("exports a dated, readable backup that restores through the storage schema", () => {
+  it("exports a dated, readable backup that restores through the backup schema", () => {
     expect(backupFilename(NOW)).toBe("daystack-backup-2026-12-23.json");
     const items = createSeedItems(NOW);
     const reset = { weekKey: "2026-12-21", done: ["bills", "meals"] };
     const raw = serializeBackup({ items, reset }, NOW);
-    expect(raw).toContain('\n  "version": 1,');
+    expect(raw).toContain(`\n  "version": ${BACKUP_VERSION},`);
     const json = JSON.parse(raw) as { exportedAt: string };
     expect(Number.isNaN(new Date(json.exportedAt).getTime())).toBe(false);
-    const parsed = parsePersisted(raw, NOW);
+    const parsed = parseBackup(raw, NOW);
     expect(parsed?.items).toHaveLength(items.length);
     expect(parsed?.items.find((item) => item.id === SEED_IDS.milk)?.title).toBe("Milk");
     expect(parsed?.reset).toEqual(reset);
@@ -360,18 +362,18 @@ describe("local storage validation", () => {
 
   it("resets a stale checklist from a backup and rejects files that are not backups", () => {
     const raw = serializeBackup({ items: [], reset: { weekKey: "2026-12-07", done: ["bills"] } }, NOW);
-    const parsed = parsePersisted(raw, NOW);
+    const parsed = parseBackup(raw, NOW);
     expect(parsed?.reset.weekKey).toBe("2026-12-21");
     expect(parsed?.reset.done).toEqual([]);
     expect(BACKUP_MAX_BYTES).toBe(5_000_000);
-    expect(parsePersisted(JSON.stringify({ version: 1, items: "not-an-array" }), NOW)).toBeNull();
+    expect(parseBackup(JSON.stringify({ version: 1, items: "not-an-array" }), NOW)).toBeNull();
   });
 
   it("rejects duplicate item ids and invalid export dates", () => {
     const items = createSeedItems(NOW);
     const duplicate = [items[0], { ...items[1], id: items[0].id }];
     const duplicated = serializeBackup({ items: duplicate, reset: emptyReset(NOW) }, NOW);
-    expect(parsePersisted(duplicated, NOW)).toBeNull();
+    expect(parseBackup(duplicated, NOW)).toBeNull();
 
     const badDate = JSON.stringify({
       version: 1,
@@ -379,6 +381,6 @@ describe("local storage validation", () => {
       items: [],
       reset: emptyReset(NOW),
     });
-    expect(parsePersisted(badDate, NOW)).toBeNull();
+    expect(parseBackup(badDate, NOW)).toBeNull();
   });
 });
