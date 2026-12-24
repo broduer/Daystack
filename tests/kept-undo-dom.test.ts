@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { Modal } from "../components/ui/modal";
 import { Button } from "../components/ui/button";
 import { ToastProvider, useToast } from "../components/ui/toast";
-import { useKeptUndoRecord } from "../components/use-kept-undo-record";
+import { useKeptClearUndos } from "../components/use-kept-clear-undos";
 import { KeptUndoNotice } from "../components/kept-undo-notice";
 import {
   REVIEW_CLEAR_UNDO_STORAGE_KEY,
@@ -91,15 +91,23 @@ function moveEntry(): ReviewMoveLogEntry {
 }
 
 function ReviewHookProbe({ onApply }: { onApply: (count: number) => void }) {
-  const slot = useKeptUndoRecord(reviewClearUndoStore, (record) => {
-    onApply(record.entries.length);
-    return true;
+  const [entries, setEntries] = React.useState<ReviewMoveLogEntry[]>([]);
+  const api = useKeptClearUndos({
+    getReviewEntries: () => entries,
+    setReviewEntries: (next) => {
+      setEntries(next);
+      if (next.length > 0) onApply(next.length);
+    },
+    getReminderEntries: () => [],
+    setReminderEntries: () => undefined,
+    getFocusEntries: () => [],
+    setFocusEntries: () => undefined,
   });
   return React.createElement(
     "div",
     null,
-    React.createElement("span", { id: "count" }, slot.record ? String(slot.record.entries.length) : "0"),
-    React.createElement("button", { type: "button", onClick: () => slot.undo() }, "Undo"),
+    React.createElement("span", { id: "count" }, api.reviewLogUndo ? String(api.reviewLogUndo.count) : "0"),
+    React.createElement("button", { type: "button", onClick: () => api.undoClearReviewLog() }, "Undo"),
   );
 }
 

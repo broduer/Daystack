@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KEPT_ACTION_SLOTS } from "../lib/kept-action-slots";
+import { KEPT_UNDO_SLOTS } from "../lib/kept-action-slots";
 import {
   bulkCardsUndoStore,
   bulkCardsUndoTitle,
@@ -171,8 +171,11 @@ describe("kept Undo for bulk card changes", () => {
     ).toBeNull();
   });
 
-  it("wires every kept action slot once to its stable storage key", () => {
-    expect(KEPT_ACTION_SLOTS.map((slot) => slot.id)).toEqual([
+  it("wires every kept Undo slot once to its stable storage key", () => {
+    expect(KEPT_UNDO_SLOTS.map((slot) => slot.id)).toEqual([
+      "reviewLog",
+      "reminderHistory",
+      "focusHistory",
       "deletedItem",
       "restock",
       "shoppingRow",
@@ -182,25 +185,15 @@ describe("kept Undo for bulk card changes", () => {
       "cardSplit",
       "pantryAdd",
       "bulkCards",
+      "reviewBulkMove",
     ]);
     const keys = new Set<string>();
-    const legacyNames: string[] = [];
-    for (const slot of KEPT_ACTION_SLOTS) {
-      expect(slot.key).toBe(KEPT_UNDO_KEYS[slot.id]);
+    for (const slot of KEPT_UNDO_SLOTS) {
+      expect(slot.key).toBe(KEPT_UNDO_KEYS[slot.id as keyof typeof KEPT_UNDO_KEYS]);
       expect(slot.store.key).toBe(slot.key);
       keys.add(slot.key);
-      if (slot.legacy) {
-        legacyNames.push(
-          slot.legacy.info,
-          slot.legacy.undo,
-          slot.legacy.token,
-          slot.legacy.clear,
-          slot.legacy.record,
-        );
-      }
     }
-    expect(keys.size).toBe(KEPT_ACTION_SLOTS.length);
-    expect(new Set(legacyNames).size).toBe(legacyNames.length);
+    expect(keys.size).toBe(KEPT_UNDO_SLOTS.length);
   });
 
   it("stays usable while at least one saved card matches and refuses when all changed", () => {

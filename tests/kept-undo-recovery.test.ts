@@ -16,11 +16,13 @@ import {
   createPantryAddUndoRecord,
   createRepeatUndoRecord,
   createRestockUndoRecord,
+  createReviewBulkMoveUndoRecord,
   createShoppingRowUndoRecord,
   deletedItemUndoStore,
   pantryAddUndoStore,
   repeatUndoStore,
   restockUndoStore,
+  reviewBulkMoveUndoStore,
   shoppingRowUndoStore,
   type ShoppingRowUndoKind,
 } from "../lib/kept-action-undo";
@@ -318,6 +320,32 @@ function seedAll(storage: ReturnType<typeof fakeStorage>) {
       NOW,
     ),
   );
+  reviewBulkMoveUndoStore.persist(
+    storage,
+    createReviewBulkMoveUndoRecord(
+      {
+        entries: [
+          {
+            id: "milk",
+            before: { dueAt: DUE_AT, expiresAt: null },
+            after: { ...item(), dueAt: new Date(NOW.getTime() + HOUR).toISOString(), expiresAt: null },
+          },
+          {
+            id: "eggs",
+            before: { dueAt: DUE_AT, expiresAt: null },
+            after: {
+              ...item(),
+              id: "eggs",
+              title: "Eggs",
+              dueAt: new Date(NOW.getTime() + HOUR).toISOString(),
+              expiresAt: null,
+            },
+          },
+        ],
+      },
+      NOW,
+    ),
+  );
   pantryAddUndoStore.persist(
     storage,
     createPantryAddUndoRecord(
@@ -364,6 +392,7 @@ describe("kept Undo recovery catalog", () => {
         "cardSplit",
         "pantryAdd",
         "bulkCards",
+        "reviewBulkMove",
         "shoppingTrip",
       ].sort(),
     );
@@ -385,6 +414,8 @@ describe("kept Undo recovery catalog", () => {
     );
     expect(byId.get("bulkCards")?.label).toBe("Bulk close (2 cards)");
     expect(byId.get("bulkCards")?.restores).toBe("2 closed cards and their repeat copies");
+    expect(byId.get("reviewBulkMove")?.label).toBe("Bulk move (2 cards)");
+    expect(byId.get("reviewBulkMove")?.restores).toBe("2 cards back on their old days");
     expect(byId.get("restore")?.restores).toContain("before the last restore");
     expect(byId.get("shoppingTrip")?.restores).toBe(
       "Rows and stock from the last completed shopping trip",
@@ -480,6 +511,7 @@ describe("kept Undo recovery catalog", () => {
         KEPT_UNDO_KEYS.cardSplit,
         KEPT_UNDO_KEYS.pantryAdd,
         KEPT_UNDO_KEYS.bulkCards,
+        KEPT_UNDO_KEYS.reviewBulkMove,
         KEPT_UNDO_KEYS.shoppingTrip,
       ].sort(),
     );

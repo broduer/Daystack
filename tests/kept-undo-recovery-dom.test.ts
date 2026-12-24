@@ -4,6 +4,7 @@
 import * as React from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AppProvider } from "../components/app-provider";
 import { KeptUndoRecoveryCard } from "../components/kept-undo-recovery-card";
 import { getBrowserUndoStorage } from "../lib/browser-storage";
 import {
@@ -11,14 +12,17 @@ import {
   createBulkCardsUndoRecord,
   createDeletedItemUndoRecord,
   createRestockUndoRecord,
+  createReviewBulkMoveUndoRecord,
   deletedItemUndoStore,
   restockUndoStore,
+  reviewBulkMoveUndoStore,
 } from "../lib/kept-action-undo";
 import { KEPT_UNDO_KEYS } from "../lib/kept-undo-keys";
 import {
   createReviewClearUndoRecord,
   persistStoredReviewClearUndo,
 } from "../lib/review-clear-undo";
+import { emptyReset, serializePersisted, STORAGE_KEY } from "../lib/storage";
 import type { Item } from "../lib/types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -191,6 +195,68 @@ describe("Recovery card in Settings", () => {
     });
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.bulkCards)).toBeNull();
     expect(container.textContent).not.toContain("Bulk close (2 cards)");
+  });
+
+  it("lists one Week review bulk move copy and Undo from Recovery puts every card back", async () => {
+    const now = new Date();
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing browser storage");
+    const oldA = new Date(now.getTime() - 2 * HOUR).toISOString();
+    const oldB = new Date(now.getTime() - 3 * HOUR).toISOString();
+    const beforeA = { ...item(), id: "a", title: "Card A", dueAt: oldA };
+    const beforeB = { ...item(), id: "b", title: "Card B", dueAt: oldB };
+    const movedAt = new Date(now.getTime() + HOUR).toISOString();
+    const afterA = { ...beforeA, dueAt: movedAt };
+    const afterB = { ...beforeB, dueAt: movedAt };
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      serializePersisted({ items: [afterA, afterB], reset: emptyReset(now) }),
+    );
+    reviewBulkMoveUndoStore.persist(
+      storage,
+      createReviewBulkMoveUndoRecord(
+        {
+          entries: [
+            { id: "a", before: { dueAt: oldA, expiresAt: beforeA.expiresAt }, after: afterA },
+            { id: "b", before: { dueAt: oldB, expiresAt: beforeB.expiresAt }, after: afterB },
+          ],
+        },
+        new Date(now.getTime() - 30 * 60 * 1000),
+      ),
+    );
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await React.act(async () => {
+      root!.render(
+        React.createElement(
+          AppProvider,
+          null,
+          React.createElement(KeptUndoRecoveryCard),
+        ),
+      );
+    });
+    const text = container.textContent ?? "";
+    expect(text).toContain("Bulk move (2 cards)");
+    expect(text).toContain("Restores 2 cards back on their old days.");
+    expect(text).toContain("23h 30m left");
+    const undoButton = container.querySelector(
+      'button[aria-label="Undo kept copy: Bulk move (2 cards)"]',
+    ) as HTMLButtonElement | null;
+    if (!undoButton) throw new Error("missing undo button for bulk move copy");
+    expect(undoButton.disabled).toBe(false);
+    await React.act(async () => {
+      undoButton.click();
+    });
+
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewBulkMove)).toBeNull();
+    expect(container.textContent).not.toContain("Bulk move (2 cards)");
+    const restored = (
+      JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as { items?: Item[] }
+    ).items ?? [];
+    expect(restored.find((card) => card.id === "a")?.dueAt).toBe(oldA);
+    expect(restored.find((card) => card.id === "b")?.dueAt).toBe(oldB);
   });
 
   it("ticks the time left down and drops a copy when it expires while the card stays open", async () => {

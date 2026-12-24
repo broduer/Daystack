@@ -71,7 +71,7 @@ describe("Pantry domain hooks and kept action Undo", () => {
       const actions = usePantryActions({ ...options, keptUndo: kept.recorder });
       captured.kept = kept;
       captured.actions = actions;
-      return React.createElement("p", null, `${Object.keys(actions).length}:${typeof kept.undoKeptDeleteItem}`);
+      return React.createElement("p", null, `${Object.keys(actions).length}:${typeof kept.undoKeptAction}`);
     }
 
     const html = renderToStaticMarkup(React.createElement(Probe));
@@ -84,16 +84,16 @@ describe("Pantry domain hooks and kept action Undo", () => {
     expect(actions.deleteItem("milk")).toBe(true);
     expect(stateRef.current.items.map((item) => item.id)).toEqual(["pasta"]);
     expect(sections.itemHistory.some((entry) => entry.kind === "deleted")).toBe(true);
-    expect(kept.undoKeptDeleteItem()).toBe(true);
+    expect(kept.undoKeptAction("deletedItem")).toBe(true);
     expect(stateRef.current.items.map((item) => item.id)).toEqual(["milk", "pasta"]);
     expect(sections.itemHistory).toEqual([]);
-    expect(kept.undoKeptDeleteItem()).toBe(false);
+    expect(kept.undoKeptAction("deletedItem")).toBe(false);
 
     // Restock buy and undo removes the purchase again.
     const purchase = actions.buyRestock("milk", "2027-01-05");
     expect(purchase).not.toBeNull();
     expect(sections.restockState.purchases).toHaveLength(1);
-    expect(kept.undoKeptRestockChange()).toBe(true);
+    expect(kept.undoKeptAction("restock")).toBe(true);
     expect(sections.restockState.purchases).toHaveLength(0);
 
     // Restock completion and undo restores stock, expiry, and the purchase row.
@@ -102,12 +102,12 @@ describe("Pantry domain hooks and kept action Undo", () => {
     const completed = actions.completeRestockPurchase(boughtAgain!.id);
     expect(completed).not.toBeNull();
     expect(stateRef.current.items[0].quantity).toBe(2);
-    expect(kept.undoKeptRestockChange()).toBe(true);
+    expect(kept.undoKeptAction("restock")).toBe(true);
     expect(stateRef.current.items[0].quantity).toBe(1);
     expect(sections.restockState.purchases).toHaveLength(1);
     // Clear the restock copy so the shopping row check below starts clean.
-    kept.recorder.recordRestock({ kind: "buy", purchaseId: "already-gone", itemId: "missing" }, "Milk");
-    expect(kept.undoKeptRestockChange()).toBe(false);
+    kept.recorder.record("restock", { kind: "buy", purchaseId: "already-gone", itemId: "missing" }, "Milk");
+    expect(kept.undoKeptAction("restock")).toBe(false);
 
     // Shopping row Got it and undo brings the row back.
     const row = buildShoppingRows(
@@ -126,7 +126,7 @@ describe("Pantry domain hooks and kept action Undo", () => {
       sections.shoppingState,
     ).list;
     expect(afterGot.some((entry) => entry.key === "pasta")).toBe(false);
-    expect(kept.undoKeptShoppingRowChange()).toBe(true);
+    expect(kept.undoKeptAction("shoppingRow")).toBe(true);
     const afterUndo = buildShoppingRows(
       stateRef.current.items,
       NOW,
@@ -134,7 +134,7 @@ describe("Pantry domain hooks and kept action Undo", () => {
       sections.shoppingState,
     ).list;
     expect(afterUndo.some((entry) => entry.key === "pasta")).toBe(true);
-    expect(kept.undoKeptShoppingRowChange()).toBe(false);
+    expect(kept.undoKeptAction("shoppingRow")).toBe(false);
   });
 
   it("refuses an older toast token and leaves the newer kept copy in place", () => {
@@ -176,19 +176,19 @@ describe("Pantry domain hooks and kept action Undo", () => {
 
     // Delete Chicken, then Milk. The Chicken toast token must not undo Milk.
     expect(actions.deleteItem("milk")).toBe(true);
-    const milkToken = kept.getDeletedItemUndoToken();
+    const milkToken = kept.getKeptActionToken("deletedItem");
     expect(milkToken).not.toBeNull();
     expect(actions.deleteItem("chicken")).toBe(true);
-    const chickenToken = kept.getDeletedItemUndoToken();
+    const chickenToken = kept.getKeptActionToken("deletedItem");
     expect(chickenToken).not.toBeNull();
     expect(chickenToken).not.toBe(milkToken);
 
-    expect(kept.undoKeptDeleteItem(milkToken!)).toBe(false);
+    expect(kept.undoKeptAction("deletedItem", milkToken!)).toBe(false);
     expect(stateRef.current.items.map((item) => item.id)).toEqual([]);
     // The newer Chicken copy is still in place after the old Milk toast fails.
-    expect(kept.getDeletedItemUndoToken()).toBe(chickenToken);
+    expect(kept.getKeptActionToken("deletedItem")).toBe(chickenToken);
 
-    expect(kept.undoKeptDeleteItem(chickenToken!)).toBe(true);
+    expect(kept.undoKeptAction("deletedItem", chickenToken!)).toBe(true);
     expect(stateRef.current.items.map((item) => item.id)).toEqual(["chicken"]);
   });
 
@@ -241,7 +241,7 @@ describe("Pantry domain hooks and kept action Undo", () => {
     ).list.find((entry) => entry.key === "pasta");
     if (!row) throw new Error("missing pasta shopping row");
     expect(actions.gotShoppingItem(row)).not.toBeNull();
-    const savedAt = kept.getShoppingRowUndoToken();
+    const savedAt = kept.getKeptActionToken("shoppingRow");
     expect(savedAt).not.toBeNull();
 
     // Add to Pantry raises stock; the row stays hidden with a new snapshot.
@@ -251,7 +251,7 @@ describe("Pantry domain hooks and kept action Undo", () => {
     expect(stockAfterAdd).toBeGreaterThan(0);
 
     // The earlier Got it copy is now stale and must not bring the row back.
-    expect(kept.undoKeptShoppingRowChange(savedAt!)).toBe(false);
+    expect(kept.undoKeptAction("shoppingRow", savedAt!)).toBe(false);
     expect(stateRef.current.items.find((entry) => entry.id === "pasta")?.quantity).toBe(stockAfterAdd);
     const rowsAfter = buildShoppingRows(
       stateRef.current.items,
@@ -264,15 +264,15 @@ describe("Pantry domain hooks and kept action Undo", () => {
 
     // Deleting an item clears its kept restock row copy, since the purchase is pruned.
     expect(actions.buyRestock("chicken", "2027-01-05")).not.toBeNull();
-    expect(kept.getRestockUndoToken()).not.toBeNull();
+    expect(kept.getKeptActionToken("restock")).not.toBeNull();
     expect(actions.deleteItem("chicken")).toBe(true);
-    expect(kept.getRestockUndoToken()).toBeNull();
-    expect(kept.undoKeptRestockChange()).toBe(false);
+    expect(kept.getKeptActionToken("restock")).toBeNull();
+    expect(kept.undoKeptAction("restock")).toBe(false);
     expect(stateRef.current.items.some((item) => item.id === "chicken")).toBe(false);
 
     // Deleting the remaining item keeps already-cleared shopping copies cleared.
     expect(actions.deleteItem("pasta")).toBe(true);
-    expect(kept.getShoppingRowUndoToken()).toBeNull();
-    expect(kept.undoKeptShoppingRowChange()).toBe(false);
+    expect(kept.getKeptActionToken("shoppingRow")).toBeNull();
+    expect(kept.undoKeptAction("shoppingRow")).toBe(false);
   });
 });

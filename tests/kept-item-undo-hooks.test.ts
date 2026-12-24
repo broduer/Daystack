@@ -94,9 +94,9 @@ describe("kept Undo for card edit, repeat, complete, split, and Add to Pantry", 
     expect(saved).not.toBeNull();
     expect(JSON.parse(saved!).title).toBe("Edited task");
 
-    const token = kept.getCardEditUndoToken();
+    const token = kept.getKeptActionToken("cardEdit");
     expect(token).not.toBeNull();
-    expect(kept.undoKeptCardEdit(token!)).toBe(true);
+    expect(kept.undoKeptAction("cardEdit", token!)).toBe(true);
     expect(stateRef.current.items[0].title).toBe("Task");
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardEdit)).toBeNull();
   });
@@ -108,20 +108,20 @@ describe("kept Undo for card edit, repeat, complete, split, and Add to Pantry", 
       title: "First edit",
     });
     expect(first?.ok).toBe(true);
-    const firstToken = kept.getCardEditUndoToken();
+    const firstToken = kept.getKeptActionToken("cardEdit");
     const second = actions.updateItem("task", {
       ...cardEditInputFromItem(stateRef.current.items[0]),
       title: "Second edit",
     });
     expect(second?.ok).toBe(true);
-    const secondToken = kept.getCardEditUndoToken();
+    const secondToken = kept.getKeptActionToken("cardEdit");
     expect(secondToken).not.toBe(firstToken);
 
-    expect(kept.undoKeptCardEdit(firstToken!)).toBe(false);
+    expect(kept.undoKeptAction("cardEdit", firstToken!)).toBe(false);
     expect(stateRef.current.items[0].title).toBe("Second edit");
-    expect(kept.getCardEditUndoToken()).toBe(secondToken);
+    expect(kept.getKeptActionToken("cardEdit")).toBe(secondToken);
 
-    expect(kept.undoKeptCardEdit(secondToken!)).toBe(true);
+    expect(kept.undoKeptAction("cardEdit", secondToken!)).toBe(true);
     expect(stateRef.current.items[0].title).toBe("First edit");
   });
 
@@ -132,41 +132,41 @@ describe("kept Undo for card edit, repeat, complete, split, and Add to Pantry", 
     const target = () => stateRef.current.items.find((item) => item.id === "repeat")!;
 
     expect(actions.quickRepeatAction("repeat", "pause")?.changed).toBe(true);
-    const pauseToken = kept.getRepeatUndoToken();
+    const pauseToken = kept.getKeptActionToken("repeat");
     expect(pauseToken).not.toBeNull();
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.repeat)).not.toBeNull();
     expect(target().repeatPaused).toBe(true);
-    expect(kept.undoKeptRepeatChange(pauseToken!)).toBe(true);
+    expect(kept.undoKeptAction("repeat", pauseToken!)).toBe(true);
     expect(Boolean(target().repeatPaused)).toBe(false);
 
     // Older pause toast must not undo the newer resume.
     expect(actions.quickRepeatAction("repeat", "pause")?.changed).toBe(true);
-    const olderToken = kept.getRepeatUndoToken();
+    const olderToken = kept.getKeptActionToken("repeat");
     expect(actions.quickRepeatAction("repeat", "resume")?.changed).toBe(true);
-    const newerToken = kept.getRepeatUndoToken();
+    const newerToken = kept.getKeptActionToken("repeat");
     expect(newerToken).not.toBe(olderToken);
-    expect(kept.undoKeptRepeatChange(olderToken!)).toBe(false);
+    expect(kept.undoKeptAction("repeat", olderToken!)).toBe(false);
     expect(Boolean(target().repeatPaused)).toBe(false);
-    expect(kept.getRepeatUndoToken()).toBe(newerToken);
-    expect(kept.undoKeptRepeatChange(newerToken!)).toBe(true);
+    expect(kept.getKeptActionToken("repeat")).toBe(newerToken);
+    expect(kept.undoKeptAction("repeat", newerToken!)).toBe(true);
     expect(target().repeatPaused).toBe(true);
 
     expect(actions.quickRepeatAction("repeat", "resume")?.changed).toBe(true);
     expect(actions.quickRepeatAction("repeat", "skip")?.changed).toBe(true);
-    expect(kept.undoKeptRepeatChange()).toBe(true);
+    expect(kept.undoKeptAction("repeat")).toBe(true);
     expect(target().dueAt).toBeNull();
 
     expect(actions.changeQuickRepeatCycle("repeat", "daily")?.changed).toBe(true);
     expect(target().repeatCycle).toBe("daily");
-    expect(kept.getRepeatUndoToken()).not.toBeNull();
-    expect(kept.undoKeptRepeatChange()).toBe(true);
+    expect(kept.getKeptActionToken("repeat")).not.toBeNull();
+    expect(kept.undoKeptAction("repeat")).toBe(true);
     expect(target().repeatCycle).toBe("weekly");
 
     const dateKey = new Date(NOW.getTime() + 3 * 24 * 60 * 60 * 1000);
     const key = `${dateKey.getFullYear()}-${String(dateKey.getMonth() + 1).padStart(2, "0")}-${String(dateKey.getDate()).padStart(2, "0")}`;
     expect(actions.pauseQuickRepeatUntil("repeat", key)?.changed).toBe(true);
     expect(target().repeatPausedUntil).toBe(key);
-    expect(kept.undoKeptRepeatChange()).toBe(true);
+    expect(kept.undoKeptAction("repeat")).toBe(true);
     expect(target().repeatPausedUntil).toBeUndefined();
   });
 
@@ -177,14 +177,14 @@ describe("kept Undo for card edit, repeat, complete, split, and Add to Pantry", 
     ]);
     expect(actions.bulkCloseItems(["one", "two"])?.entries).toHaveLength(2);
     expect(stateRef.current.items.every((item) => item.status === "done")).toBe(true);
-    expect(kept.getCardCompleteUndoToken()).toBeNull();
+    expect(kept.getKeptActionToken("cardComplete")).toBeNull();
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardComplete)).toBeNull();
     expect(kept.getKeptActionToken("bulkCards")).not.toBeNull();
 
     // A single complete after the bulk close still fills the single-card slot.
     const third = setup([makeItem({ id: "three", title: "Three" })]);
     expect(third.actions.completeItem("three")).not.toBeNull();
-    expect(third.kept.getCardCompleteUndoToken()).not.toBeNull();
+    expect(third.kept.getKeptActionToken("cardComplete")).not.toBeNull();
   });
 
   it("keeps card complete undoable and refuses an older complete toast", () => {
@@ -193,20 +193,20 @@ describe("kept Undo for card edit, repeat, complete, split, and Add to Pantry", 
       makeItem({ id: "two", title: "Two" }),
     ]);
     expect(actions.completeItem("one")).not.toBeNull();
-    const oneToken = kept.getCardCompleteUndoToken();
+    const oneToken = kept.getKeptActionToken("cardComplete");
     expect(oneToken).not.toBeNull();
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardComplete)).not.toBeNull();
     expect(stateRef.current.items.find((item) => item.id === "one")?.status).toBe("done");
 
     expect(actions.completeItem("two")).not.toBeNull();
-    const twoToken = kept.getCardCompleteUndoToken();
+    const twoToken = kept.getKeptActionToken("cardComplete");
     expect(twoToken).not.toBe(oneToken);
-    expect(kept.undoKeptCardComplete(oneToken!)).toBe(false);
+    expect(kept.undoKeptAction("cardComplete", oneToken!)).toBe(false);
     expect(stateRef.current.items.find((item) => item.id === "one")?.status).toBe("done");
     expect(stateRef.current.items.find((item) => item.id === "two")?.status).toBe("done");
-    expect(kept.getCardCompleteUndoToken()).toBe(twoToken);
+    expect(kept.getKeptActionToken("cardComplete")).toBe(twoToken);
 
-    expect(kept.undoKeptCardComplete(twoToken!)).toBe(true);
+    expect(kept.undoKeptAction("cardComplete", twoToken!)).toBe(true);
     expect(stateRef.current.items.find((item) => item.id === "two")?.status).toBe("open");
     expect(stateRef.current.items.find((item) => item.id === "one")?.status).toBe("done");
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardComplete)).toBeNull();
@@ -219,21 +219,21 @@ describe("kept Undo for card edit, repeat, complete, split, and Add to Pantry", 
     ]);
     const first = actions.splitItem("one");
     expect(first).not.toBeNull();
-    const oneToken = kept.getCardSplitUndoToken();
+    const oneToken = kept.getKeptActionToken("cardSplit");
     expect(oneToken).not.toBeNull();
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardSplit)).not.toBeNull();
     expect(stateRef.current.items.some((item) => item.id === first!.firstStepId)).toBe(true);
 
     const second = actions.splitItem("two");
     expect(second).not.toBeNull();
-    const twoToken = kept.getCardSplitUndoToken();
+    const twoToken = kept.getKeptActionToken("cardSplit");
     expect(twoToken).not.toBe(oneToken);
-    expect(kept.undoKeptCardSplit(oneToken!)).toBe(false);
+    expect(kept.undoKeptAction("cardSplit", oneToken!)).toBe(false);
     expect(stateRef.current.items.some((item) => item.id === first!.firstStepId)).toBe(true);
     expect(stateRef.current.items.some((item) => item.id === second!.firstStepId)).toBe(true);
-    expect(kept.getCardSplitUndoToken()).toBe(twoToken);
+    expect(kept.getKeptActionToken("cardSplit")).toBe(twoToken);
 
-    expect(kept.undoKeptCardSplit(twoToken!)).toBe(true);
+    expect(kept.undoKeptAction("cardSplit", twoToken!)).toBe(true);
     expect(stateRef.current.items.find((item) => item.id === "two")?.effortMins).toBe(10);
     expect(stateRef.current.items.some((item) => item.id === second!.firstStepId)).toBe(false);
     expect(stateRef.current.items.some((item) => item.id === first!.firstStepId)).toBe(true);
@@ -272,7 +272,7 @@ describe("kept Undo for card edit, repeat, complete, split, and Add to Pantry", 
     expect(actions.gotShoppingItem(pastaRow)).not.toBeNull();
     const pastaAdded = actions.addShoppingItemToPantry(pastaRow);
     expect(pastaAdded).not.toBeNull();
-    const pastaToken = kept.getPantryAddUndoToken();
+    const pastaToken = kept.getKeptActionToken("pantryAdd");
     expect(pastaToken).not.toBeNull();
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.pantryAdd)).not.toBeNull();
     expect(stateRef.current.items.find((item) => item.id === "pasta")?.quantity).toBe(
@@ -282,20 +282,20 @@ describe("kept Undo for card edit, repeat, complete, split, and Add to Pantry", 
     expect(actions.gotShoppingItem(beansRow)).not.toBeNull();
     const beansAdded = actions.addShoppingItemToPantry(beansRow);
     expect(beansAdded).not.toBeNull();
-    const beansToken = kept.getPantryAddUndoToken();
+    const beansToken = kept.getKeptActionToken("pantryAdd");
     expect(beansToken).not.toBe(pastaToken);
 
     // The older Pasta toast must not undo Beans.
-    expect(kept.undoKeptPantryAdd(pastaToken!)).toBe(false);
+    expect(kept.undoKeptAction("pantryAdd", pastaToken!)).toBe(false);
     expect(stateRef.current.items.find((item) => item.id === "pasta")?.quantity).toBe(
       pastaAdded!.quantityAfter,
     );
     expect(stateRef.current.items.find((item) => item.id === "beans")?.quantity).toBe(
       beansAdded!.quantityAfter,
     );
-    expect(kept.getPantryAddUndoToken()).toBe(beansToken);
+    expect(kept.getKeptActionToken("pantryAdd")).toBe(beansToken);
 
-    expect(kept.undoKeptPantryAdd(beansToken!)).toBe(true);
+    expect(kept.undoKeptAction("pantryAdd", beansToken!)).toBe(true);
     expect(stateRef.current.items.find((item) => item.id === "beans")?.quantity).toBe(0);
     expect(getSections().itemHistory.some((entry) => entry.itemId === "beans")).toBe(false);
     const offersAfter = buildShoppingRows(

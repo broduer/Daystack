@@ -109,7 +109,7 @@ describe("pruning stale kept Undo copies", () => {
 
     // Restock buy copy for Milk.
     expect(actions.buyRestock("milk", JAN_5)).not.toBeNull();
-    const restockToken = kept.getRestockUndoToken();
+    const restockToken = kept.getKeptActionToken("restock");
     expect(restockToken).not.toBeNull();
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.restock)).not.toBeNull();
 
@@ -121,7 +121,7 @@ describe("pruning stale kept Undo copies", () => {
       getSections().shoppingState,
     ).list.find((entry) => entry.key === "pasta")!;
     expect(actions.gotShoppingItem(pastaRow)).not.toBeNull();
-    const shoppingToken = kept.getShoppingRowUndoToken();
+    const shoppingToken = kept.getKeptActionToken("shoppingRow");
     expect(shoppingToken).not.toBeNull();
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.shoppingRow)).not.toBeNull();
 
@@ -131,36 +131,36 @@ describe("pruning stale kept Undo copies", () => {
       nextAction: "Drink it with breakfast.",
     });
     expect(edited?.ok).toBe(true);
-    const editToken = kept.getCardEditUndoToken();
+    const editToken = kept.getKeptActionToken("cardEdit");
     expect(editToken).not.toBeNull();
 
     // Delete copy for Extra. Stock changes on other items leave it restorable.
     expect(actions.deleteItem("extra")).toBe(true);
-    const deleteToken = kept.getDeletedItemUndoToken();
+    const deleteToken = kept.getKeptActionToken("deletedItem");
     expect(deleteToken).not.toBeNull();
 
     // Stock change on Milk drops its purchase and prunes the restock copy.
     actions.adjustQuantity("milk", 1);
     expect(stateRef.current.items.find((entry) => entry.id === "milk")?.quantity).toBe(2);
     expect(getSections().restockState.purchases).toEqual([]);
-    expect(kept.getRestockUndoToken()).toBeNull();
+    expect(kept.getKeptActionToken("restock")).toBeNull();
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.restock)).toBeNull();
-    expect(kept.undoKeptRestockChange(restockToken!)).toBe(false);
+    expect(kept.undoKeptAction("restock", restockToken!)).toBe(false);
 
     // Stock change on Pasta prunes its shopping row copy.
     actions.adjustQuantity("pasta", 1);
-    expect(kept.getShoppingRowUndoToken()).toBeNull();
+    expect(kept.getKeptActionToken("shoppingRow")).toBeNull();
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.shoppingRow)).toBeNull();
 
     // Copies that can still restore survive the stock changes.
-    expect(kept.getCardEditUndoToken()).toBe(editToken);
+    expect(kept.getKeptActionToken("cardEdit")).toBe(editToken);
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardEdit)).not.toBeNull();
-    expect(kept.getDeletedItemUndoToken()).toBe(deleteToken);
+    expect(kept.getKeptActionToken("deletedItem")).toBe(deleteToken);
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).not.toBeNull();
     expect(
       stateRef.current.items.find((entry) => entry.id === "milk")?.nextAction,
     ).toBe("Drink it with breakfast.");
-    expect(kept.undoKeptCardEdit(editToken!)).toBe(true);
+    expect(kept.undoKeptAction("cardEdit", editToken!)).toBe(true);
     expect(
       stateRef.current.items.find((entry) => entry.id === "milk")?.nextAction,
     ).toBe("Do it.");
@@ -179,29 +179,29 @@ describe("pruning stale kept Undo copies", () => {
       ...cardEditInputFromItem(stateRef.current.items.find((entry) => entry.id === "task")!),
       title: "Edited task",
     })?.ok).toBe(true);
-    expect(kept.getRepeatUndoToken()).toBeNull();
-    expect(kept.getCardEditUndoToken()).not.toBeNull();
+    expect(kept.getKeptActionToken("repeat")).toBeNull();
+    expect(kept.getKeptActionToken("cardEdit")).not.toBeNull();
 
     // Complete changes status: both the edit copy and complete's own copy exist,
     // but only the complete copy can still restore.
     expect(actions.completeItem("task")).not.toBeNull();
-    expect(kept.getCardEditUndoToken()).toBeNull();
+    expect(kept.getKeptActionToken("cardEdit")).toBeNull();
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardEdit)).toBeNull();
-    expect(kept.getCardCompleteUndoToken()).not.toBeNull();
+    expect(kept.getKeptActionToken("cardComplete")).not.toBeNull();
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardComplete)).not.toBeNull();
 
     // Split copy is pruned when the original card's status changes.
     const split = actions.splitItem("splitter");
     expect(split).not.toBeNull();
-    expect(kept.getCardSplitUndoToken()).not.toBeNull();
-    expect(kept.undoKeptCardComplete()).toBe(true);
+    expect(kept.getKeptActionToken("cardSplit")).not.toBeNull();
+    expect(kept.undoKeptAction("cardComplete")).toBe(true);
     expect(stateRef.current.items.find((entry) => entry.id === "task")?.status).toBe("open");
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardComplete)).toBeNull();
 
     // Re-split after the first step was completed, then complete the original.
     const firstStep = stateRef.current.items.find((entry) => entry.id === split!.firstStepId)!;
     expect(actions.completeItem(firstStep.id)).not.toBeNull();
-    expect(kept.getCardSplitUndoToken()).toBeNull();
-    expect(kept.undoKeptCardSplit()).toBe(false);
+    expect(kept.getKeptActionToken("cardSplit")).toBeNull();
+    expect(kept.undoKeptAction("cardSplit")).toBe(false);
   });
 });
