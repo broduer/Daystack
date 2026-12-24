@@ -26,6 +26,10 @@ import {
 } from "@/lib/card-edit";
 import { FOCUS_LOG_STORAGE_KEY, parseFocusLog, serializeFocusLog } from "@/lib/focus-log";
 import { SAVED_SEARCHES_STORAGE_KEY, parseSavedSearches, serializeSavedSearches } from "@/lib/saved-searches";
+import {
+  moveOverdueToToday as moveOverdueCardToToday,
+  rescheduleOverdueItemToDateKey,
+} from "@/lib/week-review";
 
 export interface CompleteResult {
   title: string;
@@ -51,6 +55,8 @@ interface AppContextValue {
   undoSplit: (originalId: string, firstStepId: string, previousEffort: number) => void;
   updateItem: (id: string, input: CardEditInput) => CardEditOutcome | null;
   restoreItem: (previous: Item) => void;
+  moveOverdueToToday: (id: string) => boolean;
+  rescheduleItem: (id: string, dateKey: string) => boolean;
   adjustQuantity: (id: string, delta: number) => void;
   toggleResetStep: (stepId: string) => void;
   loadDemo: () => number;
@@ -375,7 +381,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const current = stateRef.current;
       const target = current.items.find((item) => item.id === id);
       if (!target) return null;
-      const outcome = applyCardEdit(target, input);
+      const outcome = applyCardEdit(target, input, new Date());
       if (!outcome.ok) return outcome;
       const items = current.items.map((item) => (item.id === id ? outcome.item : item));
       commit({ ...current, items });
@@ -391,6 +397,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         item.id === previous.id ? undoCardEdit(item, previous) : item,
       );
       commit({ ...current, items });
+    },
+    [commit],
+  );
+
+  const moveOverdueToToday = React.useCallback(
+    (id: string): boolean => {
+      const current = stateRef.current;
+      const target = current.items.find((item) => item.id === id);
+      if (!target) return false;
+      const next = moveOverdueCardToToday(target, new Date());
+      if (next === target) return false;
+      commit({
+        ...current,
+        items: current.items.map((item) => (item.id === id ? next : item)),
+      });
+      return true;
+    },
+    [commit],
+  );
+
+  const rescheduleItem = React.useCallback(
+    (id: string, dateKey: string): boolean => {
+      const current = stateRef.current;
+      const target = current.items.find((item) => item.id === id);
+      if (!target) return false;
+      const next = rescheduleOverdueItemToDateKey(target, dateKey, new Date());
+      if (!next || next === target) return false;
+      commit({
+        ...current,
+        items: current.items.map((item) => (item.id === id ? next : item)),
+      });
+      return true;
     },
     [commit],
   );
@@ -472,6 +510,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       undoSplit,
       updateItem,
       restoreItem,
+      moveOverdueToToday,
+      rescheduleItem,
       adjustQuantity,
       toggleResetStep,
       loadDemo,
@@ -492,6 +532,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       undoSplit,
       updateItem,
       restoreItem,
+      moveOverdueToToday,
+      rescheduleItem,
       adjustQuantity,
       toggleResetStep,
       loadDemo,

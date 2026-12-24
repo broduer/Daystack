@@ -22,6 +22,7 @@ import { CategoryIcon } from "@/components/category-icon";
 import { BackupControls } from "@/components/backup-controls";
 import { CalendarExportButton } from "@/components/calendar-export-button";
 import { CardEditButton } from "@/components/card-edit-button";
+import { WeekReviewPanel } from "@/components/week-review-panel";
 import { CalendarReminderCard } from "@/components/calendar-settings";
 import { Modal } from "@/components/ui/modal";
 import { FieldLabel, Input } from "@/components/ui/input";
@@ -54,7 +55,7 @@ import {
   weekKey,
 } from "@/lib/dates";
 import type { Item } from "@/lib/types";
-import { focusMinutesThisWeek, recentFocusSessions } from "@/lib/focus-log";
+import { focusMinutesThisWeek, focusStreaks, recentFocusSessions } from "@/lib/focus-log";
 import {
   MAX_FOCUS_GOAL_MINS,
   MIN_FOCUS_GOAL_MINS,
@@ -78,7 +79,7 @@ function weekRangeLabel(days: WeekDay[]): string {
 export function WeekView() {
   const router = useRouter();
   const { items, reset, hydrated, toggleResetStep, loadDemo } = useApp();
-  const { history: focusHistory, goalMinutes, setGoalMinutes, clearHistory } = useFocus();
+  const { history: focusHistory, goalMinutes, setGoalMinutes, clearHistory, undoClearHistory } = useFocus();
   const complete = useCompletion();
   const { toast } = useToast();
   const now = useNow();
@@ -109,6 +110,7 @@ export function WeekView() {
   const loops = React.useMemo(() => loopsClosedThisWeek(items, now), [items, now]);
   const saved = React.useMemo(() => foodSavedThisWeek(items, now), [items, now]);
   const focusMinutesWeek = React.useMemo(() => focusMinutesThisWeek(focusHistory, now), [focusHistory, now]);
+  const streaks = React.useMemo(() => focusStreaks(focusHistory, now), [focusHistory, now]);
   const recentFocus = React.useMemo(() => recentFocusSessions(focusHistory, 10), [focusHistory]);
   const weekChart = React.useMemo(
     () => focusWeekChart(focusHistory, now, goalMinutes),
@@ -152,12 +154,25 @@ export function WeekView() {
   };
 
   const handleClearHistory = () => {
+    const clearedCount = focusHistory.length;
     clearHistory();
     setConfirmClear(false);
     toast({
       title: "Focus history cleared",
-      description: "Focus totals and the week chart start fresh.",
+      description: `${clearedCount === 1 ? "1 session" : `${clearedCount} sessions`} removed. Undo is open for a few seconds.`,
       tone: "success",
+      duration: 7000,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          undoClearHistory();
+          toast({
+            title: "Focus history restored",
+            description: `${clearedCount === 1 ? "1 session is" : `${clearedCount} sessions are`} back.`,
+            tone: "success",
+          });
+        },
+      },
     });
   };
 
@@ -352,33 +367,7 @@ export function WeekView() {
             )}
           </section>
 
-          {loops.length > 0 ? (
-            <section aria-labelledby="closed-this-week-title" className="rounded-3xl border border-line bg-surface/60 p-4 sm:p-5">
-              <div className="flex items-center justify-between gap-3">
-                <h2 id="closed-this-week-title" className="text-[11px] font-bold uppercase tracking-[0.17em] text-faint">
-                  Closed this week
-                </h2>
-                <span className="text-[11px] font-semibold text-faint">{loops.length} {loops.length === 1 ? "loop" : "loops"}</span>
-              </div>
-              <ul className="mt-3 space-y-1">
-                {loops.slice(0, 6).map((item) => (
-                  <li key={item.id} className="flex items-center gap-3 py-2">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent/10 text-accent">
-                      <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink/90">{item.title}</span>
-                    <span className="shrink-0 text-[11px] text-faint">
-                      {item.completedAt ? new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(new Date(item.completedAt)) : ""}
-                      {item.category === "Food" && (item.estimatedValue ?? item.amount) ? ` · ${formatMoney(item.estimatedValue ?? item.amount ?? 0)}` : ""}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              {loops.length > 6 ? (
-                <p className="mt-1 pl-10 text-[11px] text-faint">+ {loops.length - 6} more closed</p>
-              ) : null}
-            </section>
-          ) : null}
+          <WeekReviewPanel items={items} now={now} />
         </div>
 
         <aside className="min-w-0 space-y-4">
@@ -427,6 +416,21 @@ export function WeekView() {
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent/12 text-accent">
                 <TimerReset className="h-4 w-4" strokeWidth={2} />
               </span>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-2" aria-label="Focus streaks">
+              <div className="rounded-2xl border border-line bg-canvas/35 px-3 py-2.5">
+                <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-faint">Current streak</p>
+                <p className="mt-1 font-display text-xl font-semibold leading-none tracking-[-0.02em] text-ink">
+                  {streaks.current} {streaks.current === 1 ? "day" : "days"}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-line bg-canvas/35 px-3 py-2.5">
+                <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-faint">Longest streak</p>
+                <p className="mt-1 font-display text-xl font-semibold leading-none tracking-[-0.02em] text-ink">
+                  {streaks.longest} {streaks.longest === 1 ? "day" : "days"}
+                </p>
+              </div>
             </div>
 
             <div className="mt-4">
@@ -645,7 +649,7 @@ export function WeekView() {
         open={confirmClear}
         onClose={() => setConfirmClear(false)}
         title="Clear focus history?"
-        description={`This removes ${focusHistory.length === 1 ? "1 finished focus session" : `${focusHistory.length} finished focus sessions`} from this device. Focus totals and the week chart start from zero. This cannot be undone.`}
+        description={`This removes ${focusHistory.length === 1 ? "1 finished focus session" : `${focusHistory.length} finished focus sessions`} from this device. Focus totals and the week chart start from zero. You can undo this for a few seconds after clearing.`}
         footer={
           <>
             <Button variant="ghost" onClick={() => setConfirmClear(false)}>
