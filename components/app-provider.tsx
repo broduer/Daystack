@@ -1,0 +1,439 @@
+"use client";
+
+import * as React from "react";
+import type { Item, ItemDraft, ItemSource } from "@/lib/types";
+import {
+  STORAGE_KEY,
+  emptyReset,
+  parsePersisted,
+  serializeBackup,
+  serializePersisted,
+  type PersistedState,
+  type ResetState,
+} from "@/lib/storage";
+import { addDays, endOfDay, parseIso, startOfDay, weekKey } from "@/lib/dates";
+import { addRepeatCycle, nextRepeatDate } from "@/lib/repeat";
+import { normalizeDrafts } from "@/lib/parser";
+import { createSeedItems } from "@/lib/seed";
+import { notifyConnectorEvent } from "@/lib/connectors";
+import { uid } from "@/lib/utils";
+
+export interface CompleteResult {
+  title: string;
+  spawnedId: string | null;
+  nextDate: string | null;
+}
+
+export interface SplitResult {
+  firstStepId: string;
+  previousEffort: number;
+}
+
+interface AppContextValue {
+  items: Item[];
+  reset: ResetState;
+  hydrated: boolean;
+  addItems: (drafts: ItemDraft[], source: ItemSource) => Item[];
+  completeItem: (id: string) => CompleteResult | null;
+  undoComplete: (id: string, spawnedId: string | null) => void;
+  snoozeItem: (id: string) => string | null;
+  wakeItem: (id: string) => void;
+  splitItem: (id: string) => SplitResult | null;
+  undoSplit: (originalId: string, firstStepId: string, previousEffort: number) => void;
+  adjustQuantity: (id: string, delta: number) => void;
+  toggleResetStep: (stepId: string) => void;
+  loadDemo: () => number;
+  resetAll: () => void;
+  exportBackup: () => string;
+  importBackup: (raw: string) => number | null;
+}
+
+const AppContext = React.createContext<AppContextValue | null>(null);
+
+export function useApp(): AppContextValue {
+  const context = React.useContext(AppContext);
+  if (!context) throw new Error("useApp must be used inside AppProvider");
+  return context;
+}
+
+function initialState(): PersistedState {
+  return { items: [], reset: emptyReset(new Date()) };
+}
+
+function buildItemFromDraft(draft: ItemDraft, source: ItemSource, createdAt: string): Item {
+  return {
+    ...draft,
+    id: uid(),
+    status: "open",
+    source,
+    createdAt,
+    completedAt: null,
+    snoozedUntil: null,
+    firstStepOf: null,
+  };
+}
+
+function createNextOccurrence(item: Item, now: Date): Item | null {
+  if (item.repeatCycle === "none") return null;
+  const cycle = item.repeatCycle;
+  let dueAt: string | null = null;
+  let expiresAt: string | null = null;
+
+  if (item.expiresAt) {
+    const base = parseIso(item.expiresAt) ?? now;
+    const anchor = base.getTime() > now.getTime() ? base : now;
+    expiresAt = endOfDay(addRepeatCycle(anchor, cycle)).toISOString();
+  }
+  if (item.dueAt) {
+    const base = parseIso(item.dueAt) ?? now;
+    let next = addRepeatCycle(base, cycle);
+    let guard = 0;
+    while (next.getTime() <= now.getTime() && guard < 500) {
+      next = addRepeatCycle(next, cycle);
+      guard += 1;
+    }
+    dueAt = next.toISOString();
+  }
+  if (!item.dueAt && !item.expiresAt) {
+    dueAt = endOfDay(addRepeatCycle(now, cycle)).toISOString();
+  }
+
+  return {
+    ...item,
+    id: uid(),
+    status: "open",
+    createdAt: now.toISOString(),
+    completedAt: null,
+    snoozedUntil: null,
+    firstStepOf: null,
+    dueAt,
+    expiresAt,
+  };
+}
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [state, setState] = React.useState<PersistedState>(initialState);
+  const [hydrated, setHydrated] = React.useState(false);
+  const stateRef = React.useRef<PersistedState>(state);
+
+  const commit = React.useCallback((next: PersistedState) => {
+    stateRef.current = next;
+    setState(next);
+  }, []);
+
+  // Load once from local storage after mount, so server and client HTML match.
+  React.useEffect(() => {
+    let loaded: PersistedState | null = null;
+    try {
+      loaded = parsePersisted(window.localStorage.getItem(STORAGE_KEY), new Date());
+    } catch {
+      loaded = null;
+    }
+    const next = loaded ?? initialState();
+    stateRef.current = next;
+    setState(next);
+    setHydrated(true);
+  }, []);
+
+  // Persist on every change after hydration.
+  React.useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, serializePersisted(state));
+    } catch (error) {
+      console.warn("[daystack] Could not save to local storage.", error);
+    }
+  }, [state, hydrated]);
+
+  // Keep multiple tabs in sync.
+  React.useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY || !event.newValue) return;
+      const parsed = parsePersisted(event.newValue, new Date());
+      if (parsed) commit(parsed);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [commit]);
+
+  // Wake snoozed items automatically.
+  React.useEffect(() => {
+    if (!hydrated) return;
+    const wake = () => {
+      const now = new Date();
+      const current = stateRef.current;
+      let changed = false;
+      const items = current.items.map((item) => {
+        if (item.status !== "snoozed") return item;
+        const until = parseIso(item.snoozedUntil);
+        if (!until || until.getTime() <= now.getTime()) {
+          changed = true;
+          return { ...item, status: "open" as const, snoozedUntil: null };
+        }
+        return item;
+      });
+      if (changed) commit({ ...current, items });
+    };
+    wake();
+    const timer = setInterval(wake, 30_000);
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wake);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", wake);
+    };
+  }, [hydrated, commit]);
+
+  // Reset the Sunday checklist when a new week starts while the app stays open.
+  React.useEffect(() => {
+    if (!hydrated) return;
+    const check = () => {
+      const current = stateRef.current;
+      const key = weekKey(new Date());
+      if (current.reset.weekKey !== key) {
+        commit({ ...current, reset: { weekKey: key, done: [] } });
+      }
+    };
+    const timer = setInterval(check, 60_000);
+    return () => clearInterval(timer);
+  }, [hydrated, commit]);
+
+  const addItems = React.useCallback(
+    (drafts: ItemDraft[], source: ItemSource): Item[] => {
+      const now = new Date();
+      const createdAt = now.toISOString();
+      const cleanDrafts = normalizeDrafts(drafts);
+      const created = cleanDrafts.map((draft) => buildItemFromDraft(draft, source, createdAt));
+      if (created.length === 0) return [];
+      const current = stateRef.current;
+      commit({ ...current, items: [...created, ...current.items] });
+      for (const item of created) notifyConnectorEvent("item.created", item, now);
+      return created;
+    },
+    [commit],
+  );
+
+  const completeItem = React.useCallback(
+    (id: string): CompleteResult | null => {
+      const current = stateRef.current;
+      const target = current.items.find((item) => item.id === id);
+      if (!target || target.status === "done") return null;
+      const now = new Date();
+      const completed: Item = {
+        ...target,
+        status: "done",
+        completedAt: now.toISOString(),
+        snoozedUntil: null,
+      };
+      const next = createNextOccurrence(target, now);
+      const items = current.items.map((item) => (item.id === id ? completed : item));
+      if (next) items.push(next);
+      commit({ ...current, items });
+      notifyConnectorEvent("item.completed", completed, now);
+      return {
+        title: target.title,
+        spawnedId: next?.id ?? null,
+        nextDate: next?.dueAt ?? next?.expiresAt ?? null,
+      };
+    },
+    [commit],
+  );
+
+  const undoComplete = React.useCallback(
+    (id: string, spawnedId: string | null) => {
+      const current = stateRef.current;
+      const items = current.items
+        .filter((item) => !(spawnedId && item.id === spawnedId))
+        .map((item) =>
+          item.id === id && item.status === "done"
+            ? { ...item, status: "open" as const, completedAt: null }
+            : item,
+        );
+      commit({ ...current, items });
+    },
+    [commit],
+  );
+
+  const snoozeItem = React.useCallback(
+    (id: string): string | null => {
+      const current = stateRef.current;
+      const target = current.items.find((item) => item.id === id);
+      if (!target || target.status === "done") return null;
+      const now = new Date();
+      const until = addDays(startOfDay(now), 1);
+      until.setHours(8, 0, 0, 0);
+      const items = current.items.map((item) =>
+        item.id === id
+          ? { ...item, status: "snoozed" as const, snoozedUntil: until.toISOString() }
+          : item,
+      );
+      commit({ ...current, items });
+      notifyConnectorEvent("item.snoozed", { ...target, status: "snoozed", snoozedUntil: until.toISOString() }, now);
+      return until.toISOString();
+    },
+    [commit],
+  );
+
+  const wakeItem = React.useCallback(
+    (id: string) => {
+      const current = stateRef.current;
+      const items = current.items.map((item) =>
+        item.id === id && item.status === "snoozed"
+          ? { ...item, status: "open" as const, snoozedUntil: null }
+          : item,
+      );
+      commit({ ...current, items });
+    },
+    [commit],
+  );
+
+  const splitItem = React.useCallback(
+    (id: string): SplitResult | null => {
+      const current = stateRef.current;
+      const target = current.items.find((item) => item.id === id);
+      if (!target || target.status === "done" || target.effortMins <= 2) return null;
+      const now = new Date();
+      const previousEffort = target.effortMins;
+      const reducedEffort = Math.max(2, previousEffort - 2);
+      const firstStep: Item = {
+        id: uid(),
+        title: `Start: ${target.title}`.slice(0, 100),
+        category: target.category,
+        nextAction: "Open it and do just the first 2 minutes.",
+        dueAt: endOfDay(now).toISOString(),
+        expiresAt: null,
+        amount: null,
+        effortMins: 2,
+        locationHint: target.locationHint,
+        repeatCycle: "none",
+        quantity: 1,
+        status: "open",
+        source: target.source,
+        confidence: 1,
+        createdAt: now.toISOString(),
+        completedAt: null,
+        snoozedUntil: null,
+        unit: null,
+        lowStockThreshold: null,
+        estimatedValue: null,
+        firstStepOf: target.id,
+      };
+      const items = current.items.map((item) =>
+        item.id === id ? { ...item, effortMins: reducedEffort } : item,
+      );
+      items.push(firstStep);
+      commit({ ...current, items });
+      return { firstStepId: firstStep.id, previousEffort };
+    },
+    [commit],
+  );
+
+  const undoSplit = React.useCallback(
+    (originalId: string, firstStepId: string, previousEffort: number) => {
+      const current = stateRef.current;
+      const items = current.items
+        .filter((item) => item.id !== firstStepId)
+        .map((item) => (item.id === originalId ? { ...item, effortMins: previousEffort } : item));
+      commit({ ...current, items });
+    },
+    [commit],
+  );
+
+  const adjustQuantity = React.useCallback(
+    (id: string, delta: number) => {
+      const current = stateRef.current;
+      const items = current.items.map((item) =>
+        item.id === id
+          ? { ...item, quantity: Math.min(999, Math.max(0, Math.round((item.quantity + delta) * 100) / 100)) }
+          : item,
+      );
+      commit({ ...current, items });
+    },
+    [commit],
+  );
+
+  const toggleResetStep = React.useCallback(
+    (stepId: string) => {
+      const current = stateRef.current;
+      const key = weekKey(new Date());
+      const base = current.reset.weekKey === key ? current.reset.done : [];
+      const done = base.includes(stepId) ? base.filter((entry) => entry !== stepId) : [...base, stepId];
+      commit({ ...current, reset: { weekKey: key, done } });
+    },
+    [commit],
+  );
+
+  const loadDemo = React.useCallback((): number => {
+    const now = new Date();
+    const items = createSeedItems(now);
+    commit({ items, reset: emptyReset(now) });
+    return items.length;
+  }, [commit]);
+
+  const resetAll = React.useCallback(() => {
+    const now = new Date();
+    commit({ items: [], reset: emptyReset(now) });
+  }, [commit]);
+
+  const exportBackup = React.useCallback((): string => {
+    const now = new Date();
+    const current = stateRef.current;
+    const reset = current.reset.weekKey === weekKey(now) ? current.reset : emptyReset(now);
+    return serializeBackup({ items: current.items, reset }, now);
+  }, []);
+
+  const importBackup = React.useCallback(
+    (raw: string): number | null => {
+      const parsed = parsePersisted(raw, new Date());
+      if (!parsed) return null;
+      commit(parsed);
+      return parsed.items.length;
+    },
+    [commit],
+  );
+
+  const value = React.useMemo<AppContextValue>(
+    () => ({
+      items: state.items,
+      reset: state.reset,
+      hydrated,
+      addItems,
+      completeItem,
+      undoComplete,
+      snoozeItem,
+      wakeItem,
+      splitItem,
+      undoSplit,
+      adjustQuantity,
+      toggleResetStep,
+      loadDemo,
+      resetAll,
+      exportBackup,
+      importBackup,
+    }),
+    [
+      state.items,
+      state.reset,
+      hydrated,
+      addItems,
+      completeItem,
+      undoComplete,
+      snoozeItem,
+      wakeItem,
+      splitItem,
+      undoSplit,
+      adjustQuantity,
+      toggleResetStep,
+      loadDemo,
+      resetAll,
+      exportBackup,
+      importBackup,
+    ],
+  );
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+// Re-exported for tests and views that need the same repeat math.
+export { nextRepeatDate };
