@@ -4,7 +4,7 @@
 
 Daystack is an everyday life autopilot. Life admin hides in receipts, screenshots, bills, fridge shelves, and your head. Dump it as text, a photo, or a voice note, and Daystack turns the mess into a calm stack for today, sorted by what is urgent, expiring, quick to finish, or worth money.
 
-It is a mobile-first Next.js PWA that runs with zero setup. Data stays in `localStorage`, there is no account, and Demo Mode fills the app in one tap. An iOS Capacitor stub lives in [`ios/`](ios/README.md) for the move to FreeMilk Mac/iOS builds.
+It is a mobile-first Next.js PWA that runs with zero setup. Data stays in `localStorage`, there is no account, and Demo Mode fills the app in one tap. Share a note or photo straight into Dump from the system share sheet, paste a screenshot with Ctrl/Cmd+V, focus with an "I have 15 minutes" plan and timer, and download `.ics` calendar files for a card, a day, or the week. An iOS Capacitor stub lives in [`ios/`](ios/README.md) for the move to FreeMilk Mac/iOS builds.
 
 ## Core loop
 
@@ -20,12 +20,44 @@ It is a mobile-first Next.js PWA that runs with zero setup. Data stays in `local
 
 | Screen | What it does |
 | --- | --- |
-| **Today** | Card stack with Do Now, Today, and This Week groups. Each card shows category, next action, effort, due/expiry countdown, amount, a plain reason it sits there, and Done / Snooze / Split actions. Stats for loops closed, food saved, and due this month. Overdue and tomorrow items roll into Do Now; items more than 7 days out wait under Later; snoozed cards wait under Snoozed. |
-| **Dump** | Text box, image upload with preview, voice note when supported, and four tappable examples: grocery receipt, electric bill, furnace filter errand, car registration renewal. Shows a review step with editable cards before saving. |
+| **Today** | Card stack with Do Now, Today, and This Week groups. Each card shows category, next action, effort, due/expiry countdown, amount, a plain reason it sits there, and Done / Snooze / Split actions. Each active card with a due or expiry date also has **Export .ics**. A Focus plan panel lets the user pick 5, 15, 30, or 60 minutes, lists only active cards whose effort fits, and starts one card with a countdown timer, Pause, Done, and Snooze. Stats for loops closed, food saved, and due this month. Overdue and tomorrow items roll into Do Now; items more than 7 days out wait under Later; snoozed cards wait under Snoozed. |
+| **Dump** | Text box, image upload with preview, voice note when supported, and four tappable examples: grocery receipt, electric bill, furnace filter errand, car registration renewal. Paste a screenshot or receipt photo with Ctrl/Cmd+V to send it straight to review. Shared notes and photos from the system share sheet land in review too, offline with no server. Shows a review step with editable cards before saving. |
 | **Pantry** | Food inventory sorted by expiry with color states (expired, today, soon, fresh), quantity steppers, low-stock flags, Use soon list, a meal idea built from expiring food with "Another idea", and an auto shopping list with copy button. Items at quantity 0 show as Out of stock and stay on the shopping list, but drop out of in-stock counts, Use soon, and meal ideas. Add items by hand. |
 | **Vault** | Bills and renewals sorted by due date with amount, countdown, repeat cycle, total due this month, overdue total, next item, and a Recently closed list with Undo. Add a bill or send one from Dump. |
-| **Week** | 7-day strip defaulting to today, agenda per day with Mark done (done and still-snoozed cards stay hidden), loops closed this week, estimated food saved from waste, a persistent Sunday Reset checklist that resets each Monday, a Helpers card for calendar/files/notifications connectors, and a Backup card to export or restore a JSON copy. |
+| **Week** | 7-day strip defaulting to today, agenda per day with Mark done (done and still-snoozed cards stay hidden), **Export day .ics** in the agenda header, **Export week .ics** in the page header, loops closed this week, estimated food saved from waste, a persistent Sunday Reset checklist that resets each Monday, a Helpers card for calendar/files/notifications connectors, and a Backup card to export or restore a JSON copy. |
 | **Demo Mode** | One click loads realistic seed data relative to the current date: milk expiring tomorrow, eggs in 3 days, chicken today, electric bill due Friday, car registration next Tuesday, furnace filter, landlord reply, water plants, and 3 completed items from earlier this week. |
+
+## Capture from the share sheet and paste
+
+- **Share target:** `public/manifest.json` registers a POST `share_target` at `/share-target` with `title`, `text`, `url`, and an `image` file field (PNG, JPEG, WebP, GIF, HEIC, HEIF). Share a note or photo from an installed PWA share sheet.
+- **Offline and with no server:** `public/sw.js` intercepts `POST /share-target`, validates the shared image (type and a 6 MB limit), writes text and image payloads to Cache Storage (`daystack-share-v1`), and redirects to `/dump?shared=1`. Dump reads and clears that payload on mount, then runs the built-in parser offline when needed. Text shares from plain links (`/dump?shareText=...`, with optional `shareTitle` and `shareUrl`) also work without the service worker.
+- **Server fallback:** `app/share-target/route.ts` handles online shares before the service worker controls the page. Text shares redirect to `/dump?shareTitle=...&shareText=...&shareUrl=...`. A photo share in that state shows a clear message to install the app for offline photo sharing or paste the screenshot instead.
+- **Paste:** paste an image into the Dump text box with Ctrl/Cmd+V. Clipboard image files are validated, decoded, attached, and sent straight to review. Broken images, wrong file types, empty files, and photos over 6 MB are rejected with a clear toast and nothing is attached.
+- **Tests:** `tests/share.test.ts` (10 tests) covers the share payload text and query helpers, clipboard image selection, valid paste attachment, broken image cases (bad data URL, decode failure, read failure, empty, wrong type, too large), and Cache Storage payload save, read, clear, and error handling.
+
+## Focus plan: "I have 15 minutes"
+
+The Today screen has a Focus plan panel. Pick 5, 15, 30, or 60 minutes; the panel then lists only active cards whose estimated effort is at or under that window, in stack priority order. It shows how many cards fit and how many need more time, and it never shows cards that do not fit.
+
+Press **Start focus** to get one card at a time with a countdown timer, **Pause / Resume**, **Done**, and **Snooze**:
+
+- **Done** closes the card with the usual Undo toast (repeats schedule the next occurrence) and moves to the next fitting card with a fresh timer.
+- **Snooze** sends the card to tomorrow 8:00 AM with Undo and moves to the next fitting card.
+- **Timer done:** at 00:00 the timer shows **Time is up.** with **Restart timer**, while Done and Snooze stay available. When no fitting cards remain, the panel shows **Window cleared.**
+- The plan uses the same active-card rules as the stack: done cards and still-snoozed cards are excluded, and snoozed cards that have woken up count again. The timer runs in the page; a reload resets it.
+
+**Tests:** `tests/focus.test.ts` (14 tests) covers the time filter (effort budget, priority order, done and snoozed exclusions, empty plans), the timer done path (countdown, zero clamp, pause, progress, clock format, next-card advance and wrap), and the snooze path (card drops out, next card selected, woke cards return, no next card when the last one is snoozed).
+
+## Calendar export (.ics)
+
+Every calendar download is generated on the device. There is no server call and no calendar permission prompt: tap once, get an `.ics` file, and open it in Apple Calendar, Google Calendar, Outlook, or any RFC 5545 app.
+
+- **Card:** each active card on Today with a due or expiry date has **Export .ics** in its action row next to Split. The file includes a `Due: <title>` all-day event for the due date and an `Expires: <title>` event for the expiry date; a card with both gets both events. The button is disabled when the card has no date.
+- **Day:** on **Week**, the selected day's agenda header has **Export day .ics**. It includes active cards with a due date or expiry on that calendar day (matching events only, not overdue cards rolled in from earlier days). Done, snoozed, and dateless cards are left out.
+- **Whole week:** **Export week .ics** in the Week page header exports all active due dates and expiries in the Monday–Sunday week containing today, including both events when a card's due date and expiry fall in that week. Next week's cards are left out.
+- **File format:** all-day `VEVENT`s with `DTSTART;VALUE=DATE` and an exclusive next-day `DTEND`, stable `UID`s (`daystack-<id>-due|expires@daystack.local`), `DTSTAMP` from the export time, `SUMMARY`, `DESCRIPTION` (next step, category, effort, amount, location), `CATEGORIES`, and `TRANSP:TRANSPARENT`. Text is escaped and lines fold at 75 octets; the file uses CRLF line endings.
+- **File names:** `daystack-card-<title-slug>.ics`, `daystack-day-YYYY-MM-DD.ics`, and `daystack-week-YYYY-MM-DD.ics` (the Monday of the week).
+- **Tests:** `tests/ics.test.ts` (17 tests) checks the file contents for all three scopes: card files with due and expiry events (including a month-boundary `DTEND`), day files that pick only that day's events and hide done, snoozed, and dateless cards, week files for Monday–Sunday including Sunday anchors and next-week exclusion, plus escaping, UTF-8 line folding at 75 octets, CRLF endings, stable UIDs, and deterministic output.
 
 ## Screenshots
 
@@ -84,7 +116,7 @@ Open [http://localhost:3000](http://localhost:3000). No environment variables ar
 | `npm run test` | Run the Vitest suites. |
 | `npm run check` | Typecheck and tests together. |
 | `npm run smoke:ai` | Run the live AI parser smoke test against a running server with an AI key. Use `-- --require-ai` in CI. See [Live AI parser smoke test](#live-ai-parser-smoke-test). |
-| `npm run build:mobile` | Static export into `out/` for Capacitor. Temporarily moves `app/api` and its test aside, then restores them. Sets `NEXT_PUBLIC_STATIC_BUILD=1`. |
+| `npm run build:mobile` | Static export into `out/` for Capacitor. Temporarily moves `app/api`, `app/share-target`, and `tests/api.test.ts` aside, then restores them. Sets `NEXT_PUBLIC_STATIC_BUILD=1`. |
 | `npm run ios:sync` | `build:mobile` then `cap sync ios` (rebuilds web assets and copies them into `ios/App/App/public`). |
 | `npm run ios:open` | Open the Xcode project (`ios/App/App.xcodeproj`). macOS only. |
 | `node scripts/generate-assets.mjs` | Regenerate PWA icons, favicon, demo receipt, and iOS app icon + splash images. |
@@ -176,6 +208,7 @@ To check the full live path without a real provider key, start any local OpenAI-
 ## Local data and privacy
 
 - All cards and checklist state live in `localStorage` key `daystack:v1` on this device. There are no accounts, cookies, analytics, or telemetry.
+- Shared text and photos wait in Cache Storage (`daystack-share-v1`) only until Dump reads them, then they are removed. Calendar `.ics` files are generated in the browser and saved through the browser download flow.
 - **Backup and restore:** **Export backup** (in the Week Backup card and the desktop sidebar) downloads `daystack-backup-YYYY-MM-DD.json`, a readable copy of your cards and current checklist. **Restore** checks the file with the same Zod schema as storage, rejects files larger than 5 MB, duplicate card IDs, or an invalid shape, and asks for confirmation before replacing local data. Backups stay on your device unless you move the file.
 - Clearing browser/site data wipes the stack. Export a backup first, or use **Clear** in the desktop sidebar for an explicit reset.
 - Loading Demo Mode opens a confirmation dialog first when data already exists, because it replaces current cards.
@@ -193,11 +226,17 @@ To check the full live path without a real provider key, start any local OpenAI-
 
 ## PWA and desktop install
 
-- `public/manifest.json` (linked as `/manifest.json`) sets `display: standalone`, dark theme/background colors, four app shortcuts, and 192/512/maskable icons.
-- `public/sw.js` registers in production builds only. On install it precaches every screen shell (`/`, `/dump`, `/pantry`, `/vault`, `/week`, with and without trailing slashes) as clean non-redirected responses, and follows the static JS, CSS, and font links those shells need into the same cache. Navigations use network-first with a cached-shell fallback; static assets are cache-first; `/api/*` is never cached. In a production static build, the worker activated and all five routes opened offline with hydrated content, including `/pantry` without a trailing slash.
+- `public/manifest.json` (linked as `/manifest.json`) sets `display: standalone`, dark theme/background colors, four app shortcuts, a POST `share_target` at `/share-target`, and 192/512/maskable icons.
+- `public/sw.js` registers in production builds only (cache `daystack-shell-v4`). On install it precaches every screen shell (`/`, `/dump`, `/pantry`, `/vault`, `/week`, with and without trailing slashes) as clean non-redirected responses, and follows the static JS, CSS, and font links those shells need into the same cache. Navigations use network-first with a cached-shell fallback; static assets are cache-first; `/api/*` is never cached. It also intercepts `POST /share-target`, stores text and photo shares in the separate `daystack-share-v1` cache, and redirects to `/dump?shared=1` so shares work offline. In a production static build, the worker activated and all five routes opened offline with hydrated content, including `/pantry` without a trailing slash. On the live Freebuff Sites deployment, `daystack-shell-v4` controlled the page, `/dump` loaded offline from a cached shell, and both text and photo shares went from the share target to review while the browser was offline.
 - `public/icons/` holds generated PNGs, an SVG mark, and the Apple touch icon. `app/layout.tsx` sets theme color, viewport fit, and iOS web app metadata.
 - **Install:** use the download icon in the top bar (or **Install app** in the desktop sidebar). Chrome/Edge get the native install prompt when available; iOS Safari and Mac Safari get step-by-step "Add to Home Screen" / "Add to Dock" instructions.
 - **Desktop:** Daystack installs as a standalone PWA window. There is no separate Electron wrapper.
+
+## Production deployment on Freebuff Sites
+
+Production runs at [https://daystack-jypr1k.freebuff.site](https://daystack-jypr1k.freebuff.site) as a Next.js OpenNext worker on Freebuff Sites (not the static export). `scripts/prepare-open-next.mjs` runs after `next build` to normalize Turbopack RSC client-reference manifests and stub the standalone middleware config lookup that `@opennextjs/cloudflare` 1.20.12 needs with Next 16.5.3. Deployment config lives in `freebuff.open-next.config.ts`, `freebuff.wrangler.jsonc`, and `.daystack-site.json`. No AI key is set on the deployment, so `/api/parse` returns the built-in parser fallback with a clear notice.
+
+Verified live: all five screens return 200 with the correct titles and navigation; a hard refresh on the `/dump/` deep link stays on Dump with examples; `/manifest.json` includes the share target; `daystack-shell-v4` controls the page and serves `/dump` offline; `/api/parse` text and sample-image requests fall back to the built-in parser cleanly; and the share, paste, focus plan, and calendar export flows work.
 
 ## iOS stub (FreeMilk handoff)
 
@@ -230,13 +269,13 @@ Seed dates are generated relative to the day you load them, so demo cards always
 ## Tests and verification
 
 - `npx tsc --noEmit` and `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` pass.
-- `npx vitest run` passes **99 tests** in 5 suites: parser patterns, examples, word-boundary and compound-line regressions, stack scoring, dates/repeats, pantry/vault/week logic (including zero-stock and snoozed-week regressions), storage and backup validation, the API route (no-key fallback, validation, strict schema AI call, retry, failure fallback, rate limit, CORS), client timezone fallbacks, the connector adapter (local mocks, bridge timeouts, malformed payloads, injected bridge), and the live AI smoke script (arguments, pass, skip, `--require-ai`, fallback, bad cards, wrong amounts or expiry, missing facts, photo mismatch and fallback, empty or non-JSON responses, timeouts, HTTP and network errors, env-file loading, CLI exit codes).
+- `npx vitest run` passes **140 tests** in 8 suites: parser patterns, examples, word-boundary and compound-line regressions, stack scoring, dates/repeats, pantry/vault/week logic (including zero-stock and snoozed-week regressions), storage and backup validation, the API route (no-key fallback, validation, strict schema AI call, retry, failure fallback, rate limit, CORS), client timezone fallbacks, the connector adapter (local mocks, bridge timeouts, malformed payloads, injected bridge), the live AI smoke script (arguments, pass, skip, `--require-ai`, fallback, bad cards, wrong amounts or expiry, missing facts, photo mismatch and fallback, empty or non-JSON responses, timeouts, HTTP and network errors, env-file loading, CLI exit codes), the share target and paste helpers (`tests/share.test.ts`, 10 tests), the 15-minute focus plan and timer (`tests/focus.test.ts`, 14 tests), and `.ics` calendar export (`tests/ics.test.ts`, 17 tests).
 - `npm run smoke:ai` was checked against the local dev server with no key (prints `SKIP`, exit 0; `-- --require-ai` exits 1) and against a local OpenAI-compatible stub with a test key: the text and photo checks both passed with exit 0, and with the stub stopped the script reported the server fallback and exited 1. No real external AI provider was called.
 - `npm run smoke:ai -- --help` prints usage, options, and exit codes without contacting a server.
 - `npx next build` passes with static routes and the dynamic `/api/parse` route.
-- `npm run build:mobile` passes and writes static HTML, JS, `sw.js`, `manifest.json`, icons, and the demo receipt to `out/`, then restores `app/api` and its test.
-- Production PWA check: the static build was served locally and opened in Chromium. Service worker `daystack-shell-v3` activated, controlled the page, and cached 43 assets (all screen shells, 16 JS chunks, CSS, fonts, icons, manifest). With the network switched off, `/dump/`, `/pantry/`, `/vault/`, `/week/`, `/`, and `/pantry` each loaded the right screen with hydrated content, and the Week Backup card was visible offline.
-- Browser checks with Playwright covered: Demo Mode one-click and confirm reload, Dump examples, typed text with keyboard shortcut, image upload preview/parse/edit/remove/save, Pantry quantity/low-stock/used/undo/add item/copy list/meal idea, Vault add/paid/next occurrence/Undo/total, Week default-today/day selection/agenda done/checklist persistence, Today Done/Snooze/Split/Undo and reload persistence, connector Helpers in local and injected-bridge modes, backup export download, restore confirm/cancel/invalid-file handling, shared Undo toasts on Today, Vault, Pantry, and Week, and no horizontal overflow at 390, 768, 1024, 1280, and 1440 px.
+- `npm run build:mobile` passes and writes static HTML, JS, `sw.js`, `manifest.json`, icons, and the demo receipt to `out/`, then restores `app/api`, `app/share-target`, and `tests/api.test.ts`.
+- Production PWA check: the static build was served locally and opened in Chromium. Service worker `daystack-shell-v3` activated, controlled the page, and cached 43 assets (all screen shells, 16 JS chunks, CSS, fonts, icons, manifest). With the network switched off, `/dump/`, `/pantry/`, `/vault/`, `/week/`, `/`, and `/pantry` each loaded the right screen with hydrated content, and the Week Backup card was visible offline. The current worker is `daystack-shell-v4`, which adds the share target handler; on the live Freebuff Sites deployment it controlled the page, served `/dump` offline, and delivered offline text and photo shares to review.
+- Live production checks on Freebuff Sites covered: HTTP 200 and correct titles/navigation on all five screens, hard refresh on `/dump/`, manifest share target, service worker `daystack-shell-v4`, `/api/parse` text and sample-image fallback with notices, text and image share target payloads online and offline, paste-image review, broken-image rejection, focus plan time filters, pause/resume, Done and Snooze advancing to the next card, and `.ics` downloads for card, day, and week scopes. Browser checks with Playwright covered: Demo Mode one-click and confirm reload, Dump examples, typed text with keyboard shortcut, image upload preview/parse/edit/remove/save, Pantry quantity/low-stock/used/undo/add item/copy list/meal idea, Vault add/paid/next occurrence/Undo/total, Week default-today/day selection/agenda done/checklist persistence, Today Done/Snooze/Split/Undo and reload persistence, connector Helpers in local and injected-bridge modes, backup export download, restore confirm/cancel/invalid-file handling, shared Undo toasts on Today, Vault, Pantry, and Week, and no horizontal overflow at 390, 768, 1024, 1280, and 1440 px.
 
 ## Remaining issues and honest limits
 
@@ -247,19 +286,22 @@ Seed dates are generated relative to the day you load them, so demo cards always
 - **Convio MCP is adapter-ready, not connected:** local mocks run by default; no real calendar, file, or push-notification sync happens yet.
 - **Local-only storage:** no accounts, cloud sync, or automatic multi-device sync. Use Export backup and Restore to move data by hand. Clearing site/app data removes the stack. Native iOS storage is separate from the browser copy.
 - **Simple time rules:** due dates default to 11:59:59 PM local time, snooze always wakes tomorrow at 8:00 AM local, the week and Sunday Reset start on Monday, and the app assumes one device timezone. Sunday Reset is a manual checklist; it is not auto-completed.
-- **PWA install is browser-dependent:** service worker activation and offline deep-link navigation of all five screens were verified on a production static build. The native install prompt and a real home-screen launch were not exercised here; the instructions modal covers unsupported install prompts. Next.js client-side data requests are not cached, so switching pages while offline can need a reload on some hosts.
+- **Share target needs the service worker for photos:** text shares work through `/share-target` online or `/dump?shareText=...` from the cached shell offline. A photo shared before the service worker controls the page falls back to a message asking the user to install the app or paste the screenshot. The share target accepts one image field and images up to 6 MB.
+- **Focus timer is in-page:** a refresh or closing the tab resets the active timer, and the timer does not send background notifications. It pauses when the page is paused and resumes from the remaining seconds.
+- **Calendar export has no alarms:** `.ics` files contain all-day events without `VALARM` reminders. Duplicate handling and time-zone display depend on the calendar app that imports the file.
+- **PWA install is browser-dependent:** service worker activation and offline deep-link navigation of all five screens were verified on production builds, including the live Freebuff Sites deployment. The native install prompt and a real home-screen launch were not exercised here; the instructions modal covers unsupported install prompts. Next.js client-side data requests are not cached, so switching pages while offline can need a reload on some hosts.
 - **AI output is best-effort:** strict schema and Zod validation reject bad shapes, but dates and item splits from a real model should still be glanced at in the review step (which is why the review step exists).
 
 ## Project structure
 
 ```
-app/                 Next.js App Router pages (/, /dump, /pantry, /vault, /week) + api/parse route
-components/          Screen views, cards, app shell, providers, ui primitives, connector helpers
-lib/                 Parser, AI parse, connectors, dates, repeats, stack, pantry, vault, week, seed, storage
+app/                 Next.js App Router pages (/, /dump, /pantry, /vault, /week) + api/parse and share-target routes
+components/          Screen views, cards, focus planner, calendar export button, app shell, providers, ui primitives, connector helpers
+lib/                 Parser, AI parse, connectors, dates, repeats, stack, pantry, vault, week, seed, storage, share, focus, ics
 public/              Manifest, service worker, icons, demo receipt image/SVG, favicon
 ios/                 Capacitor 9 Xcode stub + handoff README
-scripts/             Asset generator, static mobile export script, live AI smoke test
-tests/               Vitest suites (parser, logic, API/storage, connectors, smoke script)
+scripts/             Asset generator, static mobile export script, live AI smoke test, OpenNext postbuild patch
+tests/               Vitest suites (parser, logic, API/storage, connectors, smoke script, share, focus, ics)
 screenshots/         Mobile and desktop screenshots used in this README
 ```
 
