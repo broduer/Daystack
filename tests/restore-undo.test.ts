@@ -333,6 +333,7 @@ describe("restore Undo", () => {
       cardComplete: null,
       cardSplit: null,
       pantryAdd: null,
+      bulkCards: null,
       shoppingTrip: null,
     };
     const record = createRestoreUndoRecord(makeState(), makeSections(), NOW, kept);
@@ -360,6 +361,7 @@ describe("restore Undo", () => {
       cardComplete: null,
       cardSplit: null,
       pantryAdd: null,
+      bulkCards: null,
       shoppingTrip: null,
     });
   });

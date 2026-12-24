@@ -9,6 +9,7 @@ const KEPT_KEYS = {
   cardComplete: "daystack:card-complete-undo:v1",
   cardSplit: "daystack:card-split-undo:v1",
   pantryAdd: "daystack:pantry-add-undo:v1",
+  bulkCards: "daystack:bulk-card-undo:v1",
 };
 
 function makeItem(overrides: SeedItem = {}): SeedItem {
@@ -317,26 +318,18 @@ test("Recovery card clears one kept copy and hides an expired copy after reload"
   await expect(page.getByText("Card edit to “Live expire”")).toHaveCount(0);
 });
 
-test("Search bulk close keeps its multi-card toast Undo and does not write a partial kept complete copy", async ({
+test("bulk close and snooze keep one multi-card Undo for the toast, reload, and Recovery", async ({
   page,
 }) => {
   await seed(page, [
     makeItem({ id: "bulk-a", title: "Bulk A" }),
     makeItem({ id: "bulk-b", title: "Bulk B" }),
+    makeItem({ id: "bulk-c", title: "Bulk C" }),
+    makeItem({ id: "bulk-d", title: "Bulk D" }),
   ]);
   await page.goto("/search");
-  await waitForTitles(page, ["Bulk A", "Bulk B"]);
+  await waitForTitles(page, ["Bulk A", "Bulk B", "Bulk C", "Bulk D"]);
 
-  await page.getByRole("button", { name: "Select cards" }).click();
-  await page.getByRole("checkbox", { name: "Select Bulk A" }).click();
-  await page.getByRole("checkbox", { name: "Select Bulk B" }).click();
-  await page
-    .getByRole("toolbar", { name: "Bulk actions" })
-    .getByRole("button", { name: "Close", exact: true })
-    .click();
-  await expect(page.getByText("Closed 2 cards")).toBeVisible();
-  expect(await storedKey(page, KEPT_KEYS.cardComplete)).toBeNull();
-  await expect(page.getByText(/Completed “Bulk/)).toHaveCount(0);
   const readStatuses = () =>
     page.evaluate((storageKey) => {
       const raw = window.localStorage.getItem(storageKey);
@@ -345,29 +338,188 @@ test("Search bulk close keeps its multi-card toast Undo and does not write a par
         .map((item) => `${item.id}:${item.status}`)
         .sort();
     }, STORAGE_KEY);
-  expect(await readStatuses()).toEqual(["bulk-a:done", "bulk-b:done"]);
+  const readBulk = () =>
+    page.evaluate((storageKey) => {
+      const raw = window.localStorage.getItem(storageKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as {
+        title: string;
+        payload: { kind: string; entries: unknown[] };
+      };
+      return {
+        title: parsed.title,
+        kind: parsed.payload.kind,
+        count: parsed.payload.entries.length,
+      };
+    }, KEPT_KEYS.bulkCards);
 
-  // The bulk toast Undo still reopens both cards.
+  const pickForBulk = async (titles: string[], action: "Close" | "Snooze") => {
+    const selectButton = page.getByRole("button", { name: "Select cards" });
+    if (await selectButton.isVisible().catch(() => false)) {
+      await selectButton.click();
+    }
+    for (const title of titles) {
+      await page.getByRole("checkbox", { name: `Select ${title}` }).click();
+    }
+    await page
+      .getByRole("toolbar", { name: "Bulk actions" })
+      .getByRole("button", { name: action, exact: true })
+      .click();
+  };
+
+  // Bulk close saves one kept copy with two cards and a count in the notice.
+  await pickForBulk(["Bulk A", "Bulk B"], "Close");
+  await expect(page.getByText("Closed 2 cards")).toBeVisible();
+  await expect(
+    page.getByText("Bulk change (2 closed cards) is kept for Undo for 24 hours."),
+  ).toBeVisible();
+  expect(await readBulk()).toEqual({ title: "2 closed cards", kind: "close", count: 2 });
+  // Bulk close must not write a partial single-card complete copy.
+  expect(await storedKey(page, KEPT_KEYS.cardComplete)).toBeNull();
+  expect(await readStatuses()).toEqual([
+    "bulk-a:done",
+    "bulk-b:done",
+    "bulk-c:open",
+    "bulk-d:open",
+  ]);
+
+  // Undo from the toast reopens both closed cards and clears the copy.
   await page
     .getByRole("status")
     .filter({ hasText: "Closed 2 cards" })
     .getByRole("button", { name: "Undo" })
     .click();
-  await expect.poll(readStatuses).toEqual(["bulk-a:open", "bulk-b:open"]);
+  await expect(page.getByText("Bulk change undone")).toBeVisible();
+  await expect.poll(readStatuses).toEqual([
+    "bulk-a:open",
+    "bulk-b:open",
+    "bulk-c:open",
+    "bulk-d:open",
+  ]);
+  expect(await storedKey(page, KEPT_KEYS.bulkCards)).toBeNull();
+  await expect(page.getByText("Bulk change (2 closed cards)")).toHaveCount(0);
 
-  // Close both again, reload, and check no partial kept copy appears.
-  await page.getByRole("checkbox", { name: "Select Bulk A" }).click();
-  await page.getByRole("checkbox", { name: "Select Bulk B" }).click();
-  await page
-    .getByRole("toolbar", { name: "Bulk actions" })
-    .getByRole("button", { name: "Close", exact: true })
-    .click();
+  // Close both again, reload, and Undo from Recovery.
+  await pickForBulk(["Bulk A", "Bulk B"], "Close");
   await expect(page.getByText("Closed 2 cards")).toBeVisible();
-  expect(await storedKey(page, KEPT_KEYS.cardComplete)).toBeNull();
+  expect(await readBulk()).toEqual({ title: "2 closed cards", kind: "close", count: 2 });
   await page.reload();
-  await expect.poll(readStatuses).toEqual(["bulk-a:done", "bulk-b:done"]);
-  expect(await storedKey(page, KEPT_KEYS.cardComplete)).toBeNull();
-
+  await expect(
+    page.getByText("Bulk change (2 closed cards) is kept for Undo for 24 hours."),
+  ).toBeVisible();
+  expect(await readBulk()).toEqual({ title: "2 closed cards", kind: "close", count: 2 });
   await page.goto("/settings");
-  await expect(page.getByText("Completed card", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Bulk close (2 cards)", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Restores 2 closed cards and their repeat copies."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Undo kept copy: Bulk close (2 cards)" }).click();
+  await expect(page.getByText("Bulk change undone")).toBeVisible();
+  expect(await storedKey(page, KEPT_KEYS.bulkCards)).toBeNull();
+  await page.goto("/search");
+  await waitForTitles(page, ["Bulk A", "Bulk B"]);
+  expect(await readStatuses()).toEqual([
+    "bulk-a:open",
+    "bulk-b:open",
+    "bulk-c:open",
+    "bulk-d:open",
+  ]);
+
+  // Bulk snooze saves one kept copy with two cards and Undo from the toast wakes both.
+  await pickForBulk(["Bulk C", "Bulk D"], "Snooze");
+  await expect(page.getByText("Snoozed 2 cards")).toBeVisible();
+  await expect(
+    page.getByText("Bulk change (2 snoozed cards) is kept for Undo for 24 hours."),
+  ).toBeVisible();
+  expect(await readBulk()).toEqual({ title: "2 snoozed cards", kind: "snooze", count: 2 });
+  expect(await storedKey(page, KEPT_KEYS.cardComplete)).toBeNull();
+  expect(await readStatuses()).toEqual([
+    "bulk-a:open",
+    "bulk-b:open",
+    "bulk-c:snoozed",
+    "bulk-d:snoozed",
+  ]);
+  await page
+    .getByRole("status")
+    .filter({ hasText: "Snoozed 2 cards" })
+    .getByRole("button", { name: "Undo" })
+    .click();
+  await expect(page.getByText("Bulk change undone")).toBeVisible();
+  await expect.poll(readStatuses).toEqual([
+    "bulk-a:open",
+    "bulk-b:open",
+    "bulk-c:open",
+    "bulk-d:open",
+  ]);
+  expect(await storedKey(page, KEPT_KEYS.bulkCards)).toBeNull();
+  await expect(page.getByText("Bulk change (2 snoozed cards)")).toHaveCount(0);
+});
+
+test("a change in another tab prunes card and stock kept copies in this tab through the storage event", async ({
+  context,
+}) => {
+  const tabA = await context.newPage();
+  await seed(tabA, [
+    makeItem({ id: "cross-card", title: "Cross card" }),
+    makeItem({
+      id: "cross-pasta",
+      title: "Pasta",
+      category: "Food",
+      nextAction: "Cook it.",
+      dueAt: null,
+      locationHint: "Cupboard",
+      quantity: 0,
+      unit: "box",
+      lowStockThreshold: 2,
+    }),
+  ]);
+  await tabA.goto("/");
+  await waitForTitles(tabA, ["Cross card"]);
+
+  // Tab A makes a card edit kept copy.
+  await tabA.getByRole("button", { name: "Edit Cross card" }).click();
+  await tabA.getByLabel("Title").fill("Cross card edited");
+  await tabA.getByRole("button", { name: "Save changes" }).click();
+  await expect(tabA.getByRole("heading", { name: "Cross card edited", exact: true })).toBeVisible();
+  await expect(
+    tabA.getByText("Card edit to “Cross card edited” is kept for Undo for 24 hours."),
+  ).toBeVisible();
+  expect(await storedKey(tabA, KEPT_KEYS.cardEdit)).not.toBeNull();
+
+  // Tab B opens the shared state and completes the same card.
+  const tabB = await context.newPage();
+  await tabB.goto("/");
+  await expect(tabB.getByRole("heading", { name: "Cross card edited", exact: true })).toBeVisible();
+  await tabB
+    .locator("article")
+    .filter({ has: tabB.getByRole("heading", { name: "Cross card edited", exact: true }) })
+    .getByRole("button", { name: "Done", exact: true })
+    .click();
+  await expect(tabB.getByRole("heading", { name: "Cross card edited", exact: true })).toHaveCount(0);
+
+  // Tab A follows the storage event and prunes its now-stale card edit copy.
+  await expect(tabA.getByRole("heading", { name: "Cross card edited", exact: true })).toHaveCount(0);
+  await expect(tabA.getByText("Card edit to “Cross card edited”")).toHaveCount(0);
+  await expect.poll(() => storedKey(tabA, KEPT_KEYS.cardEdit)).toBeNull();
+
+  // Tab A makes an Add to Pantry kept copy for Pasta.
+  await tabA.goto("/pantry");
+  const tabAPantry = tabA.getByRole("region", { name: "In the pantry" });
+  await expect(tabAPantry.getByRole("heading", { name: "Pasta", exact: true })).toBeVisible();
+  await tabA.getByRole("button", { name: "Got it for Pasta" }).click();
+  await tabA.getByRole("button", { name: "Add Pasta to Pantry" }).click();
+  await expect(tabA.getByText("Add to Pantry for “Pasta” is kept for Undo for 24 hours.")).toBeVisible();
+  await expect(tabA.getByLabel("Quantity: 3 boxes")).toBeVisible();
+  expect(await storedKey(tabA, KEPT_KEYS.pantryAdd)).not.toBeNull();
+
+  // Tab B changes Pasta stock; Tab A follows the storage event and prunes the copy.
+  await tabB.goto("/pantry");
+  const tabBPantry = tabB.getByRole("region", { name: "In the pantry" });
+  await expect(tabBPantry.getByRole("heading", { name: "Pasta", exact: true })).toBeVisible();
+  await expect(tabB.getByLabel("Quantity: 3 boxes")).toBeVisible();
+  await tabB.getByRole("button", { name: "Increase Pasta quantity" }).click();
+  await expect(tabB.getByLabel("Quantity: 4 boxes")).toBeVisible();
+  await expect(tabA.getByLabel("Quantity: 4 boxes")).toBeVisible();
+  await expect(tabA.getByText("Add to Pantry for “Pasta”")).toHaveCount(0);
+  await expect.poll(() => storedKey(tabA, KEPT_KEYS.pantryAdd)).toBeNull();
 });

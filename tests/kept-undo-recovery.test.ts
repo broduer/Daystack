@@ -4,9 +4,11 @@ import {
   focusClearUndoStore,
 } from "../lib/focus-clear-undo";
 import {
+  bulkCardsUndoStore,
   cardCompleteUndoStore,
   cardEditUndoStore,
   cardSplitUndoStore,
+  createBulkCardsUndoRecord,
   createCardCompleteUndoRecord,
   createCardEditUndoRecord,
   createCardSplitUndoRecord,
@@ -267,6 +269,35 @@ function seedAll(storage: ReturnType<typeof fakeStorage>) {
       NOW,
     ),
   );
+  bulkCardsUndoStore.persist(
+    storage,
+    createBulkCardsUndoRecord(
+      {
+        kind: "close",
+        entries: [
+          {
+            completedItem: completed,
+            spawnedItem: null,
+            historyEntryId: null,
+            spawnedHistoryEntryId: null,
+          },
+          {
+            completedItem: {
+              ...item(),
+              id: "eggs",
+              title: "Eggs",
+              status: "done",
+              completedAt: NOW.toISOString(),
+            },
+            spawnedItem: null,
+            historyEntryId: null,
+            spawnedHistoryEntryId: null,
+          },
+        ],
+      },
+      NOW,
+    ),
+  );
   cardSplitUndoStore.persist(
     storage,
     createCardSplitUndoRecord(
@@ -332,6 +363,7 @@ describe("kept Undo recovery catalog", () => {
         "cardComplete",
         "cardSplit",
         "pantryAdd",
+        "bulkCards",
         "shoppingTrip",
       ].sort(),
     );
@@ -351,6 +383,8 @@ describe("kept Undo recovery catalog", () => {
     expect(byId.get("pantryAdd")?.restores).toBe(
       "Pantry stock and shopping row for “Milk” from before Add to Pantry",
     );
+    expect(byId.get("bulkCards")?.label).toBe("Bulk close (2 cards)");
+    expect(byId.get("bulkCards")?.restores).toBe("2 closed cards and their repeat copies");
     expect(byId.get("restore")?.restores).toContain("before the last restore");
     expect(byId.get("shoppingTrip")?.restores).toBe(
       "Rows and stock from the last completed shopping trip",
@@ -445,6 +479,7 @@ describe("kept Undo recovery catalog", () => {
         KEPT_UNDO_KEYS.cardComplete,
         KEPT_UNDO_KEYS.cardSplit,
         KEPT_UNDO_KEYS.pantryAdd,
+        KEPT_UNDO_KEYS.bulkCards,
         KEPT_UNDO_KEYS.shoppingTrip,
       ].sort(),
     );

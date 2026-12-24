@@ -69,7 +69,7 @@ describe("usePantryActions hook", () => {
     }
 
     const html = renderToStaticMarkup(React.createElement(Probe));
-    expect(html).toContain("30:function:function:function:function");
+    expect(html).toContain("32:function:function:function:function");
     const api = captured.api;
     if (!api) throw new Error("hook did not render");
 

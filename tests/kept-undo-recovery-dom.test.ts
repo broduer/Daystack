@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeptUndoRecoveryCard } from "../components/kept-undo-recovery-card";
 import { getBrowserUndoStorage } from "../lib/browser-storage";
 import {
+  bulkCardsUndoStore,
+  createBulkCardsUndoRecord,
   createDeletedItemUndoRecord,
   createRestockUndoRecord,
   deletedItemUndoStore,
@@ -138,6 +140,57 @@ describe("Recovery card in Settings", () => {
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.restock)).not.toBeNull();
     expect(container.textContent).not.toContain("Deleted Pantry item");
     expect(container.textContent).toContain("Restock change");
+  });
+
+  it("lists one bulk close copy with its count and a standalone Undo control", async () => {
+    const now = Date.now();
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing browser storage");
+    const completed = { ...item(), status: "done" as const, completedAt: new Date(now).toISOString() };
+    bulkCardsUndoStore.persist(
+      storage,
+      createBulkCardsUndoRecord(
+        {
+          kind: "close",
+          entries: [
+            {
+              completedItem: completed,
+              spawnedItem: null,
+              historyEntryId: null,
+              spawnedHistoryEntryId: null,
+            },
+            {
+              completedItem: { ...completed, id: "eggs", title: "Eggs" },
+              spawnedItem: null,
+              historyEntryId: null,
+              spawnedHistoryEntryId: null,
+            },
+          ],
+        },
+        new Date(now - 30 * 60 * 1000),
+      ),
+    );
+
+    const container = await mountCard();
+    const text = container.textContent ?? "";
+    expect(text).toContain("Bulk close (2 cards)");
+    expect(text).toContain("Restores 2 closed cards and their repeat copies.");
+    expect(text).toContain("23h 30m left");
+    const undoButton = container.querySelector(
+      'button[aria-label="Undo kept copy: Bulk close (2 cards)"]',
+    ) as HTMLButtonElement | null;
+    if (!undoButton) throw new Error("missing undo button for bulk copy");
+    // Without the app provider the listing still renders; Clear still works.
+    expect(undoButton.disabled).toBe(true);
+    const clearButton = container.querySelector(
+      'button[aria-label="Clear kept Undo: Bulk close (2 cards)"]',
+    ) as HTMLButtonElement | null;
+    if (!clearButton) throw new Error("missing clear button for bulk copy");
+    await React.act(async () => {
+      clearButton.click();
+    });
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.bulkCards)).toBeNull();
+    expect(container.textContent).not.toContain("Bulk close (2 cards)");
   });
 
   it("ticks the time left down and drops a copy when it expires while the card stays open", async () => {

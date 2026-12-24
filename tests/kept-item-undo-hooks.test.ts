@@ -170,18 +170,18 @@ describe("kept Undo for card edit, repeat, complete, split, and Add to Pantry", 
     expect(target().repeatPausedUntil).toBeUndefined();
   });
 
-  it("leaves the single-card complete copy untouched for bulk completes with keepUndo false", () => {
+  it("bulk close writes its own slot without touching the single-card complete copy", () => {
     const { stateRef, kept, actions } = setup([
       makeItem({ id: "one", title: "One" }),
       makeItem({ id: "two", title: "Two" }),
     ]);
-    expect(actions.completeItem("one", { keepUndo: false })).not.toBeNull();
-    expect(actions.completeItem("two", { keepUndo: false })).not.toBeNull();
+    expect(actions.bulkCloseItems(["one", "two"])?.entries).toHaveLength(2);
     expect(stateRef.current.items.every((item) => item.status === "done")).toBe(true);
     expect(kept.getCardCompleteUndoToken()).toBeNull();
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardComplete)).toBeNull();
+    expect(kept.getKeptActionToken("bulkCards")).not.toBeNull();
 
-    // A single complete after the bulk close still fills the one kept slot.
+    // A single complete after the bulk close still fills the single-card slot.
     const third = setup([makeItem({ id: "three", title: "Three" })]);
     expect(third.actions.completeItem("three")).not.toBeNull();
     expect(third.kept.getCardCompleteUndoToken()).not.toBeNull();
