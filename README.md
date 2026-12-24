@@ -404,6 +404,25 @@ Result: PASSED — 9 checks passed (7 page routes, 2 endpoints).
 
 This round passed `npm run typecheck`, `npx tsc --noEmit --strict --noUnusedLocals --noUnusedParameters`, `npx vitest run` (**436 tests** in 42 suites), `npm run build`, `npm run build:mobile`, and `npm run ios:sync` (Capacitor copied `out/` and updated `Package.swift` with `@capacitor/local-notifications@9.0.1`). Production was inspected after the deploy: `published: true`, deployed at `2026-12-24T17:20:38.373Z`.
 
+**Live verification for the 24-hour restore and clear Undo, and AppProvider hook split deploy (`2026-12-24T18:21:22Z`):** The deploy succeeded and production is published at [https://daystack.freebuff.site](https://daystack.freebuff.site). `npm run check:live` passed all nine checks at `2026-12-24T18:21:38Z` with a fresh request each:
+
+```text
+Daystack live check — https://daystack.freebuff.site
+Route          Status     Time       Bytes  Result
+/               200     1.24s     42444 B  OK
+/dump           200     0.34s     42869 B  OK
+/pantry         200     0.25s     42922 B  OK
+/vault          200     0.20s     42654 B  OK
+/week           200     0.25s     42908 B  OK
+/search         200     0.21s     42727 B  OK
+/settings       200     0.19s     42674 B  OK
+/api/parse      400     0.07s        40 B  OK (expected 400)
+/share-target   303     0.36s         0 B  OK (redirects to /dump)
+Result: PASSED — 9 checks passed (7 page routes, 2 endpoints).
+```
+
+This round passed `npm run typecheck`, `npx tsc --noEmit --strict --noUnusedLocals --noUnusedParameters`, `npm test` (**460 tests** in 49 suites), `npm run build`, `npm run build:mobile`, and `npm run ios:sync` (Capacitor copied `out/` and wrote `@capacitor/local-notifications@9.0.1` into `Package.swift`). Production was inspected after the deploy: `published: true`, deployed at `2026-12-24T18:21:22.879Z`. The browser checks above ran on the local production build of the same commit; the live route check covered the deployed site.
+
 ### Live route check
 
 `npm run check:live` loads every page route on the live site with a fresh request, checks each route's heading, and checks `POST /api/parse` and `GET /share-target`. Each request adds a unique `live-check` query value, sends `Cache-Control: no-cache`, and uses `cache: "no-store"`.
