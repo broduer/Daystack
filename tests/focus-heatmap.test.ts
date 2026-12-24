@@ -1,9 +1,18 @@
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { FocusHeatmap } from "@/components/focus-heatmap";
 import {
   FOCUS_HEATMAP_DAYS,
+  FOCUS_HEATMAP_STORAGE_KEY,
   buildFocusHeatmap,
   focusDayDetail,
+  heatmapGoalCount,
   heatmapLevel,
+  normalizeFocusHeatmapRange,
+  parseFocusHeatmapRange,
+  serializeFocusHeatmapRange,
+  type FocusHeatmapRange,
 } from "../lib/focus-heatmap";
 import type { FocusLogEntry } from "../lib/focus-log";
 
@@ -91,6 +100,93 @@ describe("focus heatmap", () => {
     expect(emptyDay?.sessions).toBe(0);
     expect(focusDayDetail(entries, "2026-12-20")?.minutes).toBe(0);
     expect(focusDayDetail(entries, "2026-12-20")?.sessions).toBe(0);
+  });
+
+  it("builds each 7, 30, and 90 day range ending today", () => {
+    const ranges: Array<[FocusHeatmapRange, string, number]> = [
+      [7, "2026-12-17", 7],
+      [30, "2026-11-24", 30],
+      [90, "2026-09-25", 90],
+    ];
+    for (const [range, firstKey, length] of ranges) {
+      const days = buildFocusHeatmap([], NOW, range);
+      expect(days).toHaveLength(length);
+      expect(days[0].key).toBe(firstKey);
+      expect(days[days.length - 1].key).toBe("2026-12-23");
+      expect(days.filter((day) => day.isToday)).toHaveLength(1);
+      expect(days.map((day) => day.key)).toEqual([...days.map((day) => day.key)].sort());
+    }
+  });
+
+  it("marks each day that reaches the daily goal with a goal dot flag", () => {
+    const entries: FocusLogEntry[] = [
+      entry("today", 30, new Date(2026, 11, 23, 9, 0)),
+      entry("under", 29, new Date(2026, 11, 22, 9, 0)),
+      entry("over", 45, new Date(2026, 11, 21, 9, 0)),
+      entry("hour", 60, new Date(2026, 11, 20, 9, 0)),
+    ];
+    const days = buildFocusHeatmap(entries, NOW, 7, 30);
+    expect(days.find((day) => day.key === "2026-12-23")?.goalMet).toBe(true);
+    expect(days.find((day) => day.key === "2026-12-22")?.goalMet).toBe(false);
+    expect(days.find((day) => day.key === "2026-12-21")?.goalMet).toBe(true);
+    expect(days.find((day) => day.key === "2026-12-20")?.goalMet).toBe(true);
+    expect(days.find((day) => day.key === "2026-12-19")?.goalMet).toBe(false);
+
+    const highGoal = buildFocusHeatmap(entries, NOW, 7, 60);
+    expect(highGoal.find((day) => day.key === "2026-12-23")?.goalMet).toBe(false);
+    expect(highGoal.find((day) => day.key === "2026-12-20")?.goalMet).toBe(true);
+  });
+
+  it("counts the days that reached the goal in each range for the summary line", () => {
+    const entries: FocusLogEntry[] = [
+      entry("today", 30, new Date(2026, 11, 23, 9, 0)),
+      entry("under", 29, new Date(2026, 11, 22, 9, 0)),
+      entry("over", 45, new Date(2026, 11, 21, 9, 0)),
+      entry("hour", 60, new Date(2026, 11, 20, 9, 0)),
+      entry("old", 100, new Date(2026, 8, 30, 9, 0)),
+    ];
+    expect(heatmapGoalCount(buildFocusHeatmap(entries, NOW, 7, 30))).toBe(3);
+    expect(heatmapGoalCount(buildFocusHeatmap(entries, NOW, 30, 30))).toBe(3);
+    expect(heatmapGoalCount(buildFocusHeatmap(entries, NOW, 90, 30))).toBe(4);
+    expect(heatmapGoalCount(buildFocusHeatmap(entries, NOW, 90, 60))).toBe(2);
+    expect(heatmapGoalCount(buildFocusHeatmap([], NOW, 7, 30))).toBe(0);
+  });
+
+  it("renders a dot on each goal day and the goal summary line", () => {
+    const entries: FocusLogEntry[] = [
+      entry("today", 30, new Date(2026, 11, 23, 9, 0)),
+      entry("under", 29, new Date(2026, 11, 22, 9, 0)),
+      entry("over", 45, new Date(2026, 11, 21, 9, 0)),
+      entry("hour", 60, new Date(2026, 11, 20, 9, 0)),
+      entry("old", 100, new Date(2026, 8, 30, 9, 0)),
+    ];
+    const markup = renderToStaticMarkup(
+      React.createElement(FocusHeatmap, { entries, now: NOW, goalMinutes: 30 }),
+    );
+    expect(markup.match(/focus-goal-dot/g) ?? []).toHaveLength(3);
+    expect(markup.match(/data-goal-met="true"/g) ?? []).toHaveLength(3);
+    expect(markup).toContain("3 of 30 days reached the 30 min goal.");
+    expect(markup).toContain("7 days");
+    expect(markup).toContain("30 days");
+    expect(markup).toContain("90 days");
+
+    const highGoal = renderToStaticMarkup(
+      React.createElement(FocusHeatmap, { entries, now: NOW, goalMinutes: 60 }),
+    );
+    expect(highGoal.match(/focus-goal-dot/g) ?? []).toHaveLength(1);
+    expect(highGoal).toContain("1 of 30 days reached the 60 min goal.");
+  });
+
+  it("remembers only valid heatmap ranges and falls back to 30 days", () => {
+    expect(parseFocusHeatmapRange(null)).toBe(30);
+    expect(parseFocusHeatmapRange(serializeFocusHeatmapRange(7))).toBe(7);
+    expect(parseFocusHeatmapRange(serializeFocusHeatmapRange(30))).toBe(30);
+    expect(parseFocusHeatmapRange(serializeFocusHeatmapRange(90))).toBe(90);
+    expect(parseFocusHeatmapRange("not-json")).toBe(30);
+    expect(parseFocusHeatmapRange(JSON.stringify({ version: 1, range: 14 }))).toBe(30);
+    expect(normalizeFocusHeatmapRange("90")).toBe(90);
+    expect(normalizeFocusHeatmapRange(7.5, 7)).toBe(7);
+    expect(FOCUS_HEATMAP_STORAGE_KEY).toBe("daystack:focus-heatmap:v1");
   });
 
   it("shows one day's minutes and sessions and rejects bad keys", () => {

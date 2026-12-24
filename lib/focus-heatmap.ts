@@ -1,7 +1,12 @@
 import { addDays, fromDateInputValue, parseIso, startOfDay, toDateInputValue } from "./dates";
+import { DEFAULT_FOCUS_GOAL_MINS, normalizeFocusGoal } from "./focus-goal";
 import type { FocusLogEntry } from "./focus-log";
 
 export const FOCUS_HEATMAP_DAYS = 30;
+export const FOCUS_HEATMAP_RANGES = [7, 30, 90] as const;
+export type FocusHeatmapRange = (typeof FOCUS_HEATMAP_RANGES)[number];
+export const DEFAULT_FOCUS_HEATMAP_RANGE: FocusHeatmapRange = 30;
+export const FOCUS_HEATMAP_STORAGE_KEY = "daystack:focus-heatmap:v1";
 
 export type FocusHeatmapLevel = 0 | 1 | 2 | 3 | 4;
 
@@ -14,6 +19,8 @@ export interface FocusHeatmapDay {
   /** 0 for none, then darker steps for 1–14, 15–29, 30–59, and 60+ minutes. */
   level: FocusHeatmapLevel;
   isToday: boolean;
+  /** True when total focus minutes on this day reached the daily goal. */
+  goalMet: boolean;
 }
 
 export interface FocusDayDetail {
@@ -21,6 +28,42 @@ export interface FocusDayDetail {
   minutes: number;
   sessions: number;
   level: FocusHeatmapLevel;
+}
+
+/** Accepts 7, 30, or 90 and falls back to 30 (or a valid fallback) for other values. */
+export function normalizeFocusHeatmapRange(
+  value: unknown,
+  fallback: FocusHeatmapRange = DEFAULT_FOCUS_HEATMAP_RANGE,
+): FocusHeatmapRange {
+  const numeric =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim() !== ""
+        ? Number(value)
+        : Number.NaN;
+  if ((FOCUS_HEATMAP_RANGES as readonly number[]).includes(numeric)) {
+    return numeric as FocusHeatmapRange;
+  }
+  return (FOCUS_HEATMAP_RANGES as readonly number[]).includes(fallback)
+    ? fallback
+    : DEFAULT_FOCUS_HEATMAP_RANGE;
+}
+
+export function parseFocusHeatmapRange(raw: string | null): FocusHeatmapRange {
+  if (!raw) return DEFAULT_FOCUS_HEATMAP_RANGE;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && "range" in parsed) {
+      return normalizeFocusHeatmapRange((parsed as { range?: unknown }).range);
+    }
+    return DEFAULT_FOCUS_HEATMAP_RANGE;
+  } catch {
+    return DEFAULT_FOCUS_HEATMAP_RANGE;
+  }
+}
+
+export function serializeFocusHeatmapRange(range: FocusHeatmapRange): string {
+  return JSON.stringify({ version: 1, range: normalizeFocusHeatmapRange(range) });
 }
 
 /** Maps focus minutes to one of the five heatmap levels. */
@@ -46,15 +89,22 @@ function sumEntries(entries: FocusLogEntry[], key: string): { minutes: number; s
 }
 
 /**
- * Builds 30 local calendar days, oldest first and ending today, with focus
- * minutes, session counts, and a level for each square.
+ * Builds the chosen local calendar window (7, 30, or 90 days), oldest first
+ * and ending today, with focus minutes, session counts, levels, and a goal dot flag.
  */
-export function buildFocusHeatmap(entries: FocusLogEntry[], now: Date): FocusHeatmapDay[] {
+export function buildFocusHeatmap(
+  entries: FocusLogEntry[],
+  now: Date,
+  range: FocusHeatmapRange = DEFAULT_FOCUS_HEATMAP_RANGE,
+  goalMinutes: number = DEFAULT_FOCUS_GOAL_MINS,
+): FocusHeatmapDay[] {
+  const windowDays = normalizeFocusHeatmapRange(range);
+  const goal = normalizeFocusGoal(goalMinutes);
   const today = startOfDay(now);
   const todayKey = toDateInputValue(today);
-  const start = addDays(today, -(FOCUS_HEATMAP_DAYS - 1));
+  const start = addDays(today, -(windowDays - 1));
   const days: FocusHeatmapDay[] = [];
-  for (let index = 0; index < FOCUS_HEATMAP_DAYS; index += 1) {
+  for (let index = 0; index < windowDays; index += 1) {
     const date = addDays(start, index);
     const key = toDateInputValue(date);
     const totals = sumEntries(entries, key);
@@ -65,9 +115,15 @@ export function buildFocusHeatmap(entries: FocusLogEntry[], now: Date): FocusHea
       sessions: totals.sessions,
       level: heatmapLevel(totals.minutes),
       isToday: key === todayKey,
+      goalMet: totals.minutes >= goal,
     });
   }
   return days;
+}
+
+/** Number of days in the heatmap that reached the daily focus goal. */
+export function heatmapGoalCount(days: Array<Pick<FocusHeatmapDay, "goalMet">>): number {
+  return days.reduce((count, day) => count + (day.goalMet ? 1 : 0), 0);
 }
 
 /** Focus minutes, sessions, and level for one local day key. Returns null for a bad key. */
