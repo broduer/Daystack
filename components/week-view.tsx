@@ -29,6 +29,7 @@ import { CalendarReminderCard } from "@/components/calendar-settings";
 import { Modal } from "@/components/ui/modal";
 import { FieldLabel, Input } from "@/components/ui/input";
 import { ConnectorHelpers } from "@/components/connector-helpers";
+import { KeptUndoNotice } from "@/components/kept-undo-notice";
 import { useApp } from "@/components/app-provider";
 import { useFocus } from "@/components/focus-provider";
 import { useCompletion } from "@/components/use-completion";
@@ -81,7 +82,15 @@ function weekRangeLabel(days: WeekDay[]): string {
 export function WeekView() {
   const router = useRouter();
   const { items, reset, hydrated, toggleResetStep, loadDemo } = useApp();
-  const { history: focusHistory, goalMinutes, setGoalMinutes, clearHistory, undoClearHistory } = useFocus();
+  const {
+    history: focusHistory,
+    focusHistoryUndo,
+    goalMinutes,
+    setGoalMinutes,
+    clearHistory,
+    undoClearHistory,
+    getFocusHistoryUndoToken,
+  } = useFocus();
   const complete = useCompletion();
   const { toast } = useToast();
   const now = useNow();
@@ -155,25 +164,37 @@ export function WeekView() {
     });
   };
 
+  const handleUndoFocusClear = (countOverride?: number, expectedSavedAt?: string) => {
+    const count = countOverride ?? focusHistoryUndo?.count ?? 0;
+    const restored = undoClearHistory(expectedSavedAt);
+    toast(
+      restored
+        ? {
+            title: "Focus history restored",
+            description: `${count === 1 ? "1 session is" : `${count} sessions are`} back. Newer sessions stay too.`,
+            tone: "success",
+          }
+        : {
+            title: "Could not undo clear",
+            description: "The 24-hour Undo copy has expired or a newer clear replaced it. Focus history stays as it is.",
+            tone: "danger",
+          },
+    );
+  };
+
   const handleClearHistory = () => {
     const clearedCount = focusHistory.length;
     clearHistory();
+    const undoToken = getFocusHistoryUndoToken() ?? undefined;
     setConfirmClear(false);
     toast({
       title: "Focus history cleared",
-      description: `${clearedCount === 1 ? "1 session" : `${clearedCount} sessions`} removed. Undo is open for a few seconds.`,
+      description: `${clearedCount === 1 ? "1 session" : `${clearedCount} sessions`} removed. Undo is kept for 24 hours.`,
       tone: "success",
       duration: 7000,
       action: {
         label: "Undo",
-        onClick: () => {
-          undoClearHistory();
-          toast({
-            title: "Focus history restored",
-            description: `${clearedCount === 1 ? "1 session is" : `${clearedCount} sessions are`} back.`,
-            tone: "success",
-          });
-        },
+        onClick: () => handleUndoFocusClear(clearedCount, undoToken),
       },
     });
   };
@@ -533,6 +554,22 @@ export function WeekView() {
                 })}
               </ul>
             )}
+
+            {focusHistoryUndo ? (
+              <div className="mt-4">
+                <KeptUndoNotice
+                  message={
+                    <>
+                      {focusHistoryUndo.count === 1
+                        ? "1 cleared session is"
+                        : `${focusHistoryUndo.count} cleared sessions are`}{" "}
+                      kept for Undo for 24 hours.
+                    </>
+                  }
+                  onUndo={() => handleUndoFocusClear()}
+                />
+              </div>
+            ) : null}
 
             {focusHistory.length > 0 ? (
               <div className="mt-4 rounded-2xl border border-line/70 bg-canvas/30 p-3">

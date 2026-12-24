@@ -72,7 +72,15 @@ function restoreOutcomeText(
  * for every section, and asks before replacing local data.
  */
 export function BackupControls({ variant = "card" }: { variant?: "card" | "compact" }) {
-  const { items, hydrated, exportBackup, createRestoreSession, applyRestore, undoRestore } = useApp();
+  const {
+    items,
+    hydrated,
+    exportBackup,
+    createRestoreSession,
+    applyRestore,
+    undoRestore,
+    getRestoreUndoToken,
+  } = useApp();
   const { toast } = useToast();
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [pending, setPending] = React.useState<PendingRestore | null>(null);
@@ -154,8 +162,8 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     });
   };
 
-  const handleUndoRestore = () => {
-    const undone = undoRestore();
+  const handleUndoRestore = (expectedSavedAt?: string) => {
+    const undone = undoRestore(expectedSavedAt);
     toast(
       undone
         ? {
@@ -166,7 +174,8 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
           }
         : {
             title: "Could not undo restore",
-            description: "The 24-hour Undo copy has expired or is no longer available.",
+            description:
+              "The 24-hour Undo copy has expired, a newer restore replaced it, or it is no longer available.",
             tone: "danger",
           },
     );
@@ -185,6 +194,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       });
       return;
     }
+    const undoToken = getRestoreUndoToken() ?? undefined;
     const outcome = restoreOutcomeText(restoring.session.parsed, restoring.session.choices);
     const sectionText = [
       outcome.replaced.length > 0 ? `Replaced ${joinAnd(outcome.replaced)}.` : "",
@@ -199,7 +209,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       duration: 9000,
       action: {
         label: "Undo",
-        onClick: handleUndoRestore,
+        onClick: () => handleUndoRestore(undoToken),
       },
     });
   };

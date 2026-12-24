@@ -95,7 +95,8 @@ export function usePantryShopping(now: Date) {
     markShoppingNotFound,
     clearShoppingNotFound,
     moveShoppingToNextWeek,
-    undoShoppingChange,
+    undoKeptShoppingRowChange,
+    getShoppingRowUndoToken,
     addShoppingItemToPantry,
     dismissShoppingOffer,
     completeShoppingTrip,
@@ -238,9 +239,27 @@ export function usePantryShopping(now: Date) {
     }
   };
 
+  const handleUndoShoppingRow = (title: string, expectedSavedAt?: string) => {
+    if (!undoKeptShoppingRowChange(expectedSavedAt)) {
+      toast({
+        title: "Could not undo shopping change",
+        description:
+          "The 24-hour Undo copy has expired, a newer change replaced it, or the row or item changed.",
+        tone: "danger",
+      });
+      return;
+    }
+    toast({
+      title: "Shopping row restored",
+      description: `“${title}” is back as it was.`,
+      tone: "default",
+    });
+  };
+
   const handleGotShopping = (entry: ShoppingItem) => {
     const undo = gotShoppingItem(entry);
     if (!undo) return;
+    const expectedSavedAt = getShoppingRowUndoToken() ?? undefined;
     const offer = buildPantryOffer(entry, items, now);
     toast({
       title: `Got it · ${entry.title}`,
@@ -250,14 +269,7 @@ export function usePantryShopping(now: Date) {
       tone: "success",
       action: {
         label: "Undo",
-        onClick: () => {
-          undoShoppingChange(undo);
-          toast({
-            title: "Shopping row restored",
-            description: `“${entry.title}” is back on the list.`,
-            tone: "default",
-          });
-        },
+        onClick: () => handleUndoShoppingRow(entry.title, expectedSavedAt),
       },
     });
   };
@@ -289,33 +301,45 @@ export function usePantryShopping(now: Date) {
     if (entry.notFound) {
       const undo = clearShoppingNotFound(entry);
       if (!undo) return;
+      const expectedSavedAt = getShoppingRowUndoToken() ?? undefined;
       toast({
         title: `Mark cleared · ${entry.title}`,
         description: "The shopping row is active again.",
         tone: "default",
-        action: { label: "Undo", onClick: () => undoShoppingChange(undo) },
+        action: {
+          label: "Undo",
+          onClick: () => handleUndoShoppingRow(entry.title, expectedSavedAt),
+        },
       });
       return;
     }
     const undo = markShoppingNotFound(entry);
     if (!undo) return;
+    const expectedSavedAt = getShoppingRowUndoToken() ?? undefined;
     toast({
       title: `Not found · ${entry.title}`,
       description: "Kept on the list and marked Not found. Move it to next week when you are ready.",
       tone: "default",
-      action: { label: "Undo", onClick: () => undoShoppingChange(undo) },
+      action: {
+        label: "Undo",
+        onClick: () => handleUndoShoppingRow(entry.title, expectedSavedAt),
+      },
     });
   };
 
   const handleMoveShoppingNextWeek = (entry: ShoppingItem) => {
     const moved = moveShoppingToNextWeek(entry);
     if (!moved) return;
+    const expectedSavedAt = getShoppingRowUndoToken() ?? undefined;
     const until = parseIso(moved.until);
     toast({
       title: `Moved to next week · ${entry.title}`,
       description: until ? `Comes back ${formatShortDate(until)}.` : "Comes back next week.",
       tone: "default",
-      action: { label: "Undo", onClick: () => undoShoppingChange(moved.undo) },
+      action: {
+        label: "Undo",
+        onClick: () => handleUndoShoppingRow(entry.title, expectedSavedAt),
+      },
     });
   };
 

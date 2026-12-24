@@ -56,7 +56,7 @@ const localDateKey = z.string().refine((value) => fromDateInputValue(value) !== 
   message: "Invalid date key",
 });
 
-const itemSchema = z.object({
+export const itemSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
   category: z.enum(CATEGORIES),

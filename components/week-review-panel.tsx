@@ -43,6 +43,7 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
     reviewLogUndo,
     clearReviewLog,
     undoClearReviewLog,
+    getReviewLogUndoToken,
   } = useApp();
   const { toast } = useToast();
   const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
@@ -422,6 +423,7 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
             keptUndo={reviewLogUndo}
             onClear={clearReviewLog}
             onUndoClear={undoClearReviewLog}
+            getUndoToken={getReviewLogUndoToken}
           />
 
           <div aria-labelledby="review-done-heading">

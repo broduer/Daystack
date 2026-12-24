@@ -34,6 +34,25 @@ export interface ShoppingUndoToken {
   previous: ShoppingRowMemory | null;
 }
 
+/** True when two remembered row marks carry the same values. */
+export function shoppingRowsEqual(
+  left: ShoppingRowMemory | null | undefined,
+  right: ShoppingRowMemory | null | undefined,
+): boolean {
+  const a = left ?? null;
+  const b = right ?? null;
+  if (!a || !b) return a === b;
+  return (
+    a.quantity === b.quantity &&
+    (a.expiresAt ?? null) === (b.expiresAt ?? null) &&
+    (a.gotAt ?? null) === (b.gotAt ?? null) &&
+    (a.notFoundAt ?? null) === (b.notFoundAt ?? null) &&
+    (a.laterUntil ?? null) === (b.laterUntil ?? null) &&
+    (a.pantryAddedAt ?? null) === (b.pantryAddedAt ?? null) &&
+    (a.pantryOfferDismissedAt ?? null) === (b.pantryOfferDismissedAt ?? null)
+  );
+}
+
 export interface ShoppingStateChange {
   state: ShoppingState;
   undo: ShoppingUndoToken | null;

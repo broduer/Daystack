@@ -30,6 +30,7 @@ import {
 } from "@/components/pantry-dialogs";
 import { usePantryHistory } from "@/components/use-pantry-history";
 import { usePantryShopping } from "@/components/use-pantry-shopping";
+import { KeptUndoNotice } from "@/components/kept-undo-notice";
 import { useApp } from "@/components/app-provider";
 import { useCompletion } from "@/components/use-completion";
 import { useToast } from "@/components/ui/toast";
@@ -83,10 +84,16 @@ export function PantryView() {
     itemHistory,
     buyRestock,
     laterRestock,
-    removeRestockPurchase,
     editRestockPurchase,
     completeRestockPurchase,
-    undoRestockCompletion,
+    deletedItemUndo,
+    undoKeptDeleteItem,
+    getDeletedItemUndoToken,
+    restockUndo,
+    undoKeptRestockChange,
+    getRestockUndoToken,
+    shoppingRowUndo,
+    undoKeptShoppingRowChange,
   } = useApp();
   const complete = useCompletion();
   const { toast } = useToast();
@@ -127,6 +134,57 @@ export function PantryView() {
     toast({ title: "Demo mode loaded", description: `${count} cards are ready, including a stocked pantry.`, tone: "success" });
   };
 
+  const handleUndoDelete = (expectedSavedAt?: string) => {
+    const undone = undoKeptDeleteItem(expectedSavedAt);
+    toast(
+      undone
+        ? {
+            title: "Item restored",
+            description: "The deleted item is back in Pantry.",
+            tone: "success",
+          }
+        : {
+            title: "Could not undo delete",
+            description: "The 24-hour Undo copy has expired, a newer delete replaced it, or the item is already back.",
+            tone: "danger",
+          },
+    );
+  };
+
+  const handleUndoRestock = (expectedSavedAt?: string) => {
+    const undone = undoKeptRestockChange(expectedSavedAt);
+    toast(
+      undone
+        ? {
+            title: "Restock change undone",
+            description: "The restock row or stock is back as it was.",
+            tone: "success",
+          }
+        : {
+            title: "Could not undo restock",
+            description: "The 24-hour Undo copy has expired, a newer restock change replaced it, or the item changed.",
+            tone: "danger",
+          },
+    );
+  };
+
+  const handleUndoShoppingRow = () => {
+    const undone = undoKeptShoppingRowChange();
+    toast(
+      undone
+        ? {
+            title: "Shopping row restored",
+            description: "The shopping row is back as it was.",
+            tone: "success",
+          }
+        : {
+            title: "Could not undo shopping change",
+            description: "The 24-hour Undo copy has expired, a newer row change replaced it, or the row changed.",
+            tone: "danger",
+          },
+    );
+  };
+
   const handleDeleteConfirm = () => {
     if (!deletingItem) return;
     const title = deletingItem.title;
@@ -136,10 +194,12 @@ export function PantryView() {
       toast({ title: "Item is already gone", description: `“${title}” is no longer in Pantry.`, tone: "default" });
       return;
     }
+    const undoToken = getDeletedItemUndoToken() ?? undefined;
     toast({
       title: `Deleted · ${title}`,
-      description: "Removed from Pantry. Its item history is kept.",
+      description: "Removed from Pantry. Its item history is kept. Undo is kept for 24 hours.",
       tone: "default",
+      action: { label: "Undo", onClick: () => handleUndoDelete(undoToken) },
     });
   };
 
@@ -147,13 +207,14 @@ export function PantryView() {
     const purchase = buyRestock(card.itemId, newExpiry);
     if (!purchase) return;
     const expiry = fromDateInputValue(purchase.newExpiry);
+    const undoToken = getRestockUndoToken() ?? undefined;
     toast({
       title: "Added to shopping list",
       description: `${purchase.title} ×${purchase.quantity}${purchase.unit ? ` ${purchase.unit}` : ""} is on the list.${
         expiry ? ` New expiry ${formatShortDate(expiry)}.` : ""
       }`,
       tone: "success",
-      action: { label: "Undo", onClick: () => removeRestockPurchase(purchase.id) },
+      action: { label: "Undo", onClick: () => handleUndoRestock(undoToken) },
     });
   };
 
@@ -171,6 +232,7 @@ export function PantryView() {
     const expiry = parseIso(completed.expiresAt);
     const added = quantityLabel({ quantity: completed.quantityAdded, unit: completed.unit });
     const after = quantityLabel({ quantity: completed.quantityAfter, unit: completed.unit });
+    const undoToken = getRestockUndoToken() ?? undefined;
     toast({
       title: `Restocked · ${completed.title}`,
       description: `+${added} added to stock (now ${after}).${
@@ -179,15 +241,7 @@ export function PantryView() {
       tone: "success",
       action: {
         label: "Undo",
-        onClick: () => {
-          if (!undoRestockCompletion(completed)) {
-            toast({
-              title: "Could not undo restock",
-              description: "The item changed or was removed after this restock.",
-              tone: "danger",
-            });
-          }
-        },
+        onClick: () => handleUndoRestock(undoToken),
       },
     });
   };
@@ -252,6 +306,32 @@ export function PantryView() {
           ) : undefined
         }
       />
+
+      {deletedItemUndo || restockUndo || shoppingRowUndo ? (
+        <div className="mt-5 space-y-2">
+          {deletedItemUndo ? (
+            <KeptUndoNotice
+              message={`Deleted “${deletedItemUndo.title}” is kept for Undo for 24 hours.`}
+              onUndo={handleUndoDelete}
+              actionLabel="Undo delete"
+            />
+          ) : null}
+          {restockUndo ? (
+            <KeptUndoNotice
+              message={`Restock change for “${restockUndo.title}” is kept for Undo for 24 hours.`}
+              onUndo={handleUndoRestock}
+              actionLabel="Undo change"
+            />
+          ) : null}
+          {shoppingRowUndo ? (
+            <KeptUndoNotice
+              message={`Shopping row change for “${shoppingRowUndo.title}” is kept for Undo for 24 hours.`}
+              onUndo={handleUndoShoppingRow}
+              actionLabel="Undo change"
+            />
+          ) : null}
+        </div>
+      ) : null}
 
       {food.length === 0 ? (
         <PantryEmpty

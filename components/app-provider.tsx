@@ -12,13 +12,22 @@ import {
 } from "@/lib/storage";
 import { emptyPersistedState } from "@/lib/reset-demo";
 import type { KeptClearUndoInfo } from "@/lib/kept-undo";
+import type { KeptActionUndoInfo } from "@/lib/kept-action-undo";
 import type { RestoreUndoSummary } from "@/lib/restore-undo";
+import {
+  FOCUS_LOG_STORAGE_KEY,
+  parseFocusLog,
+  serializeFocusLog,
+  type FocusLogEntry,
+} from "@/lib/focus-log";
+import { readBrowserStorageValue, restoreBrowserStorageValue } from "@/lib/browser-storage";
 import { usePantryStore } from "@/components/use-pantry-store";
 import { useReviewStore } from "@/components/use-review-store";
 import { useReminderStore } from "@/components/use-reminder-store";
 import { useBackupTools } from "@/components/use-backup-tools";
 import { usePantryActions } from "@/components/use-pantry-actions";
 import { useKeptClearUndos } from "@/components/use-kept-clear-undos";
+import { useKeptPantryUndos } from "@/components/use-kept-pantry-undos";
 import { useRestoreUndo } from "@/components/use-restore-undo";
 import { useResetAndDemo } from "@/components/use-reset-and-demo";
 import type { RestoreChoices } from "@/lib/backup-restore";
@@ -100,6 +109,12 @@ interface AppContextValue {
   restoreItem: (previous: Item, historyEntryIds?: string[]) => void;
   /** Removes a card; a Food item leaves one Deleted row in item history. */
   deleteItem: (id: string) => boolean;
+  /** The last deleted Pantry item is kept for Undo for up to 24 hours. */
+  deletedItemUndo: KeptActionUndoInfo | null;
+  /** Puts the last deleted Pantry item back and clears its kept copy. */
+  undoKeptDeleteItem: (expectedSavedAt?: string) => boolean;
+  /** Saved time of the active deleted-item copy, for its own toast Undo. */
+  getDeletedItemUndoToken: () => string | null;
   quickRepeatAction: (id: string, action: QuickRepeatAction) => QuickRepeatResult | null;
   changeQuickRepeatCycle: (
     id: string,
@@ -114,14 +129,26 @@ interface AppContextValue {
   reviewLogUndo: KeptClearUndoInfo | null;
   clearReviewLog: (confirmed?: boolean) => void;
   /** Restores the last cleared log and keeps moves made after the clear. */
-  undoClearReviewLog: () => boolean;
+  undoClearReviewLog: (expectedSavedAt?: string) => boolean;
+  /** Cleared time of the active review-log copy, for its own toast Undo. */
+  getReviewLogUndoToken: () => string | null;
   reminderHistory: ReminderHistoryEntry[];
   /** The last cleared reminder history is kept for Undo for up to 24 hours. */
   reminderHistoryUndo: KeptClearUndoInfo | null;
   recordReminderEvents: (events: ReminderHistoryEvent[]) => void;
   clearReminderHistory: (confirmed?: boolean) => void;
   /** Restores the last cleared reminder history and keeps newer reminders. */
-  undoClearReminderHistory: () => boolean;
+  undoClearReminderHistory: (expectedSavedAt?: string) => boolean;
+  /** Cleared time of the active reminder-history copy, for its own toast Undo. */
+  getReminderHistoryUndoToken: () => string | null;
+  /** The last cleared focus history is kept for Undo for up to 24 hours. */
+  focusHistoryUndo: KeptClearUndoInfo | null;
+  /** Saves a kept copy when the focus history is cleared. */
+  recordFocusHistoryClear: (entries: FocusLogEntry[]) => boolean;
+  /** Restores the last cleared focus history and keeps newer sessions. */
+  undoClearFocusHistory: (expectedSavedAt?: string) => boolean;
+  /** Cleared time of the active focus-history copy, for its own toast Undo. */
+  getFocusHistoryUndoToken: () => string | null;
   restockState: RestockState;
   itemHistory: ItemHistoryEntry[];
   shoppingState: ShoppingState;
@@ -153,6 +180,18 @@ interface AppContextValue {
   completeRestockPurchase: (purchaseId: string) => RestockCompleted | null;
   /** Restores the stock and expiry and removes the restock history row. */
   undoRestockCompletion: (completed: RestockCompleted) => boolean;
+  /** The last restock change is kept for Undo for up to 24 hours. */
+  restockUndo: KeptActionUndoInfo | null;
+  /** Undoes the kept restock change once and clears its kept copy. */
+  undoKeptRestockChange: (expectedSavedAt?: string) => boolean;
+  /** Saved time of the active restock copy, for its own toast Undo. */
+  getRestockUndoToken: () => string | null;
+  /** The last shopping row change is kept for Undo for up to 24 hours. */
+  shoppingRowUndo: KeptActionUndoInfo | null;
+  /** Undoes the kept shopping row change once and clears its kept copy. */
+  undoKeptShoppingRowChange: (expectedSavedAt?: string) => boolean;
+  /** Saved time of the active shopping-row copy, for its own toast Undo. */
+  getShoppingRowUndoToken: () => string | null;
   adjustQuantity: (id: string, delta: number) => void;
   toggleResetStep: (stepId: string) => void;
   loadDemo: () => number;
@@ -165,7 +204,9 @@ interface AppContextValue {
   /** The pre-restore state is kept for Undo for up to 24 hours. */
   restoreUndo: RestoreUndoSummary | null;
   /** Restores every section from just before the last restore and clears the copy. */
-  undoRestore: () => boolean;
+  undoRestore: (expectedSavedAt?: string) => boolean;
+  /** Saved time of the active restore copy, for its own toast Undo. */
+  getRestoreUndoToken: () => string | null;
 }
 
 const AppContext = React.createContext<AppContextValue | null>(null);
@@ -208,26 +249,65 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     stateRef.current = next;
     setState(next);
   }, []);
+  const focusHistoryAccess = React.useMemo(
+    () => ({
+      getFocusEntries: (): FocusLogEntry[] =>
+        parseFocusLog(readBrowserStorageValue(FOCUS_LOG_STORAGE_KEY)),
+      setFocusEntries: (entries: FocusLogEntry[]): void =>
+        restoreBrowserStorageValue(FOCUS_LOG_STORAGE_KEY, serializeFocusLog(entries)),
+    }),
+    [],
+  );
   const {
     reviewLogUndo,
     reminderHistoryUndo,
+    focusHistoryUndo,
     clearReviewLog,
     undoClearReviewLog,
+    getReviewLogUndoToken,
     clearReminderHistory,
     undoClearReminderHistory,
-    clearKeptUndos,
+    getReminderHistoryUndoToken,
+    recordFocusHistoryClear,
+    undoClearFocusHistory,
+    getFocusHistoryUndoToken,
+    clearKeptUndos: clearKeptClearUndos,
   } = useKeptClearUndos({
     getReviewEntries: getReviewLogEntries,
     setReviewEntries: setReviewLogEntries,
     getReminderEntries,
     setReminderEntries,
+    ...focusHistoryAccess,
   });
+  const {
+    recorder: pantryKeptUndoRecorder,
+    deletedItemUndo,
+    restockUndo,
+    shoppingRowUndo,
+    undoKeptDeleteItem,
+    undoKeptRestockChange,
+    undoKeptShoppingRowChange,
+    getDeletedItemUndoToken,
+    getRestockUndoToken,
+    getShoppingRowUndoToken,
+    clearKeptPantryUndos,
+  } = useKeptPantryUndos({
+    stateRef,
+    commit,
+    getPantrySections,
+    setPantrySections,
+  });
+  const clearKeptUndos = React.useCallback(() => {
+    clearKeptClearUndos();
+    clearKeptPantryUndos();
+  }, [clearKeptClearUndos, clearKeptPantryUndos]);
   const {
     info: restoreUndo,
     capture: captureRestoreUndo,
     save: saveRestoreUndo,
     clear: clearRestoreUndo,
     undo: undoRestore,
+    getToken: getRestoreUndoToken,
   } = useRestoreUndo({
     stateRef,
     commit,
@@ -257,6 +337,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     commit,
     getPantrySections,
     setPantrySections,
+    keptUndo: pantryKeptUndoRecorder,
   });
 
   // Load once from local storage after mount, so server and client HTML match.
@@ -470,6 +551,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       reset: state.reset,
       hydrated,
       ...pantryActions,
+      deletedItemUndo,
+      undoKeptDeleteItem,
+      getDeletedItemUndoToken,
+      restockUndo,
+      undoKeptRestockChange,
+      getRestockUndoToken,
+      shoppingRowUndo,
+      undoKeptShoppingRowChange,
+      getShoppingRowUndoToken,
       moveReviewToToday,
       rescheduleReview,
       undoReviewMoves,
@@ -477,11 +567,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       reviewLogUndo,
       clearReviewLog,
       undoClearReviewLog,
+      getReviewLogUndoToken,
       reminderHistory,
       reminderHistoryUndo,
       recordReminderEvents,
       clearReminderHistory,
       undoClearReminderHistory,
+      getReminderHistoryUndoToken,
+      focusHistoryUndo,
+      recordFocusHistoryClear,
+      undoClearFocusHistory,
+      getFocusHistoryUndoToken,
       restockState,
       itemHistory,
       shoppingState,
@@ -493,12 +589,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       applyRestore,
       restoreUndo,
       undoRestore,
+      getRestoreUndoToken,
     }),
     [
       state.items,
       state.reset,
       hydrated,
       pantryActions,
+      deletedItemUndo,
+      undoKeptDeleteItem,
+      getDeletedItemUndoToken,
+      restockUndo,
+      undoKeptRestockChange,
+      getRestockUndoToken,
+      shoppingRowUndo,
+      undoKeptShoppingRowChange,
+      getShoppingRowUndoToken,
       moveReviewToToday,
       rescheduleReview,
       undoReviewMoves,
@@ -506,11 +612,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       reviewLogUndo,
       clearReviewLog,
       undoClearReviewLog,
+      getReviewLogUndoToken,
       reminderHistory,
       reminderHistoryUndo,
       recordReminderEvents,
       clearReminderHistory,
       undoClearReminderHistory,
+      getReminderHistoryUndoToken,
+      focusHistoryUndo,
+      recordFocusHistoryClear,
+      undoClearFocusHistory,
+      getFocusHistoryUndoToken,
       restockState,
       itemHistory,
       shoppingState,
@@ -522,6 +634,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       applyRestore,
       restoreUndo,
       undoRestore,
+      getRestoreUndoToken,
     ],
   );
 

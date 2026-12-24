@@ -3,33 +3,31 @@
 import * as React from "react";
 import { readLocalBackupState } from "@/lib/backup-restore";
 import {
+  clearBrowserStorageValue,
   getBrowserUndoStorage,
+  notifyBrowserStorageKey,
   readBrowserStorageValue,
   restoreBrowserStorageValue,
 } from "@/lib/browser-storage";
+import {
+  captureKeptUndoRawValues,
+  restoreKeptUndoRawValues,
+} from "@/lib/kept-undo-catalog";
 import type { PantryStoredSections } from "@/lib/pantry-store";
 import type { ReminderHistoryEntry } from "@/lib/reminder-history";
 import {
   applyRestoreUndoRecord,
-  clearStoredRestoreUndo,
   createRestoreUndoRecord,
   loadStoredRestoreUndo,
   persistStoredRestoreUndo,
   RESTORE_UNDO_STORAGE_KEY,
   restoreUndoExpiresAt,
   restoreUndoSummary,
+  serializeRestoreUndo,
   type RestoreUndoRecord,
   type RestoreUndoSummary,
 } from "@/lib/restore-undo";
-import {
-  parseReminderClearUndo,
-  REMINDER_CLEAR_UNDO_STORAGE_KEY,
-} from "@/lib/reminder-clear-undo";
 import type { ReviewMoveLogEntry } from "@/lib/review-log";
-import {
-  parseReviewClearUndo,
-  REVIEW_CLEAR_UNDO_STORAGE_KEY,
-} from "@/lib/review-clear-undo";
 import {
   clearStoredShoppingTripDraft,
   clearStoredShoppingTripSummary,
@@ -64,15 +62,22 @@ export function useRestoreUndo({
   clearKeptUndos,
 }: UseRestoreUndoOptions) {
   const [record, setRecord] = React.useState<RestoreUndoRecord | null>(null);
+  const recordRef = React.useRef<RestoreUndoRecord | null>(null);
+  const versionRef = React.useRef(0);
+  const updateRecord = React.useCallback((next: RestoreUndoRecord | null) => {
+    recordRef.current = next;
+    versionRef.current += 1;
+    setRecord(next);
+  }, []);
 
   // Load a kept snapshot once after mount and follow other tabs.
   React.useEffect(() => {
     const storage = getBrowserUndoStorage();
     const load = () => {
       try {
-        setRecord(loadStoredRestoreUndo(storage, new Date()));
+        updateRecord(loadStoredRestoreUndo(storage, new Date()));
       } catch {
-        setRecord(null);
+        updateRecord(null);
       }
     };
     load();
@@ -81,18 +86,18 @@ export function useRestoreUndo({
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, []);
+  }, [updateRecord]);
 
   // Remove the saved copy at its 24-hour end.
   React.useEffect(() => {
     if (!record) return;
     const delay = Math.max(0, restoreUndoExpiresAt(record) - Date.now());
     const timer = window.setTimeout(() => {
-      clearStoredRestoreUndo(getBrowserUndoStorage());
-      setRecord(null);
+      clearBrowserStorageValue(RESTORE_UNDO_STORAGE_KEY);
+      updateRecord(null);
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [record]);
+  }, [record, updateRecord]);
 
   /** Snapshots the live state at confirm time, before the restore writes anything. */
   const capture = React.useCallback((): RestoreUndoRecord => {
@@ -101,10 +106,12 @@ export function useRestoreUndo({
       reminderHistory: getReminderEntries(),
       reviewMoveLog: getReviewEntries(),
     });
-    return createRestoreUndoRecord(stateRef.current, sections, new Date(), {
-      reviewLog: readBrowserStorageValue(REVIEW_CLEAR_UNDO_STORAGE_KEY),
-      reminderHistory: readBrowserStorageValue(REMINDER_CLEAR_UNDO_STORAGE_KEY),
-    });
+    return createRestoreUndoRecord(
+      stateRef.current,
+      sections,
+      new Date(),
+      captureKeptUndoRawValues(readBrowserStorageValue, new Date()),
+    );
   }, [stateRef, getPantrySections, getReminderEntries, getReviewEntries]);
 
   /**
@@ -116,30 +123,33 @@ export function useRestoreUndo({
       const storage = getBrowserUndoStorage();
       if (!storage) throw new Error("Browser storage is not available.");
       persistStoredRestoreUndo(storage, next);
-      setRecord(next);
+      notifyBrowserStorageKey(RESTORE_UNDO_STORAGE_KEY, serializeRestoreUndo(next));
+      updateRecord(next);
       return true;
     } catch (error) {
       console.warn("[daystack] Could not save the restore Undo snapshot.", error);
-      try {
-        clearStoredRestoreUndo(getBrowserUndoStorage());
-      } catch {
-        // Storage is already failing; the copy was never offered.
-      }
-      setRecord(null);
+      clearBrowserStorageValue(RESTORE_UNDO_STORAGE_KEY);
+      updateRecord(null);
       return false;
     }
-  }, []);
+  }, [updateRecord]);
 
   const clear = React.useCallback(() => {
-    clearStoredRestoreUndo(getBrowserUndoStorage());
-    setRecord(null);
-  }, []);
+    clearBrowserStorageValue(RESTORE_UNDO_STORAGE_KEY);
+    updateRecord(null);
+  }, [updateRecord]);
 
-  const undo = React.useCallback((): boolean => {
+  const undo = React.useCallback((expectedToken?: string): boolean => {
     const storage = getBrowserUndoStorage();
     const stored = loadStoredRestoreUndo(storage, new Date());
     if (!stored) {
-      setRecord(null);
+      updateRecord(null);
+      return false;
+    }
+    if (
+      expectedToken !== undefined &&
+      `${stored.savedAt}#${versionRef.current}` !== expectedToken
+    ) {
       return false;
     }
     applyRestoreUndoRecord(stored, {
@@ -161,19 +171,18 @@ export function useRestoreUndo({
       writeStorage: restoreBrowserStorageValue,
       applyKeptUndos: (kept) => {
         clearKeptUndos();
-        const now = new Date();
-        if (kept.reviewLog && parseReviewClearUndo(kept.reviewLog, now)) {
-          restoreBrowserStorageValue(REVIEW_CLEAR_UNDO_STORAGE_KEY, kept.reviewLog);
-        }
-        if (kept.reminderHistory && parseReminderClearUndo(kept.reminderHistory, now)) {
-          restoreBrowserStorageValue(REMINDER_CLEAR_UNDO_STORAGE_KEY, kept.reminderHistory);
-        }
+        restoreKeptUndoRawValues(restoreBrowserStorageValue, kept, new Date());
       },
     });
-    clearStoredRestoreUndo(storage);
-    setRecord(null);
+    clearBrowserStorageValue(RESTORE_UNDO_STORAGE_KEY);
+    updateRecord(null);
     return true;
-  }, [commit, clearKeptUndos, setReviewEntries, setReminderEntries, setPantrySections]);
+  }, [commit, clearKeptUndos, setReviewEntries, setReminderEntries, setPantrySections, updateRecord]);
+
+  const getToken = React.useCallback(() => {
+    const current = recordRef.current;
+    return current ? `${current.savedAt}#${versionRef.current}` : null;
+  }, []);
 
   const info = React.useMemo<RestoreUndoSummary | null>(
     () => (record ? restoreUndoSummary(record) : null),
@@ -181,7 +190,7 @@ export function useRestoreUndo({
   );
 
   return React.useMemo(
-    () => ({ info, capture, save, clear, undo }),
-    [info, capture, save, clear, undo],
+    () => ({ info, capture, save, clear, undo, getToken }),
+    [info, capture, save, clear, undo, getToken],
   );
 }

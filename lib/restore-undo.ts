@@ -30,9 +30,14 @@ export interface RestoreUndoSnapshot {
 }
 
 export interface RestoreUndoKeptUndos {
-  /** Raw cleared-log Undo copies from just before the restore, or null when none existed. */
+  /** Raw kept Undo copies from just before the restore, or null when none existed. */
   reviewLog: string | null;
   reminderHistory: string | null;
+  focusHistory: string | null;
+  deletedItem: string | null;
+  restock: string | null;
+  shoppingRow: string | null;
+  shoppingTrip: string | null;
 }
 
 export interface RestoreUndoRecord {
@@ -56,22 +61,52 @@ export interface RestoreUndoApplyHooks {
   applyKeptUndos?(keptUndos: RestoreUndoKeptUndos): void;
 }
 
-const EMPTY_KEPT_UNDOS: RestoreUndoKeptUndos = { reviewLog: null, reminderHistory: null };
+export const EMPTY_RESTORE_KEPT_UNDOS: RestoreUndoKeptUndos = {
+  reviewLog: null,
+  reminderHistory: null,
+  focusHistory: null,
+  deletedItem: null,
+  restock: null,
+  shoppingRow: null,
+  shoppingTrip: null,
+};
 
 const isoString = z.string().refine((value) => !Number.isNaN(new Date(value).getTime()), {
   message: "Invalid date",
 });
 
-const keptUndoRawSchema = z.string().max(200_000).nullable();
+const keptUndoRawSchema = z.string().max(500_000).nullable();
+
+const keptUndosFileSchema = z.object({
+  reviewLog: keptUndoRawSchema.optional(),
+  reminderHistory: keptUndoRawSchema.optional(),
+  focusHistory: keptUndoRawSchema.optional(),
+  deletedItem: keptUndoRawSchema.optional(),
+  restock: keptUndoRawSchema.optional(),
+  shoppingRow: keptUndoRawSchema.optional(),
+  shoppingTrip: keptUndoRawSchema.optional(),
+});
 
 const restoreUndoFileSchema = z.object({
   version: z.literal(1),
   savedAt: isoString,
   backup: z.unknown(),
-  keptUndos: z
-    .object({ reviewLog: keptUndoRawSchema, reminderHistory: keptUndoRawSchema })
-    .optional(),
+  keptUndos: keptUndosFileSchema.optional(),
 });
+
+function normalizeKeptUndos(
+  value: z.infer<typeof keptUndosFileSchema> | undefined,
+): RestoreUndoKeptUndos {
+  return {
+    reviewLog: value?.reviewLog ?? null,
+    reminderHistory: value?.reminderHistory ?? null,
+    focusHistory: value?.focusHistory ?? null,
+    deletedItem: value?.deletedItem ?? null,
+    restock: value?.restock ?? null,
+    shoppingRow: value?.shoppingRow ?? null,
+    shoppingTrip: value?.shoppingTrip ?? null,
+  };
+}
 
 function fullSectionsFromBackup(parsed: ParsedBackup): LocalBackupState | null {
   if (
@@ -107,7 +142,7 @@ export function createRestoreUndoRecord(
   state: PersistedState,
   sections: LocalBackupState,
   now: Date = new Date(),
-  keptUndos: RestoreUndoKeptUndos = EMPTY_KEPT_UNDOS,
+  keptUndos: RestoreUndoKeptUndos = EMPTY_RESTORE_KEPT_UNDOS,
 ): RestoreUndoRecord {
   const savedAt = now.toISOString();
   const raw = serializeBackup(
@@ -127,10 +162,7 @@ export function createRestoreUndoRecord(
       reset: JSON.parse(JSON.stringify(parsed.reset)) as ResetState,
       sections: JSON.parse(JSON.stringify(allSections)) as LocalBackupState,
     },
-    keptUndos: {
-      reviewLog: keptUndos.reviewLog,
-      reminderHistory: keptUndos.reminderHistory,
-    },
+    keptUndos: normalizeKeptUndos(keptUndos),
   };
 }
 
@@ -188,7 +220,7 @@ export function parseRestoreUndo(
         reset: backup.reset,
         sections,
       },
-      keptUndos: parsed.data.keptUndos ?? EMPTY_KEPT_UNDOS,
+      keptUndos: normalizeKeptUndos(parsed.data.keptUndos),
     };
     return isRestoreUndoActive(record, now) ? record : null;
   } catch {

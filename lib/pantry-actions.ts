@@ -413,17 +413,17 @@ export function deletePantryItem(
   id: string,
   now: Date,
   makeId: () => string,
-): { data: PantryDataState; deleted: boolean } {
+): { data: PantryDataState; deleted: boolean; historyEntryId: string | null } {
   const target = data.items.find((item) => item.id === id);
-  if (!target) return { data, deleted: false };
+  if (!target) return { data, deleted: false, historyEntryId: null };
   const items = data.items.filter((item) => item.id !== id);
-  const itemHistory =
+  const historyEntry =
     target.category === "Food"
-      ? recordItemHistory(
-          data.itemHistory,
-          buildPantryHistoryEntry("deleted", target, null, now.toISOString(), makeId()),
-        )
-      : data.itemHistory;
+      ? buildPantryHistoryEntry("deleted", target, null, now.toISOString(), makeId())
+      : null;
+  const itemHistory = historyEntry
+    ? recordItemHistory(data.itemHistory, historyEntry)
+    : data.itemHistory;
   return {
     data: {
       ...data,
@@ -432,6 +432,51 @@ export function deletePantryItem(
       itemHistory,
     },
     deleted: true,
+    historyEntryId: historyEntry?.id ?? null,
+  };
+}
+
+export interface DeletedPantryItemSnapshot {
+  item: Item;
+  index: number;
+  historyEntryId: string | null;
+  restockPurchases?: RestockPurchase[];
+}
+
+/**
+ * Puts a deleted card back at its old place, removes its Deleted history row,
+ * and brings back any restock purchase that the delete pruned. It leaves
+ * newer edits to other cards and sections alone.
+ */
+export function undoDeletePantryItem(
+  data: PantryDataState,
+  snapshot: DeletedPantryItemSnapshot,
+  now: Date,
+): { data: PantryDataState; restored: boolean } {
+  if (data.items.some((item) => item.id === snapshot.item.id)) {
+    return { data, restored: false };
+  }
+  const items = [...data.items];
+  const index = Math.max(0, Math.min(Math.floor(snapshot.index), items.length));
+  items.splice(index, 0, snapshot.item);
+  let itemHistory = data.itemHistory;
+  if (snapshot.historyEntryId) {
+    itemHistory = removeItemHistoryEntry(itemHistory, snapshot.historyEntryId);
+  }
+  let restockState = data.restockState;
+  for (const purchase of snapshot.restockPurchases ?? []) {
+    if (purchase.itemId !== snapshot.item.id) continue;
+    if (restockState.purchases.some((entry) => entry.id === purchase.id)) continue;
+    restockState = addRestockPurchase(restockState, purchase);
+  }
+  return {
+    data: {
+      ...data,
+      items,
+      restockState: pruneRestockState(restockState, items, now),
+      itemHistory,
+    },
+    restored: true,
   };
 }
 

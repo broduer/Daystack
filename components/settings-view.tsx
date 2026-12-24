@@ -9,6 +9,8 @@ import { useToast } from "@/components/ui/toast";
 import { useApp } from "@/components/app-provider";
 import { useFocus } from "@/components/focus-provider";
 import { ReminderHistoryList } from "@/components/reminder-history-list";
+import { KeptUndoNotice } from "@/components/kept-undo-notice";
+import { KeptUndoRecoveryCard } from "@/components/kept-undo-recovery-card";
 import type { FocusNotificationPermission } from "@/lib/focus";
 import {
   getNativeReminderPermission,
@@ -24,6 +26,7 @@ export function SettingsView() {
     reminderHistoryUndo,
     clearReminderHistory,
     undoClearReminderHistory,
+    getReminderHistoryUndoToken,
     restoreUndo,
     undoRestore,
   } = useApp();
@@ -75,8 +78,8 @@ export function SettingsView() {
               ? "Unavailable"
               : "On";
 
-  const handleUndoClearReminderHistory = () => {
-    const restored = undoClearReminderHistory();
+  const handleUndoClearReminderHistory = (expectedSavedAt?: string) => {
+    const restored = undoClearReminderHistory(expectedSavedAt);
     toast(
       restored
         ? {
@@ -86,7 +89,8 @@ export function SettingsView() {
           }
         : {
             title: "Could not undo clear",
-            description: "The 24-hour Undo copy has expired. Reminder history stays cleared.",
+            description:
+              "The 24-hour Undo copy has expired or a newer clear replaced it. Reminder history stays as it is.",
             tone: "danger",
           },
     );
@@ -113,6 +117,7 @@ export function SettingsView() {
   const handleConfirm = () => {
     const count = reminderHistory.length;
     clearReminderHistory(true);
+    const undoToken = getReminderHistoryUndoToken() ?? undefined;
     setConfirmOpen(false);
     toast({
       title: "Reminder history cleared",
@@ -121,7 +126,7 @@ export function SettingsView() {
       duration: 7000,
       action: {
         label: "Undo",
-        onClick: handleUndoClearReminderHistory,
+        onClick: () => handleUndoClearReminderHistory(undoToken),
       },
     });
   };
@@ -179,6 +184,8 @@ export function SettingsView() {
           </div>
         </section>
       ) : null}
+
+      <KeptUndoRecoveryCard />
 
       <section
         aria-labelledby="settings-background-reminders-title"
@@ -273,22 +280,18 @@ export function SettingsView() {
           />
         </div>
         {reminderHistoryUndo ? (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line/70 bg-canvas/30 px-3 py-2">
-            <p className="text-[11px] font-semibold leading-relaxed text-muted">
-              {reminderHistoryUndo.count === 1
-                ? "1 cleared reminder is"
-                : `${reminderHistoryUndo.count} cleared reminders are`}{" "}
-              kept for Undo for 24 hours.
-            </p>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={handleUndoClearReminderHistory}
-              className="h-11 px-3 text-xs"
-            >
-              Undo clear
-            </Button>
+          <div className="mt-4">
+            <KeptUndoNotice
+              message={
+                <>
+                  {reminderHistoryUndo.count === 1
+                    ? "1 cleared reminder is"
+                    : `${reminderHistoryUndo.count} cleared reminders are`}{" "}
+                  kept for Undo for 24 hours.
+                </>
+              }
+              onUndo={() => handleUndoClearReminderHistory()}
+            />
           </div>
         ) : null}
         {reminderHistory.length > 0 ? (

@@ -1,0 +1,13 @@
+/** Storage keys for every kept Undo copy. Old keys stay the same. */
+export const KEPT_UNDO_KEYS = {
+  reviewLog: "daystack:review-log-undo:v1",
+  reminderHistory: "daystack:reminder-history-undo:v1",
+  focusHistory: "daystack:focus-history-undo:v1",
+  deletedItem: "daystack:item-delete-undo:v1",
+  restock: "daystack:restock-undo:v1",
+  shoppingRow: "daystack:shopping-row-undo:v1",
+  restore: "daystack:restore-undo:v1",
+  shoppingTrip: "daystack:shopping-trip-summary:v1",
+} as const;
+
+export type KeptUndoKeyName = keyof typeof KEPT_UNDO_KEYS;

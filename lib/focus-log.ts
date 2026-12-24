@@ -29,7 +29,7 @@ const focusLogFileSchema = z.union([
   z.array(focusLogEntrySchema),
 ]);
 
-function normalizeEntries(entries: FocusLogEntry[]): FocusLogEntry[] {
+export function normalizeFocusLogEntries(entries: FocusLogEntry[]): FocusLogEntry[] {
   const seen = new Set<string>();
   const unique: FocusLogEntry[] = [];
   for (const entry of entries) {
@@ -52,21 +52,21 @@ export function parseFocusLog(raw: string | null): FocusLogEntry[] {
     const parsed = focusLogFileSchema.safeParse(JSON.parse(raw));
     if (!parsed.success) return [];
     const entries = Array.isArray(parsed.data) ? parsed.data : parsed.data.entries;
-    return normalizeEntries(entries);
+    return normalizeFocusLogEntries(entries);
   } catch {
     return [];
   }
 }
 
 export function serializeFocusLog(entries: FocusLogEntry[]): string {
-  return JSON.stringify({ version: 1, entries: normalizeEntries(entries) });
+  return JSON.stringify({ version: 1, entries: normalizeFocusLogEntries(entries) });
 }
 
 export function appendFocusLogEntry(entries: FocusLogEntry[], entry: FocusLogEntry): FocusLogEntry[] {
   // A session that was already logged keeps its first entry (for example, a completed
   // timer that is then marked Done or ended does not overwrite the original finish time).
-  if (entries.some((existing) => existing.id === entry.id)) return normalizeEntries(entries);
-  return normalizeEntries([entry, ...entries]);
+  if (entries.some((existing) => existing.id === entry.id)) return normalizeFocusLogEntries(entries);
+  return normalizeFocusLogEntries([entry, ...entries]);
 }
 
 /**
@@ -120,7 +120,7 @@ export function focusMinutesThisWeek(entries: FocusLogEntry[], now: Date): numbe
 /** The most recent sessions, newest first. */
 export function recentFocusSessions(entries: FocusLogEntry[], limit = 10): FocusLogEntry[] {
   const safeLimit = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 10;
-  return normalizeEntries(entries).slice(0, safeLimit);
+  return normalizeFocusLogEntries(entries).slice(0, safeLimit);
 }
 
 /** Clears the focus log only after the user confirms; cancel keeps every entry. */
@@ -178,5 +178,5 @@ export function focusStreaks(entries: FocusLogEntry[], now: Date): FocusStreaks 
  * Current entries win on duplicate ids, and the result is sorted newest first.
  */
 export function restoreFocusHistory(current: FocusLogEntry[], cleared: FocusLogEntry[]): FocusLogEntry[] {
-  return normalizeEntries([...current, ...cleared]);
+  return normalizeFocusLogEntries([...current, ...cleared]);
 }
