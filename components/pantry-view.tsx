@@ -14,6 +14,7 @@ import {
   RefreshCw,
   ShoppingCart,
   Sparkles,
+  Trash2,
   Utensils,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
@@ -33,7 +34,6 @@ import {
   RESTOCK_LATER_DAYS,
   buildMealIdeas,
   buildRestockCards,
-  buildShoppingList,
   expiredItems,
   expiryInfo,
   isLowStock,
@@ -50,6 +50,7 @@ import {
   type ShoppingItem,
 } from "@/lib/pantry";
 import type { ItemHistoryEntry } from "@/lib/item-history";
+import { buildPantryOffer, buildShoppingRows } from "@/lib/shopping";
 import {
   addDays,
   formatMinutes,
@@ -102,6 +103,7 @@ export function PantryView() {
     hydrated,
     adjustQuantity,
     addItems,
+    deleteItem,
     loadDemo,
     restockState,
     itemHistory,
@@ -111,11 +113,20 @@ export function PantryView() {
     editRestockPurchase,
     completeRestockPurchase,
     undoRestockCompletion,
+    shoppingState,
+    gotShoppingItem,
+    markShoppingNotFound,
+    clearShoppingNotFound,
+    moveShoppingToNextWeek,
+    undoShoppingChange,
+    addShoppingItemToPantry,
+    dismissShoppingOffer,
   } = useApp();
   const complete = useCompletion();
   const { toast } = useToast();
   const now = useNow();
   const [addOpen, setAddOpen] = React.useState(false);
+  const [deletingItem, setDeletingItem] = React.useState<Item | null>(null);
   const [editingRestock, setEditingRestock] = React.useState<RestockPurchase | null>(null);
   const [ideaIndex, setIdeaIndex] = React.useState(0);
   const [copied, setCopied] = React.useState(false);
@@ -129,10 +140,12 @@ export function PantryView() {
     () => buildRestockCards(items, now, restockState),
     [items, now, restockState],
   );
-  const shopping = React.useMemo(
-    () => buildShoppingList(items, now, restockState),
-    [items, now, restockState],
+  const shoppingView = React.useMemo(
+    () => buildShoppingRows(items, now, restockState, shoppingState),
+    [items, now, restockState, shoppingState],
   );
+  const shopping = shoppingView.list;
+  const pantryOffers = shoppingView.offers;
   const ideas = React.useMemo(() => buildMealIdeas(items, now), [items, now]);
   const idea = ideas.length > 0 ? ideas[ideaIndex % ideas.length] : null;
 
@@ -174,6 +187,22 @@ export function PantryView() {
   const handleDemo = () => {
     const count = loadDemo();
     toast({ title: "Demo mode loaded", description: `${count} cards are ready, including a stocked pantry.`, tone: "success" });
+  };
+
+  const handleDeleteConfirm = () => {
+    if (!deletingItem) return;
+    const title = deletingItem.title;
+    const deleted = deleteItem(deletingItem.id);
+    setDeletingItem(null);
+    if (!deleted) {
+      toast({ title: "Item is already gone", description: `“${title}” is no longer in Pantry.`, tone: "default" });
+      return;
+    }
+    toast({
+      title: `Deleted · ${title}`,
+      description: "Removed from Pantry. Its item history is kept.",
+      tone: "default",
+    });
   };
 
   const handleRestockBuy = (card: RestockCardModel, newExpiry: string) => {
@@ -261,6 +290,87 @@ export function PantryView() {
       title: `Hidden for ${RESTOCK_LATER_DAYS} days`,
       description: `“${card.title}” comes back as a restock card on ${formatShortDate(new Date(until))}.`,
       tone: "default",
+    });
+  };
+
+  const handleGotShopping = (entry: ShoppingItem) => {
+    const undo = gotShoppingItem(entry);
+    if (!undo) return;
+    const offer = buildPantryOffer(entry, items, now);
+    toast({
+      title: `Got it · ${entry.title}`,
+      description: offer
+        ? "Removed from the shopping list. Add it to Pantry below if you bought it."
+        : "Removed from the shopping list.",
+      tone: "success",
+      action: {
+        label: "Undo",
+        onClick: () => {
+          undoShoppingChange(undo);
+          toast({
+            title: "Shopping row restored",
+            description: `“${entry.title}” is back on the list.`,
+            tone: "default",
+          });
+        },
+      },
+    });
+  };
+
+  const handlePantryAdd = (entry: ShoppingItem) => {
+    const added = addShoppingItemToPantry(entry);
+    if (!added) {
+      toast({
+        title: "Could not add to Pantry",
+        description: `“${entry.title}” is no longer an active Pantry item.`,
+        tone: "danger",
+      });
+      return;
+    }
+    const amount = quantityLabel({ quantity: added.quantityAdded, unit: added.unit });
+    const after = quantityLabel({ quantity: added.quantityAfter, unit: added.unit });
+    toast({
+      title: `Added to Pantry · ${added.title}`,
+      description: `+${amount} added (now ${after}).`,
+      tone: "success",
+    });
+  };
+
+  const handleDismissPantryOffer = (entry: ShoppingItem) => {
+    dismissShoppingOffer(entry);
+  };
+
+  const handleShoppingNotFound = (entry: ShoppingItem) => {
+    if (entry.notFound) {
+      const undo = clearShoppingNotFound(entry);
+      if (!undo) return;
+      toast({
+        title: `Mark cleared · ${entry.title}`,
+        description: "The shopping row is active again.",
+        tone: "default",
+        action: { label: "Undo", onClick: () => undoShoppingChange(undo) },
+      });
+      return;
+    }
+    const undo = markShoppingNotFound(entry);
+    if (!undo) return;
+    toast({
+      title: `Not found · ${entry.title}`,
+      description: "Kept on the list and marked Not found. Move it to next week when you are ready.",
+      tone: "default",
+      action: { label: "Undo", onClick: () => undoShoppingChange(undo) },
+    });
+  };
+
+  const handleMoveShoppingNextWeek = (entry: ShoppingItem) => {
+    const moved = moveShoppingToNextWeek(entry);
+    if (!moved) return;
+    const until = parseIso(moved.until);
+    toast({
+      title: `Moved to next week · ${entry.title}`,
+      description: until ? `Comes back ${formatShortDate(until)}.` : "Comes back next week.",
+      tone: "default",
+      action: { label: "Undo", onClick: () => undoShoppingChange(moved.undo) },
     });
   };
 
@@ -463,6 +573,7 @@ export function PantryView() {
                       history={itemHistory.filter((entry) => entry.itemId === item.id)}
                       onAdjust={(delta) => adjustQuantity(item.id, delta)}
                       onDone={() => handleDone(item)}
+                      onDelete={() => setDeletingItem(item)}
                     />
                   ))}
                 </div>
@@ -490,6 +601,51 @@ export function PantryView() {
                   quantities or cards change.
                 </p>
 
+                {pantryOffers.length > 0 ? (
+                  <div className="mt-4 space-y-2">
+                    {pantryOffers.map((entry) => {
+                      const offer = buildPantryOffer(entry, items, now);
+                      if (!offer) return null;
+                      return (
+                        <section
+                          key={entry.key}
+                          aria-label={`Pantry add offer for ${offer.title}`}
+                          className="rounded-2xl border border-accent/25 bg-accent/[0.07] p-3"
+                        >
+                          <p className="text-xs font-semibold text-ink">Add {offer.title} to Pantry?</p>
+                          <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                            Adds {quantityLabel({ quantity: offer.quantity, unit: offer.unit })} to stock (
+                            {quantityLabel({ quantity: offer.quantityBefore, unit: offer.unit })} →{" "}
+                            {quantityLabel({ quantity: offer.quantityAfter, unit: offer.unit })}).
+                          </p>
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => handlePantryAdd(entry)}
+                              aria-label={`Add ${offer.title} to Pantry`}
+                              className="h-10 border-accent/25 bg-accent/[0.09] px-3 text-xs text-accent hover:border-accent/40"
+                            >
+                              Add to Pantry
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleDismissPantryOffer(entry)}
+                              aria-label={`Dismiss Pantry add offer for ${offer.title}`}
+                              className="h-10 px-3 text-xs"
+                            >
+                              Not now
+                            </Button>
+                          </div>
+                        </section>
+                      );
+                    })}
+                  </div>
+                ) : null}
+
                 {shopping.length === 0 ? (
                   <div className="mt-5 rounded-2xl border border-dashed border-line-strong bg-canvas/40 px-4 py-6 text-center">
                     <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-accent/10 text-accent">
@@ -505,6 +661,9 @@ export function PantryView() {
                     shopping={shopping}
                     onCompleteRestock={handleRestockComplete}
                     onEditRestock={handleRestockEditOpen}
+                    onGotShopping={handleGotShopping}
+                    onNotFoundShopping={handleShoppingNotFound}
+                    onMoveShoppingNextWeek={handleMoveShoppingNextWeek}
                   />
                 )}
 
@@ -543,6 +702,44 @@ export function PantryView() {
           </div>
         </>
       )}
+
+      {itemHistory.length > 0 ? (
+        <section aria-labelledby="pantry-history-title" className="mt-8">
+          <details className="rounded-3xl border border-line bg-surface/60 px-4 py-3 shadow-card sm:px-5">
+            <summary
+              id="pantry-history-title"
+              className="cursor-pointer select-none text-sm font-semibold text-ink"
+            >
+              All item history <span className="font-bold text-faint">({itemHistory.length})</span>
+            </summary>
+            <p className="mt-1 text-[11px] leading-relaxed text-faint">
+              Every Pantry stock change, newest first, including items deleted from Pantry.
+            </p>
+            <div className="mt-3">
+              <ItemHistoryList entries={itemHistory} ariaLabel="Pantry item history" showItemTitle />
+            </div>
+          </details>
+        </section>
+      ) : null}
+
+      {deletingItem ? (
+        <Modal
+          open
+          onClose={() => setDeletingItem(null)}
+          title={`Delete ${deletingItem.title}?`}
+          description={`This removes “${deletingItem.title}” and its stock (${quantityLabel(deletingItem)}) from Pantry. Its item history stays.`}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setDeletingItem(null)}>
+                Cancel
+              </Button>
+              <Button variant="danger" onClick={handleDeleteConfirm}>
+                Delete item
+              </Button>
+            </>
+          }
+        />
+      ) : null}
 
       {editingRestock ? (
         <EditRestockDialog
@@ -699,12 +896,14 @@ export function PantryRow({
   now,
   onAdjust,
   onDone,
+  onDelete,
   history = [],
 }: {
   item: Item;
   now: Date;
   onAdjust: (delta: number) => void;
   onDone: () => void;
+  onDelete?: () => void;
   history?: ItemHistoryEntry[];
 }) {
   const info = expiryInfo(item, now);
@@ -789,6 +988,18 @@ export function PantryRow({
           size="sm"
           className="h-11 w-11 shrink-0 px-0"
         />
+        {onDelete ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onDelete}
+            className="h-11 w-11 shrink-0 px-0 text-faint hover:text-danger"
+            aria-label={`Delete ${item.title} from Pantry`}
+            title="Delete from Pantry"
+          >
+            <Trash2 className="h-4 w-4" strokeWidth={1.9} />
+          </Button>
+        ) : null}
         <Button
           variant="secondary"
           size="sm"
@@ -819,14 +1030,25 @@ function ShoppingGroups({
   shopping,
   onCompleteRestock,
   onEditRestock,
+  onGotShopping,
+  onNotFoundShopping,
+  onMoveShoppingNextWeek,
 }: {
   shopping: ShoppingItem[];
   onCompleteRestock?: (entry: ShoppingItem) => void;
   onEditRestock?: (entry: ShoppingItem) => void;
+  onGotShopping?: (entry: ShoppingItem) => void;
+  onNotFoundShopping?: (entry: ShoppingItem) => void;
+  onMoveShoppingNextWeek?: (entry: ShoppingItem) => void;
 }) {
   const restock = shopping.filter((entry) => entry.group === "restock");
   const low = shopping.filter((entry) => entry.group === "low");
   const useFirst = shopping.filter((entry) => entry.group === "use-first");
+  const normalRowProps = {
+    onGotShopping,
+    onNotFoundShopping,
+    onMoveShoppingNextWeek,
+  };
   return (
     <div className="mt-4 space-y-3">
       {restock.length > 0 ? (
@@ -850,7 +1072,7 @@ function ShoppingGroups({
             Running low
           </p>
           {low.map((entry) => (
-            <ShoppingRow key={entry.key} entry={entry} />
+            <ShoppingRow key={entry.key} entry={entry} {...normalRowProps} />
           ))}
         </div>
       ) : null}
@@ -860,7 +1082,7 @@ function ShoppingGroups({
             Use first, or replace
           </p>
           {useFirst.map((entry) => (
-            <ShoppingRow key={entry.key} entry={entry} />
+            <ShoppingRow key={entry.key} entry={entry} {...normalRowProps} />
           ))}
         </div>
       ) : null}
@@ -872,13 +1094,20 @@ function ShoppingRow({
   entry,
   onCompleteRestock,
   onEditRestock,
+  onGotShopping,
+  onNotFoundShopping,
+  onMoveShoppingNextWeek,
 }: {
   entry: ShoppingItem;
   onCompleteRestock?: (entry: ShoppingItem) => void;
   onEditRestock?: (entry: ShoppingItem) => void;
+  onGotShopping?: (entry: ShoppingItem) => void;
+  onNotFoundShopping?: (entry: ShoppingItem) => void;
+  onMoveShoppingNextWeek?: (entry: ShoppingItem) => void;
 }) {
+  const isRestock = entry.group === "restock";
   return (
-    <div className="flex items-center gap-3 border-b border-line/60 px-3.5 py-3 last:border-b-0">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line/60 px-3.5 py-3 last:border-b-0">
       <span
         className={cn(
           "h-2 w-2 shrink-0 rounded-full",
@@ -886,7 +1115,7 @@ function ShoppingRow({
         )}
         aria-hidden="true"
       />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-[9rem] flex-1">
         <p className="break-words text-sm font-semibold text-ink">
           {entry.title}
           <span className="ml-1.5 text-xs font-medium text-faint">
@@ -895,8 +1124,26 @@ function ShoppingRow({
           </span>
         </p>
         <p className="mt-0.5 text-[11px] leading-snug text-faint">{entry.reasons.join(" · ")}</p>
+        {!isRestock && entry.notFound ? (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Badge tone="warn" size="sm">
+              Not found
+            </Badge>
+            {onMoveShoppingNextWeek ? (
+              <button
+                type="button"
+                onClick={() => onMoveShoppingNextWeek(entry)}
+                aria-label={`Move ${entry.title} shopping row to next week`}
+                title="Hide this row for seven days"
+                className="inline-flex min-h-11 items-center rounded-full border border-accent/25 bg-accent/[0.08] px-3 text-[11px] font-bold text-accent transition hover:border-accent/40 hover:bg-accent/[0.14] active:scale-95"
+              >
+                Move to next week
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
-      {entry.group === "restock" && onCompleteRestock ? (
+      {isRestock && onCompleteRestock ? (
         <div className="flex shrink-0 items-center gap-1.5">
           {onEditRestock ? (
             <button
@@ -917,6 +1164,34 @@ function ShoppingRow({
             className="flex min-h-11 shrink-0 items-center rounded-full border border-line px-3 text-[11px] font-bold text-muted transition hover:border-line-strong hover:text-ink"
           >
             Got it
+          </button>
+        </div>
+      ) : null}
+      {!isRestock && onGotShopping && onNotFoundShopping ? (
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onGotShopping(entry)}
+            aria-label={`Got it for ${entry.title}`}
+            title="Remove this row from the shopping list"
+            className="flex min-h-11 shrink-0 items-center rounded-full border border-line px-2.5 text-[11px] font-bold text-muted transition hover:border-line-strong hover:text-ink"
+          >
+            Got it
+          </button>
+          <button
+            type="button"
+            onClick={() => onNotFoundShopping(entry)}
+            aria-label={`Not found for ${entry.title}`}
+            aria-pressed={Boolean(entry.notFound)}
+            title={entry.notFound ? "Clear the Not found mark" : "Keep the row and mark it Not found"}
+            className={cn(
+              "flex min-h-11 shrink-0 items-center rounded-full border px-2.5 text-[11px] font-bold transition",
+              entry.notFound
+                ? "border-warn/40 bg-warn/10 text-warn"
+                : "border-line text-muted hover:border-line-strong hover:text-ink",
+            )}
+          >
+            Not found
           </button>
         </div>
       ) : null}

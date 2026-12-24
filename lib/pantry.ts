@@ -31,6 +31,8 @@ export interface ShoppingItem {
   reasons: string[];
   /** Set on bought restock rows so the list can clear them. */
   purchaseId?: string;
+  /** Set when the shopper marked this normal row Not found. */
+  notFound?: boolean;
 }
 
 export const RESTOCK_STATE_STORAGE_KEY = "daystack:pantry-restock:v1";
@@ -557,24 +559,25 @@ export function shoppingListText(list: ShoppingItem[]): string {
   const restock = list.filter((item) => item.group === "restock");
   const low = list.filter((item) => item.group === "low");
   const useFirst = list.filter((item) => item.group === "use-first");
+  const flag = (item: ShoppingItem) => (item.notFound ? " — Not found" : "");
   if (restock.length > 0) {
     lines.push("Restock");
     for (const item of restock) {
-      lines.push(`- ${item.title} x${item.quantity}${item.unit ? ` ${item.unit}` : ""} (${item.reasons.join(", ")})`);
+      lines.push(`- ${item.title} x${item.quantity}${item.unit ? ` ${item.unit}` : ""} (${item.reasons.join(", ")})${flag(item)}`);
     }
   }
   if (low.length > 0) {
     if (restock.length > 0) lines.push("");
     lines.push("Running low");
     for (const item of low) {
-      lines.push(`- ${item.title} x${item.quantity}${item.unit ? ` ${item.unit}` : ""} (${item.reasons.join(", ")})`);
+      lines.push(`- ${item.title} x${item.quantity}${item.unit ? ` ${item.unit}` : ""} (${item.reasons.join(", ")})${flag(item)}`);
     }
   }
   if (useFirst.length > 0) {
     if (restock.length > 0 || low.length > 0) lines.push("");
     lines.push("Use first, or replace");
     for (const item of useFirst) {
-      lines.push(`- ${item.title} x${item.quantity}${item.unit ? ` ${item.unit}` : ""} (${item.reasons.join(", ")})`);
+      lines.push(`- ${item.title} x${item.quantity}${item.unit ? ` ${item.unit}` : ""} (${item.reasons.join(", ")})${flag(item)}`);
     }
   }
   return lines.join("\n");

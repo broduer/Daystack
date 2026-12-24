@@ -105,7 +105,7 @@ export function ItemCard({ entry, now, index = 0 }: { entry: ScoredItem; now: Da
       tone: "success",
       action: {
         label: "Undo",
-        onClick: () => undoSplit(item.id, result.firstStepId, result.previousEffort),
+        onClick: () => undoSplit(item.id, result.firstStepId, result.previousEffort, result.historyEntryId),
       },
     });
   };

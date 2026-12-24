@@ -154,7 +154,7 @@ export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => v
       action: {
         label: "Undo",
         onClick: () => {
-          restoreItem(result.previous);
+          restoreItem(result.previous, result.historyEntryIds);
           toast({
             title: "Edit undone",
             description: `“${saved.title}” is back as it was.`,

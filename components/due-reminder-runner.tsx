@@ -161,7 +161,13 @@ export function DueReminderRunner() {
             tone: "success",
             action: {
               label: "Undo",
-              onClick: () => undoComplete(itemId, result.spawnedId),
+              onClick: () =>
+                undoComplete(
+                  itemId,
+                  result.spawnedId,
+                  result.historyEntryId,
+                  result.spawnedHistoryEntryId,
+                ),
             },
           });
         }

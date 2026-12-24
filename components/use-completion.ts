@@ -27,7 +27,16 @@ export function useCompletion() {
         title: `${options.title} · ${result.title}`,
         description: options.describe(result),
         tone: "success",
-        action: { label: "Undo", onClick: () => undoComplete(item.id, result.spawnedId) },
+        action: {
+          label: "Undo",
+          onClick: () =>
+            undoComplete(
+              item.id,
+              result.spawnedId,
+              result.historyEntryId,
+              result.spawnedHistoryEntryId,
+            ),
+        },
       });
       return result;
     },

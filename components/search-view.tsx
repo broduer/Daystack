@@ -227,10 +227,22 @@ export function SearchView() {
       return;
     }
     if (action === "close") {
-      const closed: Array<{ id: string; spawnedId: string | null }> = [];
+      const closed: Array<{
+        id: string;
+        spawnedId: string | null;
+        historyEntryId: string | null;
+        spawnedHistoryEntryId: string | null;
+      }> = [];
       for (const id of plan.itemIds) {
         const result = completeItem(id);
-        if (result) closed.push({ id, spawnedId: result.spawnedId });
+        if (result) {
+          closed.push({
+            id,
+            spawnedId: result.spawnedId,
+            historyEntryId: result.historyEntryId,
+            spawnedHistoryEntryId: result.spawnedHistoryEntryId,
+          });
+        }
       }
       if (closed.length === 0) return;
       setSelectedIds(new Set());
@@ -240,7 +252,15 @@ export function SearchView() {
         tone: "success",
         action: {
           label: "Undo",
-          onClick: () => closed.forEach((entry) => undoComplete(entry.id, entry.spawnedId)),
+          onClick: () =>
+            closed.forEach((entry) =>
+              undoComplete(
+                entry.id,
+                entry.spawnedId,
+                entry.historyEntryId,
+                entry.spawnedHistoryEntryId,
+              ),
+            ),
         },
       });
       return;

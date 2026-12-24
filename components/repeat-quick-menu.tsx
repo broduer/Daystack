@@ -221,7 +221,7 @@ export function RepeatQuickMenu({
       action: {
         label: "Undo",
         onClick: () => {
-          restoreItem(result.previous);
+          restoreItem(result.previous, result.historyEntryIds);
           toast({
             title: "Repeat cycle undone",
             description: `“${item.title}” is back to ${REPEAT_LABELS[result.previous.repeatCycle].toLowerCase()}.`,
