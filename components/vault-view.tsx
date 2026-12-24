@@ -26,9 +26,19 @@ import { useApp } from "@/components/app-provider";
 import { useCompletion } from "@/components/use-completion";
 import { useToast } from "@/components/ui/toast";
 import { useNow } from "@/components/hooks";
-import { amountOf, buildVault, isRenewalText, vaultDueTone } from "@/lib/vault";
+import {
+  amountOf,
+  buildVault,
+  buildVaultForecast,
+  buildVaultPaidTrend,
+  isRenewalText,
+  vaultDueTone,
+  type VaultForecast,
+  type VaultPaidMonth,
+} from "@/lib/vault";
 import { isOverdue } from "@/lib/stack";
 import {
+  addDays,
   dueLabel,
   formatDueTime,
   formatMoney,
@@ -64,6 +74,8 @@ export function VaultView() {
     [vault.items, now],
   );
   const monthCount = monthItems.length;
+  const forecast = React.useMemo(() => buildVaultForecast(items, now), [items, now]);
+  const paidTrend = React.useMemo(() => buildVaultPaidTrend(items, now), [items, now]);
 
   const handlePaid = (item: Item): boolean => {
     const renewal = isRenewal(item);
@@ -97,7 +109,7 @@ export function VaultView() {
             Bills and renewals<span className="text-accent">, counted down.</span>
           </>
         }
-        description="Every bill, renewal, and fee in one calm list. See what is due this month, what is overdue, and what repeats next."
+        description="Every bill, renewal, and fee in one calm list. See what is due this month, what is overdue, the next 30 days, and what repeats next."
         actions={
           <>
             <Button variant="secondary" onClick={() => setAddOpen(true)}>
@@ -116,7 +128,11 @@ export function VaultView() {
       />
 
       {isEmpty ? (
-        <VaultEmpty onDemo={handleDemo} onAdd={() => setAddOpen(true)} onDump={() => router.push("/dump")} />
+        <>
+          <VaultEmpty onDemo={handleDemo} onAdd={() => setAddOpen(true)} onDump={() => router.push("/dump")} />
+          <VaultForecastSection forecast={forecast} now={now} />
+          <VaultPaidTrendSection months={paidTrend} />
+        </>
       ) : (
         <>
           <section
@@ -181,6 +197,8 @@ export function VaultView() {
               </div>
             </div>
           </section>
+
+          <VaultForecastSection forecast={forecast} now={now} />
 
           <section aria-labelledby="vault-list-title" className="mt-9">
             <div className="mb-4">
@@ -253,6 +271,8 @@ export function VaultView() {
               </div>
             </section>
           ) : null}
+
+          <VaultPaidTrendSection months={paidTrend} />
         </>
       )}
 
@@ -275,6 +295,170 @@ export function VaultView() {
         }}
       />
     </div>
+  );
+}
+
+function VaultForecastSection({ forecast, now }: { forecast: VaultForecast; now: Date }) {
+  const maxWeekTotal = Math.max(1, ...forecast.weeks.map((week) => week.total));
+  const forecastEnd = addDays(now, 30);
+  return (
+    <section aria-labelledby="vault-forecast-title" className="mt-9">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2.5">
+            <h2
+              id="vault-forecast-title"
+              className="font-display text-[1.75rem] font-semibold leading-none tracking-[-0.025em] text-ink"
+            >
+              Next 30 days
+            </h2>
+            <span className="rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[11px] font-bold leading-none text-muted">
+              {forecast.count}
+            </span>
+          </div>
+          <p className="mt-2 text-xs leading-relaxed text-faint sm:text-[13px]">
+            Open bills due from today through {formatShortDate(forecastEnd)}.{" "}
+            {forecast.count === 0 ? "Nothing is due in this window." : `${formatMoney(forecast.total)} in total.`}
+          </p>
+        </div>
+        <p className="font-display text-[2rem] font-semibold leading-none tracking-[-0.03em] text-accent sm:text-[2.3rem]">
+          {formatMoney(forecast.total)}
+        </p>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
+        <div className="rounded-3xl border border-line bg-surface/80 p-4 shadow-card sm:p-5">
+          <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-faint">By week</p>
+          <ul className="mt-4 grid grid-cols-5 items-end gap-2" aria-label="Forecast by week">
+            {forecast.weeks.map((week) => (
+              <li
+                key={week.index}
+                className="flex min-w-0 flex-col items-center gap-1"
+                title={`${week.label}: ${formatMoney(week.total)}`}
+                aria-label={`${week.label}, ${week.startKey} to ${week.endKey}: ${formatMoney(week.total)}`}
+              >
+                <span
+                  className={cn(
+                    "h-4 text-[9.5px] font-bold tabular-nums",
+                    week.total > 0 ? "text-ink" : "text-transparent",
+                  )}
+                >
+                  {formatMoney(week.total)}
+                </span>
+                <span className="flex h-24 w-full items-end rounded-lg bg-white/[0.04] p-0.5">
+                  <span
+                    className={cn(
+                      "w-full rounded-md transition-all",
+                      week.total > 0 ? "bg-accent/75" : "bg-transparent",
+                    )}
+                    style={{
+                      height:
+                        week.total > 0
+                          ? `${Math.max(8, Math.round((week.total / maxWeekTotal) * 100))}%`
+                          : "0%",
+                    }}
+                  />
+                </span>
+                <span className="text-[10px] font-semibold text-faint">{week.label}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="rounded-3xl border border-line bg-surface/80 p-4 shadow-card sm:p-5">
+          <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-faint">
+            Bills in the next 30 days
+          </p>
+          {forecast.items.length === 0 ? (
+            <p className="mt-3 rounded-2xl border border-dashed border-line-strong bg-canvas/30 px-3.5 py-4 text-xs leading-relaxed text-muted">
+              No bills or renewals are due in the next 30 days.
+            </p>
+          ) : (
+            <ul className="mt-2.5 space-y-1" aria-label="Bills due in the next 30 days">
+              {forecast.items.map((bill) => {
+                const due = parseIso(bill.dueAt);
+                return (
+                  <li
+                    key={bill.id}
+                    className="flex items-center gap-3 border-b border-line/60 py-2.5 last:border-b-0"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block break-words text-sm font-semibold text-ink">{bill.title}</span>
+                      <span className="mt-0.5 block text-[11px] text-faint">
+                        {due ? `${dueLabel(due, now)} · ${formatShortDate(due)}` : bill.dueAt}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-sm font-semibold tabular-nums text-ink">
+                      {bill.amount > 0 ? formatMoney(bill.amount) : "No amount"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function VaultPaidTrendSection({ months }: { months: VaultPaidMonth[] }) {
+  const maxPaidTotal = Math.max(1, ...months.map((month) => month.total));
+  const paidTotal = Math.round(months.reduce((sum, month) => sum + month.total, 0) * 100) / 100;
+  return (
+    <section aria-labelledby="vault-trend-title" className="mt-9">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h2
+            id="vault-trend-title"
+            className="font-display text-[1.75rem] font-semibold leading-none tracking-[-0.025em] text-ink"
+          >
+            Paid over 6 months
+          </h2>
+          <p className="mt-2 text-xs leading-relaxed text-faint sm:text-[13px]">
+            Total paid each month from completed bills and renewals, oldest to newest.
+          </p>
+        </div>
+        <p className="text-sm font-semibold text-muted">
+          6-month total{" "}
+          <span className="ml-1 font-display text-xl text-ink">{formatMoney(paidTotal)}</span>
+        </p>
+      </div>
+      <div className="rounded-3xl border border-line bg-surface/80 p-4 shadow-card sm:p-5">
+        <ul className="grid grid-cols-6 items-end gap-2" aria-label="Total paid per month for the last six months">
+          {months.map((month) => (
+            <li
+              key={month.key}
+              className="flex min-w-0 flex-col items-center gap-1"
+              title={`${month.label} ${month.year}: ${formatMoney(month.total)}`}
+              aria-label={`${month.label} ${month.year}: ${formatMoney(month.total)}`}
+            >
+              <span
+                className={cn(
+                  "h-4 text-[9.5px] font-bold tabular-nums",
+                  month.total > 0 ? "text-ink" : "text-faint/70",
+                )}
+              >
+                {month.total > 0 ? formatMoney(month.total) : "$0"}
+              </span>
+              <span className="flex h-24 w-full items-end rounded-lg bg-white/[0.04] p-0.5">
+                <span
+                  className={cn(
+                    "w-full rounded-md transition-all",
+                    month.total > 0 ? "bg-accent/50" : "bg-transparent",
+                  )}
+                  style={{
+                    height:
+                      month.total > 0
+                        ? `${Math.max(8, Math.round((month.total / maxPaidTotal) * 100))}%`
+                        : "0%",
+                  }}
+                />
+              </span>
+              <span className="text-[10px] font-semibold text-faint">{month.label}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
   );
 }
 
