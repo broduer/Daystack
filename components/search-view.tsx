@@ -112,13 +112,16 @@ export function SearchView() {
   const queryString = searchFiltersToQuery(filters);
   const results = React.useMemo(() => searchItems(items, filters, now), [items, filters, now]);
   const filtersActive = hasActiveSearchFilters(filters);
-  const selectedCount = React.useMemo(
-    () => results.filter((item) => selectedIds.has(item.id)).length,
+  // Bulk actions only touch picked cards that are visible in the current results,
+  // so a filter change never lets Close or Export touch a hidden card.
+  const selectedResults = React.useMemo(
+    () => results.filter((item) => selectedIds.has(item.id)),
     [results, selectedIds],
   );
+  const selectedCount = selectedResults.length;
   const exportSelection = React.useMemo(
-    () => planBulkAction("export", items, selectedIds).exportItems,
-    [items, selectedIds],
+    () => planBulkAction("export", selectedResults, selectedResults.map((item) => item.id)).exportItems,
+    [selectedResults],
   );
 
   const applyFilters = (next: SearchFilters) => {
@@ -202,7 +205,7 @@ export function SearchView() {
   };
 
   const handleBulk = (action: "close" | "snooze") => {
-    const plan = planBulkAction(action, items, selectedIds);
+    const plan = planBulkAction(action, items, selectedResults.map((item) => item.id));
     if (plan.itemIds.length === 0) {
       toast({
         title: "Nothing to update",
