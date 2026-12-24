@@ -10,6 +10,7 @@ coverage
 .vercel
 .api-route-temp
 .api-route-temp-tests
+.share-target-route-temp
 AGENTS.md
 
 # Capacitor / Xcode

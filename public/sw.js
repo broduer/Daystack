@@ -1,5 +1,9 @@
 /* Daystack service worker: offline app shell for the web/PWA build. */
-const CACHE_NAME = "daystack-shell-v3";
+const CACHE_NAME = "daystack-shell-v4";
+const SHARE_CACHE = "daystack-share-v1";
+const SHARE_META_KEY = "/__daystack-share-meta__";
+const SHARE_IMAGE_KEY = "/__daystack-share-image__";
+const MAX_SHARE_IMAGE_BYTES = 6 * 1024 * 1024;
 const CORE_ASSETS = [
   "/",
   "/manifest.json",
@@ -134,12 +138,64 @@ async function cachedNavigation(url) {
   return caches.match("/");
 }
 
+async function handleShareTarget(request) {
+  const meta = { title: "", text: "", url: "", imageName: "", hasImage: false, error: null };
+  let imageBlob = null;
+  try {
+    const form = await request.formData();
+    meta.title = typeof form.get("title") === "string" ? form.get("title") : "";
+    meta.text = typeof form.get("text") === "string" ? form.get("text") : "";
+    meta.url = typeof form.get("url") === "string" ? form.get("url") : "";
+    const file = form.get("image");
+    if (file && typeof file !== "string" && typeof file.size === "number" && file.size > 0) {
+      if (!file.type || !file.type.startsWith("image/")) {
+        meta.error = "Share a PNG, JPG, WebP, GIF, or HEIC photo.";
+      } else if (file.size > MAX_SHARE_IMAGE_BYTES) {
+        meta.error = "That photo is over 6 MB. Use a smaller photo or paste it in Dump.";
+      } else {
+        imageBlob = file;
+        meta.imageName = typeof file.name === "string" && file.name ? file.name : "Shared image";
+        meta.hasImage = true;
+      }
+    }
+  } catch {
+    meta.error = "Could not read the shared item. Try pasting it in Dump instead.";
+  }
+  try {
+    const cache = await caches.open(SHARE_CACHE);
+    await cache.delete(SHARE_META_KEY);
+    await cache.delete(SHARE_IMAGE_KEY);
+    if (imageBlob) {
+      await cache.put(
+        SHARE_IMAGE_KEY,
+        new Response(imageBlob, { headers: { "Content-Type": imageBlob.type || "image/png" } }),
+      );
+    }
+    await cache.put(
+      SHARE_META_KEY,
+      new Response(JSON.stringify(meta), { headers: { "Content-Type": "application/json" } }),
+    );
+  } catch {
+    // If storage is unavailable, Dump still opens so the user can paste instead.
+  }
+  return Response.redirect(new URL("/dump?shared=1", self.location.origin).href, 303);
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
-  if (request.method !== "GET") return;
-
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+
+  if (url.pathname === "/share-target") {
+    if (request.method === "POST") {
+      event.respondWith(handleShareTarget(request));
+    } else {
+      event.respondWith(Response.redirect(new URL("/dump", self.location.origin).href, 303));
+    }
+    return;
+  }
+
+  if (request.method !== "GET") return;
   if (url.pathname.startsWith("/api/")) return;
 
   if (request.mode === "navigate") {

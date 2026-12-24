@@ -26,10 +26,16 @@ import { useApp } from "@/components/app-provider";
 import { useNow } from "@/components/hooks";
 import { useSpeechToText } from "@/components/use-speech";
 import { DUMP_EXAMPLES, GROCERY_RECEIPT_TEXT, parseDump } from "@/lib/parser";
+import {
+  blobToDataUrl,
+  getClipboardImageFile,
+  prepareImageAttachment,
+  sharedTextFromSearch,
+  takeSharedPayload,
+} from "@/lib/share";
 import type { ItemDraft, ItemSource, ParseOutcome } from "@/lib/types";
 import { cn, uid } from "@/lib/utils";
 
-const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const MAX_TEXT_CHARS = 8000;
 
 type Phase = "idle" | "parsing" | "review";
@@ -42,15 +48,6 @@ interface DraftEntry {
 interface AttachedImage {
   dataUrl: string;
   name: string;
-}
-
-function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("Could not read that file."));
-    reader.readAsDataURL(blob);
-  });
 }
 
 const EXAMPLE_ICONS: Record<string, React.ReactNode> = {
@@ -81,6 +78,7 @@ export function DumpView() {
   const abortRef = React.useRef<AbortController | null>(null);
   const voiceBaseRef = React.useRef("");
   const exampleRunRef = React.useRef(0);
+  const sharedHandledRef = React.useRef(false);
 
   const inputRef = React.useRef({ text, image });
   inputRef.current = { text, image };
@@ -148,36 +146,6 @@ export function DumpView() {
     speech.start();
   };
 
-  const handleFile = async (file: File | undefined | null) => {
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      toast({ title: "That file is not an image", description: "Add a JPG, PNG, WebP, or HEIC photo.", tone: "danger" });
-      return;
-    }
-    if (file.size > MAX_IMAGE_BYTES) {
-      toast({ title: "That photo is too large", description: "Use a photo under 6 MB so parsing stays fast.", tone: "danger" });
-      return;
-    }
-    try {
-      const dataUrl = await blobToDataUrl(file);
-      clearReview();
-      setImage({ dataUrl, name: file.name || "Photo" });
-    } catch {
-      toast({ title: "Could not read that photo", description: "Try a different file.", tone: "danger" });
-    }
-  };
-
-  const onFileInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    void handleFile(file);
-  };
-
-  const removeImage = () => {
-    setImage(null);
-    if (phase !== "idle") clearReview();
-  };
-
   const loadSampleReceipt = async (): Promise<string | null> => {
     try {
       const response = await fetch("/demo-receipt.png");
@@ -189,43 +157,74 @@ export function DumpView() {
     }
   };
 
-  const runParse = async (override?: { text: string; image: AttachedImage | null; source?: ItemSource }) => {
-    const rawText = (override?.text ?? inputRef.current.text).trim();
-    const rawImage = override?.image === undefined ? inputRef.current.image : override.image;
-    if (!rawText && !rawImage) {
-      toast({ title: "Nothing to read yet", description: "Type a note, add a photo, or tap an example.", tone: "danger" });
-      return;
-    }
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setPhase("parsing");
-    setOutcome(null);
-    setDrafts([]);
-
-    try {
-      const result = await parseDump(
-        { text: rawText, imageDataUrl: rawImage?.dataUrl ?? null },
-        { signal: controller.signal, now: new Date() },
-      );
-      if (controller.signal.aborted) return;
-      setOutcome(result);
-      setDrafts(result.items.map((draft) => ({ key: uid(), draft })));
-      setPhase("review");
-      if (typeof window !== "undefined" && window.matchMedia("(max-width: 1279px)").matches) {
-        window.setTimeout(() => {
-          previewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-        }, 90);
+  const runParse = React.useCallback(
+    async (override?: { text: string; image: AttachedImage | null; source?: ItemSource }) => {
+      const rawText = (override?.text ?? inputRef.current.text).trim();
+      const rawImage = override?.image === undefined ? inputRef.current.image : override.image;
+      if (!rawText && !rawImage) {
+        toast({ title: "Nothing to read yet", description: "Type a note, add a photo, or tap an example.", tone: "danger" });
+        return;
       }
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      setPhase("idle");
-      toast({
-        title: "The dump could not be read",
-        description: error instanceof Error ? error.message : "Try again in a moment.",
-        tone: "danger",
-      });
-    }
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setPhase("parsing");
+      setOutcome(null);
+      setDrafts([]);
+
+      try {
+        const result = await parseDump(
+          { text: rawText, imageDataUrl: rawImage?.dataUrl ?? null },
+          { signal: controller.signal, now: new Date() },
+        );
+        if (controller.signal.aborted) return;
+        setOutcome(result);
+        setDrafts(result.items.map((draft) => ({ key: uid(), draft })));
+        setPhase("review");
+        if (typeof window !== "undefined" && window.matchMedia("(max-width: 1279px)").matches) {
+          window.setTimeout(() => {
+            previewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+          }, 90);
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setPhase("idle");
+        toast({
+          title: "The dump could not be read",
+          description: error instanceof Error ? error.message : "Try again in a moment.",
+          tone: "danger",
+        });
+      }
+    },
+    [toast],
+  );
+
+  const handleFile = React.useCallback(
+    async (file: File | undefined | null, options?: { autoParse?: boolean }) => {
+      if (!file) return;
+      const prepared = await prepareImageAttachment(file);
+      if (!prepared.ok) {
+        toast({ title: prepared.title, description: prepared.description, tone: "danger" });
+        return;
+      }
+      clearReview();
+      setImage(prepared.image);
+      if (options?.autoParse) {
+        void runParse({ text: inputRef.current.text, image: prepared.image });
+      }
+    },
+    [clearReview, runParse, toast],
+  );
+
+  const onFileInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    void handleFile(file);
+  };
+
+  const removeImage = () => {
+    setImage(null);
+    if (phase !== "idle") clearReview();
   };
 
   const handleSubmit = (event: React.FormEvent) => {
@@ -252,6 +251,67 @@ export function DumpView() {
     setImage(sampleImage);
     void runParse({ text: exampleText, image: sampleImage });
   };
+
+  const handlePaste = (event: React.ClipboardEvent<HTMLFormElement>) => {
+    const file = getClipboardImageFile(event.clipboardData);
+    if (!file) return;
+    event.preventDefault();
+    void handleFile(file, { autoParse: true });
+  };
+
+  // Shared notes and photos land in review automatically. The service worker saves photo shares
+  // in Cache Storage; text shares also work from plain /dump?shareText=... links.
+  React.useEffect(() => {
+    if (sharedHandledRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const shareError = params.get("shareError");
+    const directText = sharedTextFromSearch(params);
+    const shared = params.get("shared");
+    if (!shareError && !directText && !shared) return;
+    sharedHandledRef.current = true;
+    void (async () => {
+      try {
+        if (shareError === "photo") {
+          toast({
+            title: "Photo share needs the installed app",
+            description: "Install Daystack for offline photo sharing, or paste the screenshot into Dump.",
+            tone: "danger",
+          });
+        } else if (shareError === "read") {
+          toast({
+            title: "Could not read that share",
+            description: "Paste the note or photo into Dump instead.",
+            tone: "danger",
+          });
+        } else if (directText) {
+          const clipped = directText.slice(0, MAX_TEXT_CHARS);
+          setText(clipped);
+          void runParse({ text: clipped, image: null });
+        } else if (shared) {
+          const payload = await takeSharedPayload();
+          if (payload) {
+            const clipped = payload.text.slice(0, MAX_TEXT_CHARS);
+            if (clipped) setText(clipped);
+            if (payload.image) setImage(payload.image);
+            if (payload.error) {
+              toast({ title: "Shared image could not be read", description: payload.error, tone: "danger" });
+            }
+            if (clipped || payload.image) {
+              void runParse({ text: clipped, image: payload.image ?? null });
+            } else if (!payload.error) {
+              toast({ title: "Nothing to share", description: "Share a note or a photo first.", tone: "default" });
+            }
+          }
+        }
+      } catch {
+        toast({ title: "Could not read the shared item", description: "Paste it into Dump instead.", tone: "danger" });
+      } finally {
+        if (window.location.pathname.startsWith("/dump")) {
+          window.history.replaceState(null, "", "/dump");
+        }
+      }
+    })();
+  }, [runParse, toast]);
 
   const updateDraft = (key: string, next: ItemDraft) => {
     setDrafts((previous) => previous.map((entry) => (entry.key === key ? { ...entry, draft: next } : entry)));
@@ -327,6 +387,7 @@ export function DumpView() {
         <div className="min-w-0 space-y-5">
           <form
             onSubmit={handleSubmit}
+            onPaste={handlePaste}
             onDragOver={(event) => {
               event.preventDefault();
               setDragOver(true);
@@ -468,6 +529,10 @@ export function DumpView() {
                 Voice uses your browser’s speech service. Tap Stop when you are done.
               </p>
             )}
+
+            <p className="mt-2 text-[11px] leading-relaxed text-faint">
+              Paste a screenshot or receipt photo with Ctrl/Cmd + V to send it straight to review.
+            </p>
 
             {remainingChars < 1200 ? (
               <p className="mt-2 text-right text-[11px] text-faint">{remainingChars} characters left</p>
