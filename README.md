@@ -83,6 +83,7 @@ Open [http://localhost:3000](http://localhost:3000). No environment variables ar
 | `npm run typecheck` | `tsc --noEmit`. |
 | `npm run test` | Run the Vitest suites. |
 | `npm run check` | Typecheck and tests together. |
+| `npm run smoke:ai` | Run the live AI parser smoke test against a running server with an AI key. Use `-- --require-ai` in CI. See [Live AI parser smoke test](#live-ai-parser-smoke-test). |
 | `npm run build:mobile` | Static export into `out/` for Capacitor. Temporarily moves `app/api` and its test aside, then restores them. Sets `NEXT_PUBLIC_STATIC_BUILD=1`. |
 | `npm run ios:sync` | `build:mobile` then `cap sync ios` (rebuilds web assets and copies them into `ios/App/App/public`). |
 | `npm run ios:open` | Open the Xcode project (`ios/App/App.xcodeproj`). macOS only. |
@@ -125,6 +126,7 @@ If the client clock is more than 36 hours from the server clock, the server igno
 | `NEXT_PUBLIC_PARSE_API_URL` | client, build time | unset | Base URL of a hosted Daystack deployment for static/mobile builds. The client calls `<base>/api/parse`. |
 | `NEXT_PUBLIC_STATIC_BUILD` | client, build time | unset | Set to `1` by `build:mobile`; forces offline built-in parsing. |
 | `STATIC_EXPORT` | build | unset | Set to `1` by `build:mobile`; turns on Next.js static export. |
+| `DAYSTACK_SMOKE_URL` | smoke script | `http://localhost:3000` | Server base URL for `npm run smoke:ai`. Takes precedence over `NEXT_PUBLIC_PARSE_API_URL`. |
 | `NEXT_ALLOWED_DEV_ORIGINS` | dev server | unset | Extra comma-separated origins allowed to load the Next dev server. |
 
 `.env.example` lists these with blank values. Keys are only read on the server and are never sent to the browser.
@@ -133,6 +135,43 @@ If the client clock is more than 36 hours from the server clock, the server igno
 
 1. Deploy the normal Next.js app with `AI_API_KEY` and `PARSE_ALLOWED_ORIGINS=capacitor://localhost` (plus your web origin if different).
 2. Build the mobile bundle with `NEXT_PUBLIC_PARSE_API_URL=https://your-daystack-host` before running `npm run ios:sync`.
+
+### Live AI parser smoke test
+
+`npm run smoke:ai` checks the optional live AI path end to end against a running Daystack server. The AI key stays on the server in `AI_API_KEY` or `OPENAI_API_KEY`; the script never sends or uses it. It loads only `DAYSTACK_SMOKE_URL` and `NEXT_PUBLIC_PARSE_API_URL` from `.env.local` and `.env`.
+
+```bash
+# 1. Add AI_API_KEY (and optionally AI_BASE_URL / AI_MODEL) to .env.local, then start the app.
+npm run dev
+
+# 2. In a second terminal, run the smoke test.
+npm run smoke:ai
+```
+
+What it checks:
+
+- **Text:** sends a sample note ("Electric bill $142 due Friday, milk expires tomorrow, and buy furnace filter at Home Depot") to `POST /api/parse` and requires `engine: "ai"`, schema-valid cards, a bill card with amount `$142`, and a `Food` milk card with an expiry date.
+- **Photo:** sends `public/demo-receipt.png` as an image-only request and requires `engine: "ai"`, schema-valid cards, at least 3 `Food` cards with expiry dates, and at least 2 of the receipt items (milk, eggs, chicken, spinach). Use `--text-only` for text-only models or to skip the extra request.
+
+If the target server has no AI key, the script prints `SKIP`, makes no provider call, and exits 0. Add `--require-ai` to make that a failure (exit 1) for CI. A fallback to the built-in parser, malformed cards, missing sample facts, an HTTP error, a timeout, or an unreachable server prints `FAIL` and exits 1. Bad flags exit 2.
+
+| Option | What it does |
+| --- | --- |
+| `--url <base>` | Target another server. Default: `DAYSTACK_SMOKE_URL`, then `NEXT_PUBLIC_PARSE_API_URL`, then `http://localhost:3000`. A full `/api/parse` URL also works. |
+| `--text-only` | Skip the receipt photo request. |
+| `--require-ai` | Exit 1 instead of skipping when the server has no AI key. |
+| `--timeout <ms>` | Per-request timeout from 1000 to 300000 ms (default 45000). |
+| `-h`, `--help` | Show usage and exit codes. |
+
+```bash
+npm run smoke:ai -- --require-ai
+DAYSTACK_SMOKE_URL=https://your-daystack-host npm run smoke:ai
+npm run smoke:ai -- --url https://your-daystack-host --text-only
+```
+
+Exit codes: `0` passed or skipped (no key), `1` failed, `2` bad command-line options. `tests/smoke-ai.test.ts` mocks `/api/parse` responses to cover pass, skip, `--require-ai`, fallback, bad cards, wrong amounts or expiry, missing facts, photo mismatches and fallback, empty or non-JSON responses, timeouts, HTTP and network errors, env-file loading, and CLI exit codes.
+
+To check the full live path without a real provider key, start any local OpenAI-compatible stub that returns valid chat-completions JSON, run the app with `AI_API_KEY=test-key` and `AI_BASE_URL=http://127.0.0.1:<port>/v1`, then run `npm run smoke:ai`. A real provider still needs one run with a real key.
 
 ## Local data and privacy
 
@@ -191,7 +230,9 @@ Seed dates are generated relative to the day you load them, so demo cards always
 ## Tests and verification
 
 - `npx tsc --noEmit` and `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` pass.
-- `npx vitest run` passes **79 tests** in 4 suites: parser patterns, examples, word-boundary and compound-line regressions, stack scoring, dates/repeats, pantry/vault/week logic (including zero-stock and snoozed-week regressions), storage and backup validation, the API route (no-key fallback, validation, strict schema AI call, retry, failure fallback, rate limit, CORS), client timezone fallbacks, and the connector adapter (local mocks, bridge timeouts, malformed payloads, injected bridge).
+- `npx vitest run` passes **99 tests** in 5 suites: parser patterns, examples, word-boundary and compound-line regressions, stack scoring, dates/repeats, pantry/vault/week logic (including zero-stock and snoozed-week regressions), storage and backup validation, the API route (no-key fallback, validation, strict schema AI call, retry, failure fallback, rate limit, CORS), client timezone fallbacks, the connector adapter (local mocks, bridge timeouts, malformed payloads, injected bridge), and the live AI smoke script (arguments, pass, skip, `--require-ai`, fallback, bad cards, wrong amounts or expiry, missing facts, photo mismatch and fallback, empty or non-JSON responses, timeouts, HTTP and network errors, env-file loading, CLI exit codes).
+- `npm run smoke:ai` was checked against the local dev server with no key (prints `SKIP`, exit 0; `-- --require-ai` exits 1) and against a local OpenAI-compatible stub with a test key: the text and photo checks both passed with exit 0, and with the stub stopped the script reported the server fallback and exited 1. No real external AI provider was called.
+- `npm run smoke:ai -- --help` prints usage, options, and exit codes without contacting a server.
 - `npx next build` passes with static routes and the dynamic `/api/parse` route.
 - `npm run build:mobile` passes and writes static HTML, JS, `sw.js`, `manifest.json`, icons, and the demo receipt to `out/`, then restores `app/api` and its test.
 - Production PWA check: the static build was served locally and opened in Chromium. Service worker `daystack-shell-v3` activated, controlled the page, and cached 43 assets (all screen shells, 16 JS chunks, CSS, fonts, icons, manifest). With the network switched off, `/dump/`, `/pantry/`, `/vault/`, `/week/`, `/`, and `/pantry` each loaded the right screen with hydrated content, and the Week Backup card was visible offline.
@@ -201,7 +242,7 @@ Seed dates are generated relative to the day you load them, so demo cards always
 
 - **iOS build is unverified:** the stub is generated and synced but cannot be compiled or tested without macOS/Xcode. Web Speech API support in `WKWebView` varies by iOS version; the UI disables voice when unsupported.
 - **Photo parsing needs an AI key:** without one, photo-only dumps return the sample receipt result with a visible notice. The built-in parser reads text, not pixels.
-- **Live AI provider call is unverified:** Path A is tested with mocked provider responses only. No real API key was available in this environment, so one live check is still needed for provider-specific schema handling, latency, and real model output.
+- **Live AI provider call is unverified:** Path A is tested with mocked provider responses and with `npm run smoke:ai` against a local OpenAI-compatible stub, not a real external provider. Run `npm run smoke:ai -- --require-ai` once with a real key to check provider-specific schema handling, latency, and real model output.
 - **AI rate limiting is best-effort:** the 20/min per-IP limit lives in server memory, resets on cold starts, and is not shared across instances; client-supplied proxy headers can also be spoofed unless your host overwrites them. Use an authenticated or shared gateway for a public deployment.
 - **Convio MCP is adapter-ready, not connected:** local mocks run by default; no real calendar, file, or push-notification sync happens yet.
 - **Local-only storage:** no accounts, cloud sync, or automatic multi-device sync. Use Export backup and Restore to move data by hand. Clearing site/app data removes the stack. Native iOS storage is separate from the browser copy.
@@ -217,8 +258,8 @@ components/          Screen views, cards, app shell, providers, ui primitives, c
 lib/                 Parser, AI parse, connectors, dates, repeats, stack, pantry, vault, week, seed, storage
 public/              Manifest, service worker, icons, demo receipt image/SVG, favicon
 ios/                 Capacitor 9 Xcode stub + handoff README
-scripts/             Asset generator, static mobile export script
-tests/               Vitest suites (parser, logic, API/storage, connectors)
+scripts/             Asset generator, static mobile export script, live AI smoke test
+tests/               Vitest suites (parser, logic, API/storage, connectors, smoke script)
 screenshots/         Mobile and desktop screenshots used in this README
 ```
 
