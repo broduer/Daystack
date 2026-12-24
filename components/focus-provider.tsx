@@ -65,11 +65,29 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
   const [history, setHistory] = React.useState<FocusLogEntry[]>([]);
   const [hydrated, setHydrated] = React.useState(false);
   const stateRef = React.useRef<FocusState>(state);
+  const itemsRef = React.useRef(items);
+  itemsRef.current = items;
 
   const commit = React.useCallback((next: FocusState) => {
     stateRef.current = next;
     setState(next);
   }, []);
+
+  // Records a finished session once. Early exits credit elapsed minutes and stamp now;
+  // timer completions keep their real wall-clock deadline and full length.
+  const recordFocusSession = React.useCallback(
+    (session: FocusSession, options: { early?: boolean } = {}) => {
+      const elapsedSec = Math.max(0, session.durationSec - session.secondsLeft);
+      if (options.early && elapsedSec <= 0) return;
+      const itemTitle = itemsRef.current.find((item) => item.id === session.itemId)?.title ?? null;
+      const entry = focusLogEntryForSession(
+        options.early ? { ...session, completedAt: Date.now() } : session,
+        itemTitle,
+      );
+      setHistory((previous) => appendFocusLogEntry(previous, entry));
+    },
+    [],
+  );
 
   // Load the saved focus session and preferences once after mount.
   React.useEffect(() => {
@@ -157,10 +175,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     const current = stateRef.current;
     if (current.notifiedSessionKey === sessionKey) return;
     const focusItem = items.find((item) => item.id === current.session?.itemId) ?? null;
-    if (current.session) {
-      const entry = focusLogEntryForSession(current.session, focusItem?.title ?? null);
-      setHistory((previous) => appendFocusLogEntry(previous, entry));
-    }
+    if (current.session) recordFocusSession(current.session);
     const permission = getFocusNotificationPermission();
     const body = focusItem
       ? `Finish ${focusItem.title} or snooze it for tomorrow.`
@@ -191,7 +206,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     if (typeof document !== "undefined" && document.visibilityState === "visible") {
       toast({ title: "Time's up", description: body, tone: "default" });
     }
-  }, [hydrated, state.active, sessionKey, sessionStatus, state.notify, items, commit, toast]);
+  }, [hydrated, state.active, sessionKey, sessionStatus, state.notify, items, commit, toast, recordFocusSession]);
 
   // If the focused card disappears (for example, another tab closes or snoozes it),
   // move the timer to the next fitting card, or end the session when none remain.
@@ -234,6 +249,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
       const current = stateRef.current;
       const minutes =
         overrideMinutes === undefined ? current.minutes : normalizeFocusMinutes(overrideMinutes, current.minutes);
+      if (current.active && current.session) recordFocusSession(current.session, { early: true });
       commit({
         ...current,
         minutes,
@@ -243,7 +259,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
         notifiedSessionKey: null,
       });
     },
-    [commit],
+    [commit, recordFocusSession],
   );
 
   const pauseOrResume = React.useCallback(() => {
@@ -270,12 +286,14 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
 
   const exitFocus = React.useCallback(() => {
     const current = stateRef.current;
+    if (current.active && current.session) recordFocusSession(current.session, { early: true });
     commit({ ...current, active: false, session: null, cleared: false, notifiedSessionKey: null });
-  }, [commit]);
+  }, [commit, recordFocusSession]);
 
   const advanceFocus = React.useCallback(
     (nextItemId: string | null) => {
       const current = stateRef.current;
+      if (current.active && current.session) recordFocusSession(current.session, { early: true });
       if (nextItemId) {
         commit({
           ...current,
@@ -288,7 +306,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
         commit({ ...current, active: false, session: null, cleared: true, notifiedSessionKey: null });
       }
     },
-    [commit],
+    [commit, recordFocusSession],
   );
 
   const toggleNotify = React.useCallback(async () => {

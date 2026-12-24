@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CATEGORIES, ITEM_SOURCES, ITEM_STATUSES, REPEAT_CYCLES, type Item } from "./types";
-import { weekKey } from "./dates";
+import { normalizeDueTime, weekKey } from "./dates";
 
 export const STORAGE_KEY = "daystack:v1";
 export const STORAGE_VERSION = 1;
@@ -16,7 +16,11 @@ const itemSchema = z.object({
   category: z.enum(CATEGORIES),
   nextAction: z.string(),
   dueAt: isoString.nullable(),
-  dueTime: z.string().nullable().optional(),
+  dueTime: z
+    .string()
+    .nullable()
+    .optional()
+    .transform((value) => (value == null ? value : normalizeDueTime(value))),
   expiresAt: isoString.nullable(),
   amount: z.number().finite().nullable(),
   effortMins: z.number().finite(),

@@ -39,6 +39,7 @@ import {
   type WeekDay,
 } from "@/lib/week";
 import {
+  formatDueTime,
   formatMinutes,
   formatMoney,
   formatMonthYear,
@@ -507,6 +508,8 @@ export function WeekView() {
 function AgendaRow({ item, now, onDone }: { item: Item; now: Date; onDone: () => void }) {
   const reason = stackReason(item, now);
   const amount = item.amount !== null && item.amount > 0 ? formatMoney(item.amount) : null;
+  const due = parseIso(item.dueAt);
+  const dueTimeText = due ? formatDueTime(item.dueTime) : null;
   return (
     <div className="flex items-start gap-3 border-b border-line/60 px-4 py-4 last:border-b-0 sm:items-center sm:gap-4 sm:px-5">
       <CategoryIcon category={item.category} className="mt-0.5 sm:mt-0" />
@@ -523,6 +526,12 @@ function AgendaRow({ item, now, onDone }: { item: Item; now: Date; onDone: () =>
             <Clock3 className="h-3.5 w-3.5 text-faint" strokeWidth={1.9} />
             {formatMinutes(item.effortMins)}
           </span>
+          {due && dueTimeText ? (
+            <span className="inline-flex items-center gap-1.5">
+              <CalendarDays className="h-3.5 w-3.5 text-faint" strokeWidth={1.9} />
+              {formatShortDate(due)} · {dueTimeText}
+            </span>
+          ) : null}
           {amount ? <span className="font-semibold text-ink/90">{amount}</span> : null}
           {item.locationHint ? (
             <span className="inline-flex min-w-0 items-center gap-1.5">

@@ -63,16 +63,28 @@ export function serializeFocusLog(entries: FocusLogEntry[]): string {
 }
 
 export function appendFocusLogEntry(entries: FocusLogEntry[], entry: FocusLogEntry): FocusLogEntry[] {
-  return normalizeEntries([entry, ...entries.filter((existing) => existing.id !== entry.id)]);
+  // A session that was already logged keeps its first entry (for example, a completed
+  // timer that is then marked Done or ended does not overwrite the original finish time).
+  if (entries.some((existing) => existing.id === entry.id)) return normalizeEntries(entries);
+  return normalizeEntries([entry, ...entries]);
 }
 
-/** Builds the log row for a finished focus session. The minutes are the session's chosen length. */
+/**
+ * Builds the log row for a finished focus session. A timer that ran out credits its
+ * full length; a session ended early credits the elapsed minutes, rounded to at least one.
+ */
 export function focusLogEntryForSession(
-  session: Pick<FocusSession, "itemId" | "durationSec" | "startedAt" | "endsAt" | "completedAt">,
+  session: Pick<FocusSession, "itemId" | "durationSec" | "startedAt" | "endsAt" | "completedAt"> & {
+    secondsLeft?: number;
+  },
   itemTitle: string | null | undefined,
   nowMs = Date.now(),
 ): FocusLogEntry {
-  const minutes = Math.max(1, Math.round(session.durationSec / 60));
+  const elapsedSec =
+    typeof session.secondsLeft === "number"
+      ? Math.max(0, session.durationSec - session.secondsLeft)
+      : session.durationSec;
+  const minutes = Math.max(1, Math.round(elapsedSec / 60));
   const finishedMs = session.completedAt ?? session.endsAt ?? nowMs;
   return {
     id: `${session.itemId}:${session.startedAt}`,

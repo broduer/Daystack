@@ -67,9 +67,12 @@ describe("focus history log", () => {
     expect(log.map((item) => item.id)).toEqual(["a:1"]);
     log = appendFocusLogEntry(log, second);
     expect(log.map((item) => item.id)).toEqual(["b:2", "a:1"]);
-    // Logging the same finished session again does not duplicate it.
-    log = appendFocusLogEntry(log, first);
+    // Logging the same finished session again keeps the first entry unchanged.
+    const again = entry({ id: "a:1", itemId: "a", minutes: 99, finishedAt: at(17, 12) });
+    log = appendFocusLogEntry(log, again);
     expect(log.map((item) => item.id)).toEqual(["b:2", "a:1"]);
+    expect(log.find((item) => item.id === "a:1")?.minutes).toBe(15);
+    expect(log.find((item) => item.id === "a:1")?.finishedAt).toBe(at(17, 9));
 
     const many = Array.from({ length: MAX_FOCUS_LOG_ENTRIES + 5 }, (_, index) =>
       entry({ id: `s:${index}`, finishedAt: new Date(now.getTime() - index * 60_000).toISOString() }),
@@ -77,6 +80,31 @@ describe("focus history log", () => {
     expect(appendFocusLogEntry(many, entry({ id: "extra", finishedAt: now.toISOString() }))).toHaveLength(
       MAX_FOCUS_LOG_ENTRIES,
     );
+  });
+
+  it("credits elapsed minutes when a session ends before the timer runs out", () => {
+    const startedAt = new Date(2026, 5, 17, 9, 0, 0).getTime();
+    const endedAt = new Date(2026, 5, 17, 9, 2, 30).getTime();
+    const early = focusLogEntryForSession(
+      {
+        itemId: "rent",
+        durationSec: 15 * 60,
+        secondsLeft: 12 * 60 + 30,
+        startedAt,
+        endsAt: startedAt + 15 * 60_000,
+        completedAt: endedAt,
+      },
+      "Pay rent",
+    );
+    expect(early.minutes).toBe(3);
+    expect(early.finishedAt).toBe(new Date(endedAt).toISOString());
+    expect(early.id).toBe(`rent:${startedAt}`);
+
+    const almostDone = focusLogEntryForSession(
+      { itemId: "rent", durationSec: 15 * 60, secondsLeft: 1, startedAt, endsAt: null, completedAt: endedAt },
+      "Pay rent",
+    );
+    expect(almostDone.minutes).toBe(15);
   });
 
   it("round-trips the log through storage and ignores broken data", () => {
