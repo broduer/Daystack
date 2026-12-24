@@ -18,6 +18,7 @@ import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CalendarExportButton } from "@/components/calendar-export-button";
+import { CardEditButton } from "@/components/card-edit-button";
 import { Modal } from "@/components/ui/modal";
 import { FieldLabel, Input, Select } from "@/components/ui/input";
 import { useApp } from "@/components/app-provider";
@@ -392,6 +393,7 @@ function VaultCard({
             {item.amount !== null ? formatMoney(item.amount) : <span className="text-base font-sans font-semibold text-faint">No amount</span>}
           </p>
           <div className="flex shrink-0 items-center gap-2">
+            <CardEditButton item={item} />
             <CalendarExportButton
               items={[]}
               scope={{ kind: "card", item }}

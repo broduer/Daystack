@@ -19,6 +19,7 @@ import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CalendarExportButton } from "@/components/calendar-export-button";
+import { CardEditButton } from "@/components/card-edit-button";
 import { Modal } from "@/components/ui/modal";
 import { FieldLabel, Input } from "@/components/ui/input";
 import { useApp } from "@/components/app-provider";
@@ -534,6 +535,7 @@ function PantryRow({
             <Plus className="h-4 w-4" strokeWidth={2.2} />
           </button>
         </div>
+        <CardEditButton item={item} />
         <CalendarExportButton
           items={[]}
           scope={{ kind: "card", item }}

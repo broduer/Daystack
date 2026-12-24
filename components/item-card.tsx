@@ -26,6 +26,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CategoryIcon } from "@/components/category-icon";
 import { CalendarExportButton } from "@/components/calendar-export-button";
+import { CardEditButton } from "@/components/card-edit-button";
 import { useApp } from "@/components/app-provider";
 import { useCompletion } from "@/components/use-completion";
 import { useToast } from "@/components/ui/toast";
@@ -225,6 +226,7 @@ export function ItemCard({ entry, now, index = 0 }: { entry: ScoredItem; now: Da
           <Scissors className="h-4 w-4" strokeWidth={1.9} />
           Split
         </Button>
+        <CardEditButton item={item} />
         <CalendarExportButton
           items={[]}
           scope={{ kind: "card", item }}

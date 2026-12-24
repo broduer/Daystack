@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { FieldLabel, Input, Select } from "@/components/ui/input";
 import { CategoryIcon } from "@/components/category-icon";
 import { CalendarExportButton } from "@/components/calendar-export-button";
+import { CardEditButton } from "@/components/card-edit-button";
 import { useToast } from "@/components/ui/toast";
 import { useApp } from "@/components/app-provider";
 import { useNow } from "@/components/hooks";
@@ -42,6 +43,7 @@ import {
   deleteSavedSearch,
   makeSavedSearch,
   parseSavedSearches,
+  savedSearchesFromStorageEvent,
   savedSearchFilters,
   serializeSavedSearches,
   upsertSavedSearch,
@@ -154,6 +156,15 @@ export function SearchView() {
       console.warn("[daystack] Could not save saved searches.", error);
     }
   }, [savedSearches, savedHydrated]);
+
+  // Keep saved searches in sync when another tab saves, deletes, or restores one.
+  React.useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      setSavedSearches((current) => savedSearchesFromStorageEvent(event.key, event.newValue, current));
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   // Keep the URL in step with the filters so a search can be shared and reloaded.
   React.useEffect(() => {
@@ -675,6 +686,7 @@ function SearchResultCard({
               ) : null}
             </div>
           </div>
+          <CardEditButton item={item} className="mt-0.5" />
         </div>
       </article>
     </li>
