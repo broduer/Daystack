@@ -26,11 +26,19 @@ import {
 import {
   FOCUS_LOG_STORAGE_KEY,
   appendFocusLogEntry,
+  clearFocusHistory,
   focusLogEntryForSession,
   parseFocusLog,
   serializeFocusLog,
   type FocusLogEntry,
 } from "@/lib/focus-log";
+import {
+  DEFAULT_FOCUS_GOAL_MINS,
+  FOCUS_GOAL_STORAGE_KEY,
+  normalizeFocusGoal,
+  parseFocusGoal,
+  serializeFocusGoal,
+} from "@/lib/focus-goal";
 
 interface FocusContextValue {
   hydrated: boolean;
@@ -41,7 +49,11 @@ interface FocusContextValue {
   cleared: boolean;
   /** Finished focus sessions, newest first. */
   history: FocusLogEntry[];
+  /** Daily focus goal in minutes, saved on this device. */
+  goalMinutes: number;
   setMinutes: (minutes: number) => void;
+  setGoalMinutes: (minutes: number) => void;
+  clearHistory: () => void;
   startFocus: (itemId: string, minutes?: number) => void;
   pauseOrResume: () => void;
   restartTimer: () => void;
@@ -63,6 +75,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
   const { toast } = useToast();
   const [state, setState] = React.useState<FocusState>(defaultFocusState);
   const [history, setHistory] = React.useState<FocusLogEntry[]>([]);
+  const [goalMinutes, setGoalMinutesState] = React.useState(DEFAULT_FOCUS_GOAL_MINS);
   const [hydrated, setHydrated] = React.useState(false);
   const stateRef = React.useRef<FocusState>(state);
   const itemsRef = React.useRef(items);
@@ -106,6 +119,13 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
       loadedHistory = [];
     }
     setHistory(loadedHistory);
+    let loadedGoal = DEFAULT_FOCUS_GOAL_MINS;
+    try {
+      loadedGoal = parseFocusGoal(window.localStorage.getItem(FOCUS_GOAL_STORAGE_KEY));
+    } catch {
+      loadedGoal = DEFAULT_FOCUS_GOAL_MINS;
+    }
+    setGoalMinutesState(loadedGoal);
     setHydrated(true);
   }, []);
 
@@ -129,11 +149,25 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     }
   }, [history, hydrated]);
 
+  // Persist the daily goal after hydration, defaulting to 30 minutes.
+  React.useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(FOCUS_GOAL_STORAGE_KEY, serializeFocusGoal(goalMinutes));
+    } catch (error) {
+      console.warn("[daystack] Could not save focus goal.", error);
+    }
+  }, [goalMinutes, hydrated]);
+
   // Keep multiple tabs in sync.
   React.useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key === FOCUS_LOG_STORAGE_KEY) {
         setHistory(parseFocusLog(event.newValue));
+        return;
+      }
+      if (event.key === FOCUS_GOAL_STORAGE_KEY) {
+        setGoalMinutesState(parseFocusGoal(event.newValue));
         return;
       }
       if (event.key !== FOCUS_STORAGE_KEY) return;
@@ -243,6 +277,14 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     },
     [commit],
   );
+
+  const setGoalMinutes = React.useCallback((value: number) => {
+    setGoalMinutesState((current) => normalizeFocusGoal(value, current));
+  }, []);
+
+  const clearHistory = React.useCallback(() => {
+    setHistory((current) => clearFocusHistory(current, true));
+  }, []);
 
   const startFocus = React.useCallback(
     (itemId: string, overrideMinutes?: number) => {
@@ -386,7 +428,10 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
       session: state.session,
       cleared: state.cleared,
       history,
+      goalMinutes,
       setMinutes,
+      setGoalMinutes,
+      clearHistory,
       startFocus,
       pauseOrResume,
       restartTimer,
@@ -402,7 +447,10 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
       state.session,
       state.cleared,
       history,
+      goalMinutes,
       setMinutes,
+      setGoalMinutes,
+      clearHistory,
       startFocus,
       pauseOrResume,
       restartTimer,

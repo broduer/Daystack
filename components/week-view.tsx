@@ -12,6 +12,7 @@ import {
   Plus,
   Sparkles,
   TimerReset,
+  Trash2,
   Utensils,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
@@ -20,7 +21,10 @@ import { Button } from "@/components/ui/button";
 import { CategoryIcon } from "@/components/category-icon";
 import { BackupControls } from "@/components/backup-controls";
 import { CalendarExportButton } from "@/components/calendar-export-button";
+import { CardEditButton } from "@/components/card-edit-button";
 import { CalendarReminderCard } from "@/components/calendar-settings";
+import { Modal } from "@/components/ui/modal";
+import { FieldLabel, Input } from "@/components/ui/input";
 import { ConnectorHelpers } from "@/components/connector-helpers";
 import { useApp } from "@/components/app-provider";
 import { useFocus } from "@/components/focus-provider";
@@ -51,6 +55,12 @@ import {
 } from "@/lib/dates";
 import type { Item } from "@/lib/types";
 import { focusMinutesThisWeek, recentFocusSessions } from "@/lib/focus-log";
+import {
+  MAX_FOCUS_GOAL_MINS,
+  MIN_FOCUS_GOAL_MINS,
+  focusWeekChart,
+  normalizeFocusGoal,
+} from "@/lib/focus-goal";
 import { cn } from "@/lib/utils";
 
 const TONE_MAP = { danger: "danger", warn: "warn", accent: "accent", neutral: "neutral" } as const;
@@ -68,7 +78,7 @@ function weekRangeLabel(days: WeekDay[]): string {
 export function WeekView() {
   const router = useRouter();
   const { items, reset, hydrated, toggleResetStep, loadDemo } = useApp();
-  const { history: focusHistory } = useFocus();
+  const { history: focusHistory, goalMinutes, setGoalMinutes, clearHistory } = useFocus();
   const complete = useCompletion();
   const { toast } = useToast();
   const now = useNow();
@@ -76,6 +86,8 @@ export function WeekView() {
   const todayDateKey = React.useMemo(() => toDateInputValue(now), [now]);
   const currentWeekKey = React.useMemo(() => weekKey(now), [now]);
   const [selectedKey, setSelectedKey] = React.useState<string | null>(null);
+  const [goalDraft, setGoalDraft] = React.useState(String(goalMinutes));
+  const [confirmClear, setConfirmClear] = React.useState(false);
 
   const activeSelectedKey =
     selectedKey && days.some((day) => day.key === selectedKey) ? selectedKey : todayDateKey;
@@ -84,6 +96,10 @@ export function WeekView() {
   React.useEffect(() => {
     if (selectedKey && !days.some((day) => day.key === selectedKey)) setSelectedKey(null);
   }, [days, selectedKey]);
+
+  React.useEffect(() => {
+    setGoalDraft(String(goalMinutes));
+  }, [goalMinutes]);
 
   const counts = React.useMemo(() => weekCounts(items, days, now), [items, days, now]);
   const agenda = React.useMemo(
@@ -94,6 +110,11 @@ export function WeekView() {
   const saved = React.useMemo(() => foodSavedThisWeek(items, now), [items, now]);
   const focusMinutesWeek = React.useMemo(() => focusMinutesThisWeek(focusHistory, now), [focusHistory, now]);
   const recentFocus = React.useMemo(() => recentFocusSessions(focusHistory, 10), [focusHistory]);
+  const weekChart = React.useMemo(
+    () => focusWeekChart(focusHistory, now, goalMinutes),
+    [focusHistory, now, goalMinutes],
+  );
+  const daysMetGoal = weekChart.filter((bar) => bar.goalMet).length;
 
   const doneSteps = reset.weekKey === currentWeekKey ? reset.done : [];
   const doneCount = SUNDAY_RESET_STEPS.filter((step) => doneSteps.includes(step.id)).length;
@@ -106,6 +127,37 @@ export function WeekView() {
         result.spawnedId && result.nextDate
           ? `Closed and counted. The next repeat is set for ${formatShortDate(result.nextDate)}.`
           : "Closed and counted toward this week.",
+    });
+  };
+
+  const handleSaveGoal = (event: React.FormEvent) => {
+    event.preventDefault();
+    const numeric = Number(goalDraft);
+    if (goalDraft.trim() === "" || !Number.isFinite(numeric)) {
+      toast({
+        title: "Enter a goal in minutes",
+        description: `Use a whole number from ${MIN_FOCUS_GOAL_MINS} to ${MAX_FOCUS_GOAL_MINS}.`,
+        tone: "danger",
+      });
+      return;
+    }
+    const next = normalizeFocusGoal(numeric, goalMinutes);
+    setGoalMinutes(next);
+    setGoalDraft(String(next));
+    toast({
+      title: "Daily goal saved",
+      description: `Aim for ${formatMinutes(next)} of focus each day.`,
+      tone: "success",
+    });
+  };
+
+  const handleClearHistory = () => {
+    clearHistory();
+    setConfirmClear(false);
+    toast({
+      title: "Focus history cleared",
+      description: "Focus totals and the week chart start fresh.",
+      tone: "success",
     });
   };
 
@@ -376,6 +428,76 @@ export function WeekView() {
                 <TimerReset className="h-4 w-4" strokeWidth={2} />
               </span>
             </div>
+
+            <div className="mt-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-faint">Focus by day</p>
+                <span className="text-[11px] font-semibold text-faint">{formatMinutes(goalMinutes)} goal</span>
+              </div>
+              <ul className="mt-2.5 grid grid-cols-7 gap-1.5" aria-label="Focus minutes by day this week">
+                {weekChart.map((bar) => (
+                  <li
+                    key={bar.key}
+                    className="flex min-w-0 flex-col items-center gap-1"
+                    aria-label={`${bar.weekdayLong}: ${bar.minutes} focus ${bar.minutes === 1 ? "minute" : "minutes"}${bar.goalMet ? ", goal met" : ""}`}
+                  >
+                    <span
+                      className={cn(
+                        "h-4 text-[10.5px] font-bold tabular-nums",
+                        bar.minutes > 0 ? "text-ink" : "text-transparent",
+                      )}
+                    >
+                      {bar.minutes}
+                    </span>
+                    <span
+                      title={`${bar.weekdayLong}: ${formatMinutes(bar.minutes)}`}
+                      className="flex h-16 w-full items-end rounded-lg bg-white/[0.04] p-0.5"
+                    >
+                      <span
+                        className={cn(
+                          "w-full rounded-md transition-all",
+                          bar.goalMet ? "bg-accent" : "bg-accent/40",
+                          bar.isToday && "ring-1 ring-accent/60",
+                        )}
+                        style={{ height: bar.minutes > 0 ? `${Math.max(8, bar.percent)}%` : "0%" }}
+                      />
+                    </span>
+                    <span className={cn("text-[10px] font-semibold", bar.isToday ? "text-accent" : "text-faint")}>
+                      {bar.weekday}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <form
+              onSubmit={handleSaveGoal}
+              className="mt-4 rounded-2xl border border-line bg-canvas/35 p-3"
+            >
+              <div className="flex items-end gap-2">
+                <div className="min-w-0 flex-1">
+                  <FieldLabel htmlFor="focus-goal-minutes">Daily goal (minutes)</FieldLabel>
+                  <Input
+                    id="focus-goal-minutes"
+                    type="number"
+                    inputMode="numeric"
+                    min={MIN_FOCUS_GOAL_MINS}
+                    max={MAX_FOCUS_GOAL_MINS}
+                    step={1}
+                    value={goalDraft}
+                    onChange={(event) => setGoalDraft(event.target.value)}
+                    className="h-10 rounded-xl py-0 text-sm"
+                  />
+                </div>
+                <Button type="submit" variant="secondary" size="sm" className="h-10 shrink-0 px-3.5 text-xs">
+                  Save goal
+                </Button>
+              </div>
+              <p className="mt-2 text-[11px] leading-relaxed text-faint">
+                Aim for {formatMinutes(goalMinutes)} a day · {daysMetGoal} of 7 days met this week.
+              </p>
+            </form>
+
             {recentFocus.length === 0 ? (
               <p className="mt-3 rounded-2xl border border-dashed border-line-strong bg-canvas/35 px-3.5 py-3 text-xs leading-relaxed text-faint">
                 No focus sessions yet this week. Pick a window on Today to start one.
@@ -403,6 +525,24 @@ export function WeekView() {
                 })}
               </ul>
             )}
+
+            {focusHistory.length > 0 ? (
+              <div className="mt-4 rounded-2xl border border-line/70 bg-canvas/30 p-3">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setConfirmClear(true)}
+                  className="h-9 px-2.5 text-[11px] text-danger hover:bg-danger/10 hover:text-danger"
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.9} />
+                  Clear focus history
+                </Button>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
+                  Removes the session log and week chart from this device. It asks first.
+                </p>
+              </div>
+            ) : null}
           </section>
 
           <section
@@ -501,6 +641,22 @@ export function WeekView() {
           <BackupControls />
         </aside>
       </div>
+      <Modal
+        open={confirmClear}
+        onClose={() => setConfirmClear(false)}
+        title="Clear focus history?"
+        description={`This removes ${focusHistory.length === 1 ? "1 finished focus session" : `${focusHistory.length} finished focus sessions`} from this device. Focus totals and the week chart start from zero. This cannot be undone.`}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setConfirmClear(false)}>
+              Cancel
+            </Button>
+            <Button variant="danger" onClick={handleClearHistory}>
+              Clear history
+            </Button>
+          </>
+        }
+      />
     </div>
   );
 }
@@ -542,6 +698,7 @@ function AgendaRow({ item, now, onDone }: { item: Item; now: Date; onDone: () =>
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2">
+        <CardEditButton item={item} />
         <CalendarExportButton
           items={[]}
           scope={{ kind: "card", item }}
