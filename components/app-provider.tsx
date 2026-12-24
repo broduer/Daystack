@@ -5,21 +5,26 @@ import type { Item, ItemDraft, ItemSource, RepeatCycle } from "@/lib/types";
 import {
   STORAGE_KEY,
   emptyReset,
-  parseBackup,
   parsePersisted,
-  serializeBackup,
   serializePersisted,
+  type ParsedBackup,
   type PersistedState,
   type ResetState,
 } from "@/lib/storage";
 import { usePantryStore } from "@/components/use-pantry-store";
+import { useReviewStore } from "@/components/use-review-store";
+import { useReminderStore } from "@/components/use-reminder-store";
+import { useBackupTools } from "@/components/use-backup-tools";
+import type { RestoreChoices } from "@/lib/backup-restore";
+import type { BackupRestoreSession } from "@/lib/backup-restore-session";
 import {
-  backupExtrasFromLocal,
-  readLocalBackupState,
-  resolveBackupRestore,
-  type RestoreChoices,
-} from "@/lib/backup-restore";
-import { clearStoredShoppingTripDraft } from "@/lib/shopping-trip";
+  SHOPPING_TRIP_SUMMARY_CHANGED_EVENT,
+  SHOPPING_TRIP_SUMMARY_STORAGE_KEY,
+  clearStoredShoppingTripDraft,
+  clearStoredShoppingTripSummary,
+  loadStoredShoppingTripSummary,
+  shoppingTripSummaryExpiresAt,
+} from "@/lib/shopping-trip";
 import { addDays, parseIso, startOfDay, weekKey } from "@/lib/dates";
 import { nextRepeatDate } from "@/lib/repeat";
 import {
@@ -28,12 +33,9 @@ import {
   type DueReminderSnoozeAction,
 } from "@/lib/due-reminders";
 import {
-  REMINDER_HISTORY_STORAGE_KEY,
   clearReminderHistory as clearReminderHistoryEntries,
-  parseReminderHistory,
   recordReminderEvents as applyReminderHistoryEvents,
   restoreReminderHistory,
-  serializeReminderHistory,
   type ReminderHistoryEntry,
   type ReminderHistoryEvent,
 } from "@/lib/reminder-history";
@@ -101,13 +103,10 @@ import {
   type QuickRepeatResult,
 } from "@/lib/repeat-actions";
 import {
-  REVIEW_MOVE_LOG_STORAGE_KEY,
   appendReviewMoveLogEntries,
   buildReviewMoveLogEntries,
   clearReviewMoveLog,
-  parseReviewMoveLog,
   restoreReviewMoveLog,
-  serializeReviewMoveLog,
   type ReviewMoveLogEntry,
 } from "@/lib/review-log";
 
@@ -188,7 +187,10 @@ interface AppContextValue {
   loadDemo: () => number;
   resetAll: () => void;
   exportBackup: () => string;
-  importBackup: (raw: string, choices?: RestoreChoices) => number | null;
+  /** Snapshots local data with a parsed file for preview, confirm, and cancel. */
+  createRestoreSession: (parsed: ParsedBackup, choices?: RestoreChoices) => BackupRestoreSession;
+  /** Applies an open restore session once; returns the card count or null. */
+  applyRestore: (session: BackupRestoreSession) => number | null;
 }
 
 const AppContext = React.createContext<AppContextValue | null>(null);
@@ -201,25 +203,6 @@ export function useApp(): AppContextValue {
 
 function initialState(): PersistedState {
   return { items: [], reset: emptyReset(new Date()) };
-}
-
-function readStorageValue(key: string): string | null {
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-// Writes a restored section and notifies this same tab's providers, since
-// browsers only send storage events to other tabs.
-function restoreStorageValue(key: string, value: string) {
-  try {
-    window.localStorage.setItem(key, value);
-    window.dispatchEvent(new StorageEvent("storage", { key, newValue: value }));
-  } catch (error) {
-    console.warn("[daystack] Could not restore saved data.", error);
-  }
 }
 
 function buildItemFromDraft(draft: ItemDraft, source: ItemSource, createdAt: string): Item {
@@ -238,8 +221,6 @@ function buildItemFromDraft(draft: ItemDraft, source: ItemSource, createdAt: str
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = React.useState<PersistedState>(initialState);
   const [hydrated, setHydrated] = React.useState(false);
-  const [reviewLog, setReviewLog] = React.useState<ReviewMoveLogEntry[]>([]);
-  const [reminderHistory, setReminderHistory] = React.useState<ReminderHistoryEntry[]>([]);
   const {
     restockState,
     itemHistory,
@@ -249,26 +230,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setSections: setPantrySections,
     clearLocal: clearPantryLocal,
   } = usePantryStore();
+  const {
+    entries: reviewLog,
+    hydrate: hydrateReviewLog,
+    getEntries: getReviewLogEntries,
+    setEntries: setReviewLogEntries,
+    clearLocal: clearReviewLogLocal,
+  } = useReviewStore();
+  const {
+    entries: reminderHistory,
+    hydrate: hydrateReminderHistory,
+    getEntries: getReminderEntries,
+    setEntries: setReminderEntries,
+    clearLocal: clearReminderLocal,
+  } = useReminderStore();
   const stateRef = React.useRef<PersistedState>(state);
-  const reviewLogRef = React.useRef<ReviewMoveLogEntry[]>([]);
   const lastClearedReviewLogRef = React.useRef<ReviewMoveLogEntry[]>([]);
-  const reminderHistoryRef = React.useRef<ReminderHistoryEntry[]>([]);
   const lastClearedReminderHistoryRef = React.useRef<ReminderHistoryEntry[]>([]);
 
   const commit = React.useCallback((next: PersistedState) => {
     stateRef.current = next;
     setState(next);
   }, []);
-
-  const replaceReviewLog = React.useCallback((next: ReviewMoveLogEntry[]) => {
-    reviewLogRef.current = next;
-    setReviewLog(next);
+  const clearUndoSnapshots = React.useCallback(() => {
+    lastClearedReviewLogRef.current = [];
+    lastClearedReminderHistoryRef.current = [];
   }, []);
-
-  const replaceReminderHistory = React.useCallback((next: ReminderHistoryEntry[]) => {
-    reminderHistoryRef.current = next;
-    setReminderHistory(next);
-  }, []);
+  const { exportBackup, createRestoreSession, applyRestore } = useBackupTools({
+    stateRef,
+    commit,
+    getPantrySections,
+    setPantrySections,
+    getReminderEntries,
+    setReminderEntries,
+    getReviewEntries: getReviewLogEntries,
+    setReviewEntries: setReviewLogEntries,
+    clearUndoSnapshots,
+  });
 
   // Load once from local storage after mount, so server and client HTML match.
   React.useEffect(() => {
@@ -281,23 +279,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const next = loaded ?? initialState();
     stateRef.current = next;
     setState(next);
-    let loadedLog: ReviewMoveLogEntry[] = [];
-    try {
-      loadedLog = parseReviewMoveLog(window.localStorage.getItem(REVIEW_MOVE_LOG_STORAGE_KEY));
-    } catch {
-      loadedLog = [];
-    }
-    replaceReviewLog(loadedLog);
-    let loadedHistory: ReminderHistoryEntry[] = [];
-    try {
-      loadedHistory = parseReminderHistory(window.localStorage.getItem(REMINDER_HISTORY_STORAGE_KEY));
-    } catch {
-      loadedHistory = [];
-    }
-    replaceReminderHistory(loadedHistory);
+    hydrateReviewLog();
+    hydrateReminderHistory();
     hydratePantry();
     setHydrated(true);
-  }, [replaceReviewLog, replaceReminderHistory, hydratePantry]);
+  }, [hydrateReviewLog, hydrateReminderHistory, hydratePantry]);
 
   // Persist on every change after hydration.
   React.useEffect(() => {
@@ -309,44 +295,58 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [state, hydrated]);
 
-  // Persist the Week review move log after hydration.
-  React.useEffect(() => {
-    if (!hydrated) return;
-    try {
-      window.localStorage.setItem(REVIEW_MOVE_LOG_STORAGE_KEY, serializeReviewMoveLog(reviewLog));
-    } catch (error) {
-      console.warn("[daystack] Could not save the review move log.", error);
-    }
-  }, [reviewLog, hydrated]);
-
-  // Persist reminder history after hydration. The Pantry store saves its own sections.
-  React.useEffect(() => {
-    if (!hydrated) return;
-    try {
-      window.localStorage.setItem(REMINDER_HISTORY_STORAGE_KEY, serializeReminderHistory(reminderHistory));
-    } catch (error) {
-      console.warn("[daystack] Could not save reminder history.", error);
-    }
-  }, [reminderHistory, hydrated]);
-
-  // Keep multiple tabs in sync.
+  // Keep multiple tabs in sync. The Pantry, review, and reminder stores follow
+  // storage events for their own keys.
   React.useEffect(() => {
     const onStorage = (event: StorageEvent) => {
-      if (event.key === REVIEW_MOVE_LOG_STORAGE_KEY) {
-        replaceReviewLog(parseReviewMoveLog(event.newValue));
-        return;
-      }
-      if (event.key === REMINDER_HISTORY_STORAGE_KEY) {
-        replaceReminderHistory(parseReminderHistory(event.newValue));
-        return;
-      }
       if (event.key !== STORAGE_KEY || !event.newValue) return;
       const parsed = parsePersisted(event.newValue, new Date());
       if (parsed) commit(parsed);
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [commit, replaceReviewLog, replaceReminderHistory]);
+  }, [commit]);
+
+  // Clear the kept shopping trip summary at its 24-hour end even when Pantry
+  // is not mounted. Startup also removes an expired stored summary.
+  React.useEffect(() => {
+    let timer: number | null = null;
+    const schedule = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      let record = null;
+      try {
+        record = loadStoredShoppingTripSummary(window.localStorage, new Date());
+      } catch {
+        record = null;
+      }
+      if (!record) return;
+      const delay = Math.max(0, shoppingTripSummaryExpiresAt(record) - Date.now());
+      if (delay <= 0) {
+        clearStoredShoppingTripSummary();
+        return;
+      }
+      timer = window.setTimeout(() => {
+        timer = null;
+        clearStoredShoppingTripSummary();
+        schedule();
+      }, Math.min(delay, 2_147_483_647));
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SHOPPING_TRIP_SUMMARY_STORAGE_KEY) schedule();
+    };
+    const onChanged = () => schedule();
+    window.addEventListener("storage", onStorage);
+    window.addEventListener(SHOPPING_TRIP_SUMMARY_CHANGED_EVENT, onChanged);
+    schedule();
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(SHOPPING_TRIP_SUMMARY_CHANGED_EVENT, onChanged);
+    };
+  }, []);
 
   // Wake snoozed items automatically.
   React.useEffect(() => {
@@ -605,9 +605,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (beforeItems: Item[], afterItems: Item[], snapshots: ReviewDateSnapshot[], now: Date) => {
       const entries = buildReviewMoveLogEntries(beforeItems, afterItems, snapshots, now.toISOString(), () => uid());
       if (entries.length === 0) return;
-      replaceReviewLog(appendReviewMoveLogEntries(reviewLogRef.current, entries));
+      setReviewLogEntries(appendReviewMoveLogEntries(getReviewLogEntries(), entries));
     },
-    [replaceReviewLog],
+    [getReviewLogEntries, setReviewLogEntries],
   );
 
   const moveReviewToToday = React.useCallback(
@@ -651,50 +651,50 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const clearReviewLog = React.useCallback(
     (confirmed = true) => {
-      const current = reviewLogRef.current;
+      const current = getReviewLogEntries();
       const next = clearReviewMoveLog(current, confirmed);
       if (next === current) return;
       lastClearedReviewLogRef.current = current;
-      replaceReviewLog(next);
+      setReviewLogEntries(next);
     },
-    [replaceReviewLog],
+    [getReviewLogEntries, setReviewLogEntries],
   );
 
   const undoClearReviewLog = React.useCallback(() => {
     const cleared = lastClearedReviewLogRef.current;
     if (cleared.length === 0) return;
     lastClearedReviewLogRef.current = [];
-    replaceReviewLog(restoreReviewMoveLog(reviewLogRef.current, cleared));
-  }, [replaceReviewLog]);
+    setReviewLogEntries(restoreReviewMoveLog(getReviewLogEntries(), cleared));
+  }, [getReviewLogEntries, setReviewLogEntries]);
 
   const recordReminderEvents = React.useCallback(
     (events: ReminderHistoryEvent[]) => {
       if (events.length === 0) return;
-      const current = reminderHistoryRef.current;
+      const current = getReminderEntries();
       const next = applyReminderHistoryEvents(current, events);
       if (next === current) return;
-      replaceReminderHistory(next);
+      setReminderEntries(next);
     },
-    [replaceReminderHistory],
+    [getReminderEntries, setReminderEntries],
   );
 
   const clearReminderHistory = React.useCallback(
     (confirmed = true) => {
-      const current = reminderHistoryRef.current;
+      const current = getReminderEntries();
       const next = clearReminderHistoryEntries(current, confirmed);
       if (next === current) return;
       lastClearedReminderHistoryRef.current = current;
-      replaceReminderHistory(next);
+      setReminderEntries(next);
     },
-    [replaceReminderHistory],
+    [getReminderEntries, setReminderEntries],
   );
 
   const undoClearReminderHistory = React.useCallback(() => {
     const cleared = lastClearedReminderHistoryRef.current;
     if (cleared.length === 0) return;
     lastClearedReminderHistoryRef.current = [];
-    replaceReminderHistory(restoreReminderHistory(reminderHistoryRef.current, cleared));
-  }, [replaceReminderHistory]);
+    setReminderEntries(restoreReminderHistory(getReminderEntries(), cleared));
+  }, [getReminderEntries, setReminderEntries]);
 
   const buyRestock = React.useCallback(
     (itemId: string, newExpiry: string, quantity?: number): RestockPurchase | null => {
@@ -868,12 +868,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const clearLocalLogs = React.useCallback((options?: { keepItemHistory?: boolean }) => {
     lastClearedReviewLogRef.current = [];
-    replaceReviewLog([]);
+    clearReviewLogLocal();
     lastClearedReminderHistoryRef.current = [];
-    replaceReminderHistory([]);
+    clearReminderLocal();
     clearPantryLocal(options);
     clearStoredShoppingTripDraft();
-  }, [replaceReviewLog, replaceReminderHistory, clearPantryLocal]);
+    clearStoredShoppingTripSummary();
+  }, [clearReviewLogLocal, clearReminderLocal, clearPantryLocal]);
 
   const loadDemo = React.useCallback((): number => {
     const now = new Date();
@@ -888,51 +889,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     commit({ items: [], reset: emptyReset(now) });
     clearLocalLogs();
   }, [commit, clearLocalLogs]);
-
-  const exportBackup = React.useCallback((): string => {
-    const now = new Date();
-    const current = stateRef.current;
-    const reset = current.reset.weekKey === weekKey(now) ? current.reset : emptyReset(now);
-    const local = readLocalBackupState(readStorageValue, {
-      pantry: getPantrySections(),
-      reminderHistory: reminderHistoryRef.current,
-      reviewMoveLog: reviewLogRef.current,
-    });
-    return serializeBackup({ items: current.items, reset }, now, backupExtrasFromLocal(local));
-  }, [getPantrySections]);
-
-  const importBackup = React.useCallback(
-    (raw: string, choices: RestoreChoices = {}): number | null => {
-      const parsed = parseBackup(raw, new Date());
-      if (!parsed) return null;
-      const local = readLocalBackupState(readStorageValue, {
-        pantry: getPantrySections(),
-        reminderHistory: reminderHistoryRef.current,
-        reviewMoveLog: reviewLogRef.current,
-      });
-      const plan = resolveBackupRestore(parsed, local, choices);
-      commit({ items: parsed.items, reset: parsed.reset });
-      lastClearedReviewLogRef.current = [];
-      lastClearedReminderHistoryRef.current = [];
-      replaceReviewLog(plan.sections.reviewMoveLog);
-      replaceReminderHistory(plan.sections.reminderHistory);
-      setPantrySections({
-        itemHistory: plan.sections.itemHistory,
-        restockState: plan.sections.restockState,
-        shoppingState: plan.sections.shoppingState,
-      });
-      clearStoredShoppingTripDraft();
-      for (const write of plan.storageWrites) restoreStorageValue(write.key, write.value);
-      return parsed.items.length;
-    },
-    [
-      commit,
-      getPantrySections,
-      setPantrySections,
-      replaceReviewLog,
-      replaceReminderHistory,
-    ],
-  );
 
   const value = React.useMemo<AppContextValue>(
     () => ({
@@ -986,7 +942,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       loadDemo,
       resetAll,
       exportBackup,
-      importBackup,
+      createRestoreSession,
+      applyRestore,
     }),
     [
       state.items,
@@ -1039,7 +996,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       loadDemo,
       resetAll,
       exportBackup,
-      importBackup,
+      createRestoreSession,
+      applyRestore,
     ],
   );
 

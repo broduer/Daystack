@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Download, Upload } from "lucide-react";
 import { useApp } from "@/components/app-provider";
+import { RestorePreview } from "@/components/restore-preview";
 import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
@@ -13,13 +14,17 @@ import {
   type RestoreChoice,
   type RestoreChoices,
 } from "@/lib/backup-restore";
+import {
+  cancelBackupRestore,
+  previewBackupRestore,
+  setBackupRestoreChoice,
+  type BackupRestoreSession,
+} from "@/lib/backup-restore-session";
 import { cn } from "@/lib/utils";
 
 interface PendingRestore {
-  raw: string;
   name: string;
-  parsed: ParsedBackup;
-  choices: RestoreChoices;
+  session: BackupRestoreSession;
 }
 
 function joinAnd(parts: string[]): string {
@@ -67,7 +72,7 @@ function restoreOutcomeText(
  * for every section, and asks before replacing local data.
  */
 export function BackupControls({ variant = "card" }: { variant?: "card" | "compact" }) {
-  const { items, hydrated, exportBackup, importBackup } = useApp();
+  const { items, hydrated, exportBackup, createRestoreSession, applyRestore } = useApp();
   const { toast } = useToast();
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [pending, setPending] = React.useState<PendingRestore | null>(null);
@@ -129,23 +134,30 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     }
 
     setPending({
-      raw,
       name: file.name,
-      parsed,
-      choices: defaultRestoreChoices(parsed),
+      session: createRestoreSession(parsed, defaultRestoreChoices(parsed)),
     });
   };
 
   const setPendingChoice = (id: BackupSectionId, choice: RestoreChoice) => {
     setPending((current) =>
-      current ? { ...current, choices: { ...current.choices, [id]: choice } } : current,
+      current
+        ? { ...current, session: setBackupRestoreChoice(current.session, id, choice) }
+        : current,
     );
+  };
+
+  const closePending = () => {
+    setPending((current) => {
+      if (current) cancelBackupRestore(current.session);
+      return null;
+    });
   };
 
   const confirmRestore = () => {
     if (!pending) return;
     const restoring = pending;
-    const count = importBackup(restoring.raw, restoring.choices);
+    const count = applyRestore(restoring.session);
     setPending(null);
     if (count === null) {
       toast({
@@ -155,7 +167,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       });
       return;
     }
-    const outcome = restoreOutcomeText(restoring.parsed, restoring.choices);
+    const outcome = restoreOutcomeText(restoring.session.parsed, restoring.session.choices);
     const sectionText = [
       outcome.replaced.length > 0 ? `Replaced ${joinAnd(outcome.replaced)}.` : "",
       outcome.kept.length > 0 ? `Kept local ${joinAnd(outcome.kept)}.` : "",
@@ -181,20 +193,23 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     />
   );
 
-  const pendingSummaries = pending ? backupSectionSummaries(pending.parsed) : [];
+  const pendingSummaries = pending ? backupSectionSummaries(pending.session.parsed) : [];
+  // Preview is read-only: it uses the session snapshot and chosen sections, and
+  // writes nothing until confirmRestore runs.
+  const restorePreview = pending ? previewBackupRestore(pending.session) : null;
   const restoreDialog = (
     <Modal
       open={pending !== null}
-      onClose={() => setPending(null)}
+      onClose={closePending}
       title="Restore this backup?"
       description={
         pending
-          ? `${pending.name} has ${pendingSummary(pending.parsed)}. Restoring replaces the cards and Sunday Reset checklist on this device. Choose Replace or Keep for each section below. This cannot be undone.`
+          ? `${pending.name} has ${pendingSummary(pending.session.parsed)}. Check what will change, choose Replace or Keep for each section below, then confirm. Nothing is written until you press Restore backup.`
           : ""
       }
       footer={
         <>
-          <Button variant="ghost" onClick={() => setPending(null)}>
+          <Button variant="ghost" onClick={closePending}>
             Cancel
           </Button>
           <Button variant="primary" onClick={confirmRestore}>
@@ -203,56 +218,59 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
         </>
       }
     >
-      {pending ? (
-        <div className="space-y-2" aria-label="Backup sections">
-          {pendingSummaries.map((summary) => {
-            const present = summary.count !== null;
-            const choice = pending.choices[summary.id] ?? "replace";
-            return (
-              <div
-                key={summary.id}
-                className="rounded-2xl border border-line bg-canvas/30 px-3 py-2.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-ink">{summary.label}</p>
-                    <p className="mt-0.5 text-[11px] font-semibold text-muted">
-                      {summary.countLabel}
-                      {summary.detail ? ` · ${summary.detail}` : ""}
-                      {!present ? " · local copy stays" : ""}
-                    </p>
-                  </div>
-                  {present ? (
-                    <div
-                      role="group"
-                      aria-label={`${summary.label} restore choice`}
-                      className="inline-flex shrink-0 rounded-full border border-line bg-canvas/50 p-0.5"
-                    >
-                      {(["replace", "keep"] as const).map((option) => {
-                        const selected = choice === option;
-                        return (
-                          <button
-                            key={option}
-                            type="button"
-                            aria-pressed={selected}
-                            onClick={() => setPendingChoice(summary.id, option)}
-                            className={cn(
-                              "inline-flex h-11 min-w-11 items-center justify-center rounded-full px-3 text-[11px] font-bold transition-colors",
-                              selected
-                                ? "bg-accent text-accent-ink"
-                                : "text-muted hover:bg-white/[0.05] hover:text-ink",
-                            )}
-                          >
-                            {option === "replace" ? "Replace" : "Keep"}
-                          </button>
-                        );
-                      })}
+      {pending && restorePreview ? (
+        <div className="space-y-4">
+          <RestorePreview preview={restorePreview} />
+          <div className="space-y-2" aria-label="Backup sections">
+            {pendingSummaries.map((summary) => {
+              const present = summary.count !== null;
+              const choice = pending.session.choices[summary.id] ?? "replace";
+              return (
+                <div
+                  key={summary.id}
+                  className="rounded-2xl border border-line bg-canvas/30 px-3 py-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-ink">{summary.label}</p>
+                      <p className="mt-0.5 text-[11px] font-semibold text-muted">
+                        {summary.countLabel}
+                        {summary.detail ? ` · ${summary.detail}` : ""}
+                        {!present ? " · local copy stays" : ""}
+                      </p>
                     </div>
-                  ) : null}
+                    {present ? (
+                      <div
+                        role="group"
+                        aria-label={`${summary.label} restore choice`}
+                        className="inline-flex shrink-0 rounded-full border border-line bg-canvas/50 p-0.5"
+                      >
+                        {(["replace", "keep"] as const).map((option) => {
+                          const selected = choice === option;
+                          return (
+                            <button
+                              key={option}
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => setPendingChoice(summary.id, option)}
+                              className={cn(
+                                "inline-flex h-11 min-w-11 items-center justify-center rounded-full px-3 text-[11px] font-bold transition-colors",
+                                selected
+                                  ? "bg-accent text-accent-ink"
+                                  : "text-muted hover:bg-white/[0.05] hover:text-ink",
+                              )}
+                            >
+                              {option === "replace" ? "Replace" : "Keep"}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       ) : null}
     </Modal>
