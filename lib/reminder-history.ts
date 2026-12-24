@@ -50,9 +50,11 @@ const reminderHistoryEntrySchema = z.object({
   occurredAt: isoString,
 });
 
+export const reminderHistoryEntriesSchema = z.array(reminderHistoryEntrySchema).max(100);
+
 const reminderHistoryFileSchema = z.object({
   version: z.literal(1),
-  entries: z.array(reminderHistoryEntrySchema).max(100),
+  entries: reminderHistoryEntriesSchema,
 });
 
 /** Stable key for one reminder occurrence: the card id plus the due timestamp. */

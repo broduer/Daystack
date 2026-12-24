@@ -73,9 +73,13 @@ const shoppingRowSchema = z.object({
   pantryOfferDismissedAt: isoString.optional(),
 });
 
+export const shoppingStateBackupSchema = z.object({
+  rows: z.record(z.string().min(1), shoppingRowSchema),
+});
+
 const shoppingFileSchema = z.object({
   version: z.literal(1),
-  rows: z.record(z.string().min(1), shoppingRowSchema),
+  ...shoppingStateBackupSchema.shape,
 });
 
 export function emptyShoppingState(): ShoppingState {
@@ -112,7 +116,7 @@ function normalizeRow(row: ShoppingRowMemory): ShoppingRowMemory | null {
   return next;
 }
 
-function normalizeShoppingState(state: ShoppingState): ShoppingState {
+export function normalizeShoppingState(state: ShoppingState): ShoppingState {
   const rows: Record<string, ShoppingRowMemory> = {};
   let count = 0;
   for (const [itemId, row] of Object.entries(state.rows)) {
@@ -343,6 +347,27 @@ export function keepShoppingGotAfterPantryAdd(
     pantryAddedAt: now.toISOString(),
   };
   return normalizeShoppingState({ rows: { ...state.rows, [after.id]: row } });
+}
+
+/** Got it after adding stock from a shopping trip: keeps the row hidden without an offer. */
+export function markShoppingGotAsPantryAdd(
+  state: ShoppingState,
+  item: Item,
+  now: Date,
+): ShoppingStateChange {
+  const change = markShoppingGot(state, item, now);
+  if (!change.undo) return change;
+  const row = change.state.rows[item.id];
+  if (!row?.gotAt) return change;
+  return {
+    state: normalizeShoppingState({
+      rows: {
+        ...change.state.rows,
+        [item.id]: { ...row, pantryAddedAt: now.toISOString() },
+      },
+    }),
+    undo: change.undo,
+  };
 }
 
 /** Not now on a Pantry add offer: keeps the Got it row hidden without an offer. */

@@ -4,6 +4,7 @@ import {
   emptyReset,
   parseBackup,
   parsePersisted,
+  resolveImportedPantryState,
   serializeBackup,
   serializePersisted,
 } from "../lib/storage";
@@ -16,6 +17,10 @@ import {
 import { defaultSearchFilters } from "../lib/search";
 import type { FocusLogEntry } from "../lib/focus-log";
 import { normalizeItemHistory, resolveImportedItemHistory, type ItemHistoryEntry } from "../lib/item-history";
+import { normalizeReminderHistory, type ReminderHistoryEntry } from "../lib/reminder-history";
+import { normalizeRestockState, type RestockState } from "../lib/pantry";
+import { normalizeShoppingState, type ShoppingState } from "../lib/shopping";
+import { addDays } from "../lib/dates";
 import { createSeedItems } from "../lib/seed";
 
 const NOW = new Date(2026, 11, 23, 9, 0, 0);
@@ -68,6 +73,59 @@ const HISTORY_ENTRIES: ItemHistoryEntry[] = [
   },
 ];
 
+const REMINDER_ENTRIES: ReminderHistoryEntry[] = [
+  {
+    id: "milk:1766476800000",
+    itemId: "milk",
+    itemTitle: "Milk",
+    dueAt: new Date(2026, 11, 23, 8, 0, 0).toISOString(),
+    outcome: "snoozed",
+    snoozedTo: new Date(2026, 11, 23, 8, 15, 0).toISOString(),
+    occurredAt: new Date(2026, 11, 23, 8, 0, 10).toISOString(),
+  },
+  {
+    id: "milk:1766563200000",
+    itemId: "milk",
+    itemTitle: "Milk",
+    dueAt: new Date(2026, 11, 24, 8, 0, 0).toISOString(),
+    outcome: "shown",
+    snoozedTo: null,
+    occurredAt: new Date(2026, 11, 24, 8, 0, 5).toISOString(),
+  },
+];
+
+const RESTOCK_STATE: RestockState = normalizeRestockState({
+  hiddenUntil: { spinach: addDays(NOW, 2).toISOString() },
+  purchases: [
+    {
+      id: "buy-pasta",
+      itemId: "pasta",
+      title: "Pasta",
+      quantity: 3,
+      unit: "box",
+      newExpiry: "2027-01-05",
+      stockAtPurchase: 0,
+      createdAt: NOW.toISOString(),
+    },
+  ],
+});
+
+const SHOPPING_STATE: ShoppingState = normalizeShoppingState({
+  rows: {
+    milk: {
+      quantity: 1,
+      expiresAt: DEC_25,
+      gotAt: NOW.toISOString(),
+      pantryAddedAt: NOW.toISOString(),
+    },
+    pasta: {
+      quantity: 0,
+      expiresAt: null,
+      notFoundAt: NOW.toISOString(),
+    },
+  },
+});
+
 const BILLS_SEARCH = makeSavedSearch(
   "Open bills",
   { ...defaultSearchFilters(), query: "bill", status: "active", category: "Money" },
@@ -86,8 +144,20 @@ function versionTwoBackup(items: ReturnType<typeof createSeedItems>): string {
   });
 }
 
+function versionThreeBackup(items: ReturnType<typeof createSeedItems>): string {
+  return JSON.stringify({
+    version: 3,
+    exportedAt: NOW.toISOString(),
+    items,
+    reset: { weekKey: "2026-12-21", done: ["bills", "meals"] },
+    focusHistory: FOCUS_ENTRIES,
+    savedSearches: [BILLS_SEARCH],
+    itemHistory: HISTORY_ENTRIES,
+  });
+}
+
 describe("backup history and saved searches", () => {
-  it("restores an older version 1 backup and marks the new sections as absent", () => {
+  it("restores an older version 1 backup and marks the newer sections as absent", () => {
     const items = createSeedItems(NOW);
     const reset = { weekKey: "2026-12-21", done: ["bills"] };
     const oldRaw = JSON.stringify({
@@ -104,6 +174,9 @@ describe("backup history and saved searches", () => {
     expect(parsed?.focusHistory).toBeNull();
     expect(parsed?.savedSearches).toBeNull();
     expect(parsed?.itemHistory).toBeNull();
+    expect(parsed?.reminderHistory).toBeNull();
+    expect(parsed?.restockState).toBeNull();
+    expect(parsed?.shoppingState).toBeNull();
   });
 
   it("still restores a version 2 backup and leaves item history absent", () => {
@@ -116,15 +189,21 @@ describe("backup history and saved searches", () => {
     expect(parsed?.focusHistory).toHaveLength(2);
     expect(parsed?.savedSearches).toEqual([BILLS_SEARCH]);
     expect(parsed?.itemHistory).toBeNull();
+    expect(parsed?.reminderHistory).toBeNull();
+    expect(parsed?.restockState).toBeNull();
+    expect(parsed?.shoppingState).toBeNull();
   });
 
-  it("exports version 3 with item history in a stable shape and parses it back", () => {
+  it("exports version 4 with reminder history, restock cards, and shopping marks, and round-trips it", () => {
     const items = createSeedItems(NOW);
     const reset = { weekKey: "2026-12-21", done: ["bills", "meals"] };
     const raw = serializeBackup({ items, reset }, NOW, {
       focusHistory: FOCUS_ENTRIES,
       savedSearches: [BILLS_SEARCH],
       itemHistory: HISTORY_ENTRIES,
+      reminderHistory: REMINDER_ENTRIES,
+      restockState: RESTOCK_STATE,
+      shoppingState: SHOPPING_STATE,
     });
     const json = JSON.parse(raw) as {
       version: number;
@@ -134,16 +213,22 @@ describe("backup history and saved searches", () => {
       focusHistory: unknown[];
       savedSearches: unknown[];
       itemHistory: ItemHistoryEntry[];
+      reminderHistory: ReminderHistoryEntry[];
+      restockState: RestockState;
+      shoppingState: ShoppingState;
     };
-    expect(BACKUP_VERSION).toBe(3);
-    expect(json.version).toBe(3);
+    expect(BACKUP_VERSION).toBe(4);
+    expect(json.version).toBe(4);
     expect(Object.keys(json).sort()).toEqual([
       "exportedAt",
       "focusHistory",
       "itemHistory",
       "items",
+      "reminderHistory",
       "reset",
+      "restockState",
       "savedSearches",
+      "shoppingState",
       "version",
     ]);
     expect(json.focusHistory).toHaveLength(2);
@@ -157,10 +242,13 @@ describe("backup history and saved searches", () => {
       expiryBefore: DEC_25,
       expiryAfter: JAN_5,
     });
+    expect(json.reminderHistory).toEqual(normalizeReminderHistory(REMINDER_ENTRIES));
+    expect(json.restockState).toEqual(RESTOCK_STATE);
+    expect(json.shoppingState).toEqual(SHOPPING_STATE);
 
     const parsed = parseBackup(raw, NOW);
     expect(parsed).not.toBeNull();
-    expect(parsed?.version).toBe(3);
+    expect(parsed?.version).toBe(4);
     expect(parsed?.items).toEqual(items);
     expect(parsed?.reset).toEqual(reset);
     expect(parsed?.focusHistory).toHaveLength(2);
@@ -168,6 +256,68 @@ describe("backup history and saved searches", () => {
     expect(parsed?.focusHistory?.[1].id).toBe("milk:1766000000000");
     expect(parsed?.savedSearches).toEqual([BILLS_SEARCH]);
     expect(parsed?.itemHistory).toEqual(normalizeItemHistory(HISTORY_ENTRIES));
+    expect(parsed?.reminderHistory).toEqual(normalizeReminderHistory(REMINDER_ENTRIES));
+    expect(parsed?.restockState).toEqual(RESTOCK_STATE);
+    expect(parsed?.shoppingState).toEqual(SHOPPING_STATE);
+  });
+
+  it("still imports a version 3 file and keeps local reminder, restock, and shopping state", () => {
+    const items = createSeedItems(NOW);
+    const parsed = parseBackup(versionThreeBackup(items), NOW);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.version).toBe(3);
+    expect(parsed?.items).toEqual(items);
+    expect(parsed?.reset).toEqual({ weekKey: "2026-12-21", done: ["bills", "meals"] });
+    expect(parsed?.focusHistory).toHaveLength(2);
+    expect(parsed?.savedSearches).toEqual([BILLS_SEARCH]);
+    expect(parsed?.itemHistory).toEqual(normalizeItemHistory(HISTORY_ENTRIES));
+    expect(parsed?.reminderHistory).toBeNull();
+    expect(parsed?.restockState).toBeNull();
+    expect(parsed?.shoppingState).toBeNull();
+
+    const localHistory: ItemHistoryEntry[] = [
+      { ...HISTORY_ENTRIES[0], id: "local-only", itemTitle: "Local oats" },
+    ];
+    const local = {
+      itemHistory: localHistory,
+      reminderHistory: REMINDER_ENTRIES,
+      restockState: RESTOCK_STATE,
+      shoppingState: SHOPPING_STATE,
+    };
+    const resolved = resolveImportedPantryState(parsed!, local);
+    expect(resolved.itemHistory).toEqual(normalizeItemHistory(HISTORY_ENTRIES));
+    expect(resolved.reminderHistory).toBe(local.reminderHistory);
+    expect(resolved.restockState).toBe(local.restockState);
+    expect(resolved.shoppingState).toBe(local.shoppingState);
+
+    // Version 4 includes all sections. Even empty ones replace the local copy.
+    const versionFour = parseBackup(
+      serializeBackup({ items, reset: emptyReset(NOW) }, NOW, {
+        itemHistory: [],
+        reminderHistory: REMINDER_ENTRIES,
+        restockState: RESTOCK_STATE,
+        shoppingState: SHOPPING_STATE,
+      }),
+      NOW,
+    );
+    const resolvedFour = resolveImportedPantryState(versionFour!, local);
+    expect(resolvedFour.itemHistory).toEqual([]);
+    expect(resolvedFour.reminderHistory).toEqual(normalizeReminderHistory(REMINDER_ENTRIES));
+    expect(resolvedFour.restockState).toEqual(RESTOCK_STATE);
+    expect(resolvedFour.shoppingState).toEqual(SHOPPING_STATE);
+
+    const emptyFour = parseBackup(
+      serializeBackup(
+        { items, reset: emptyReset(NOW) },
+        NOW,
+        { reminderHistory: [], restockState: { hiddenUntil: {}, purchases: [] }, shoppingState: { rows: {} } },
+      ),
+      NOW,
+    );
+    const resolvedEmpty = resolveImportedPantryState(emptyFour!, local);
+    expect(resolvedEmpty.reminderHistory).toEqual([]);
+    expect(resolvedEmpty.restockState).toEqual({ hiddenUntil: {}, purchases: [] });
+    expect(resolvedEmpty.shoppingState).toEqual({ rows: {} });
   });
 
   it("imports history from a backup with it and keeps local history for an older backup", () => {
@@ -231,7 +381,7 @@ describe("backup history and saved searches", () => {
     expect(parsePersisted(serializePersisted({ items: badUntil, reset: emptyReset(NOW) }), NOW)).toBeNull();
   });
 
-  it("rejects malformed backup sections, bad item history, or duplicate cards", () => {
+  it("rejects malformed backup sections, bad history data, missing version 4 sections, or duplicate cards", () => {
     const items = createSeedItems(NOW);
     const duplicate = [items[0], { ...items[1], id: items[0].id }];
     const badItems = serializeBackup({ items: duplicate, reset: emptyReset(NOW) }, NOW, {
@@ -305,6 +455,73 @@ describe("backup history and saved searches", () => {
       savedSearches: [],
     });
     expect(parseBackup(missingVersion3History, NOW)).toBeNull();
+
+    const base = JSON.parse(
+      serializeBackup({ items, reset: emptyReset(NOW) }, NOW, {
+        focusHistory: FOCUS_ENTRIES,
+        savedSearches: [BILLS_SEARCH],
+        itemHistory: HISTORY_ENTRIES,
+        reminderHistory: REMINDER_ENTRIES,
+        restockState: RESTOCK_STATE,
+        shoppingState: SHOPPING_STATE,
+      }),
+    ) as Record<string, unknown>;
+    expect(parseBackup(JSON.stringify(base), NOW)).not.toBeNull();
+    for (const key of [
+      "focusHistory",
+      "savedSearches",
+      "itemHistory",
+      "reminderHistory",
+      "restockState",
+      "shoppingState",
+    ]) {
+      const missing = { ...base };
+      delete missing[key];
+      expect(parseBackup(JSON.stringify(missing), NOW)).toBeNull();
+    }
+
+    expect(
+      parseBackup(
+        JSON.stringify({ ...base, reminderHistory: [{ ...REMINDER_ENTRIES[0], outcome: "melted" }] }),
+        NOW,
+      ),
+    ).toBeNull();
+    expect(
+      parseBackup(
+        JSON.stringify({ ...base, reminderHistory: [{ ...REMINDER_ENTRIES[0], itemTitle: "" }] }),
+        NOW,
+      ),
+    ).toBeNull();
+    expect(
+      parseBackup(
+        JSON.stringify({ ...base, restockState: { hiddenUntil: { milk: "bad-date" }, purchases: [] } }),
+        NOW,
+      ),
+    ).toBeNull();
+    expect(
+      parseBackup(
+        JSON.stringify({
+          ...base,
+          restockState: {
+            hiddenUntil: {},
+            purchases: [{ ...RESTOCK_STATE.purchases[0], quantity: 0 }],
+          },
+        }),
+        NOW,
+      ),
+    ).toBeNull();
+    expect(
+      parseBackup(JSON.stringify({ ...base, shoppingState: { rows: "not-a-record" } }), NOW),
+    ).toBeNull();
+    expect(
+      parseBackup(
+        JSON.stringify({
+          ...base,
+          shoppingState: { rows: { milk: { quantity: "bad", expiresAt: null } } },
+        }),
+        NOW,
+      ),
+    ).toBeNull();
   });
 
   it("updates saved searches from a cross-tab storage event", () => {

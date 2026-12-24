@@ -15,6 +15,9 @@ interface PendingRestore {
   focusCount: number | null;
   searchCount: number | null;
   historyCount: number | null;
+  reminderCount: number | null;
+  restockCount: number | null;
+  shoppingCount: number | null;
 }
 
 function joinAnd(parts: string[]): string {
@@ -33,6 +36,15 @@ function pendingSummary(pending: PendingRestore): string {
   if (pending.historyCount !== null) {
     extras.push(`${pending.historyCount} item history ${pending.historyCount === 1 ? "entry" : "entries"}`);
   }
+  if (pending.reminderCount !== null) {
+    extras.push(`${pending.reminderCount} reminder history ${pending.reminderCount === 1 ? "entry" : "entries"}`);
+  }
+  if (pending.restockCount !== null) {
+    extras.push(`${pending.restockCount} restock ${pending.restockCount === 1 ? "card" : "cards"}`);
+  }
+  if (pending.shoppingCount !== null) {
+    extras.push(`${pending.shoppingCount} shopping ${pending.shoppingCount === 1 ? "mark" : "marks"}`);
+  }
   return extras.length > 0
     ? `${cardCount(pending.count)}, ${joinAnd(extras)}`
     : cardCount(pending.count);
@@ -47,6 +59,12 @@ function restoreExtrasText(pending: PendingRestore): { restored: string[]; kept:
   else kept.push("saved searches");
   if (pending.historyCount !== null) restored.push("item history");
   else kept.push("item history");
+  if (pending.reminderCount !== null) restored.push("reminder history");
+  else kept.push("reminder history");
+  if (pending.restockCount !== null) restored.push("restock cards");
+  else kept.push("restock cards");
+  if (pending.shoppingCount !== null) restored.push("shopping marks");
+  else kept.push("shopping marks");
   return { restored, kept };
 }
 
@@ -127,6 +145,9 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       focusCount: parsed.focusHistory === null ? null : parsed.focusHistory.length,
       searchCount: parsed.savedSearches === null ? null : parsed.savedSearches.length,
       historyCount: parsed.itemHistory === null ? null : parsed.itemHistory.length,
+      reminderCount: parsed.reminderHistory === null ? null : parsed.reminderHistory.length,
+      restockCount: parsed.restockState === null ? null : parsed.restockState.purchases.length,
+      shoppingCount: parsed.shoppingState === null ? null : Object.keys(parsed.shoppingState.rows).length,
     });
   };
 
@@ -235,7 +256,8 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
         </div>
         <p className="mt-2 text-xs leading-relaxed text-faint">
           Saved only in this browser. The backup holds cards, the Sunday Reset checklist, focus history, saved
-          searches, and item history. Download a JSON copy to keep your stack safe or move it later.
+          searches, item history, reminder history, restock cards, and shopping marks. Download a JSON copy to
+          keep your stack safe or move it later.
         </p>
         <div className="mt-3.5 grid grid-cols-2 gap-2">
           <Button

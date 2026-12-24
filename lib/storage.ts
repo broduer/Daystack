@@ -6,12 +6,28 @@ import { parseSavedSearches, savedSearchSchema, type SavedSearch } from "./saved
 import {
   itemHistoryEntriesSchema,
   normalizeItemHistory,
+  resolveImportedItemHistory,
   type ItemHistoryEntry,
 } from "./item-history";
+import {
+  parseReminderHistory,
+  reminderHistoryEntriesSchema,
+  type ReminderHistoryEntry,
+} from "./reminder-history";
+import {
+  normalizeRestockState,
+  restockStateBackupSchema,
+  type RestockState,
+} from "./pantry";
+import {
+  normalizeShoppingState,
+  shoppingStateBackupSchema,
+  type ShoppingState,
+} from "./shopping";
 
 export const STORAGE_KEY = "daystack:v1";
 export const STORAGE_VERSION = 1;
-export const BACKUP_VERSION = 3;
+export const BACKUP_VERSION = 4;
 export const BACKUP_MAX_BYTES = 5_000_000;
 
 const isoString = z.string().refine((value) => !Number.isNaN(new Date(value).getTime()), {
@@ -89,16 +105,61 @@ const persistedSchema = z.object({
 
 const backupSchema = z
   .object({
-    version: z.union([z.literal(1), z.literal(2), z.literal(BACKUP_VERSION)]),
+    version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(BACKUP_VERSION)]),
     exportedAt: isoString.optional(),
     ...persistedFields,
     focusHistory: z.array(focusLogEntrySchema).optional(),
     savedSearches: z.array(savedSearchSchema).optional(),
     itemHistory: itemHistoryEntriesSchema.optional(),
+    reminderHistory: reminderHistoryEntriesSchema.optional(),
+    restockState: restockStateBackupSchema.optional(),
+    shoppingState: shoppingStateBackupSchema.optional(),
   })
-  .refine((data) => data.version !== BACKUP_VERSION || data.itemHistory !== undefined, {
-    message: "Version 3 backups need item history",
-    path: ["itemHistory"],
+  .superRefine((data, ctx) => {
+    if (data.version >= 3 && data.itemHistory === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Version 3 and newer backups need item history",
+        path: ["itemHistory"],
+      });
+    }
+    if (data.version >= 4) {
+      if (data.focusHistory === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Version 4 backups need focus history",
+          path: ["focusHistory"],
+        });
+      }
+      if (data.savedSearches === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Version 4 backups need saved searches",
+          path: ["savedSearches"],
+        });
+      }
+      if (data.reminderHistory === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Version 4 backups need reminder history",
+          path: ["reminderHistory"],
+        });
+      }
+      if (data.restockState === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Version 4 backups need restock cards",
+          path: ["restockState"],
+        });
+      }
+      if (data.shoppingState === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Version 4 backups need shopping row marks",
+          path: ["shoppingState"],
+        });
+      }
+    }
   });
 
 export function emptyReset(now: Date = new Date()): ResetState {
@@ -132,19 +193,28 @@ export interface BackupExtras {
   focusHistory?: FocusLogEntry[];
   savedSearches?: SavedSearch[];
   itemHistory?: ItemHistoryEntry[];
+  reminderHistory?: ReminderHistoryEntry[];
+  restockState?: RestockState;
+  shoppingState?: ShoppingState;
 }
 
 export interface ParsedBackup extends PersistedState {
-  version: 1 | 2 | typeof BACKUP_VERSION;
+  version: 1 | 2 | 3 | typeof BACKUP_VERSION;
   /** null when the backup file predates focus history, so local history stays untouched. */
   focusHistory: FocusLogEntry[] | null;
   /** null when the backup file predates saved searches, so local searches stay untouched. */
   savedSearches: SavedSearch[] | null;
   /** null when the backup file predates item history, so local history stays untouched. */
   itemHistory: ItemHistoryEntry[] | null;
+  /** null when the backup file predates reminder history, so local history stays untouched. */
+  reminderHistory: ReminderHistoryEntry[] | null;
+  /** null when the backup file predates restock cards, so local cards stay untouched. */
+  restockState: RestockState | null;
+  /** null when the backup file predates shopping row marks, so local marks stay untouched. */
+  shoppingState: ShoppingState | null;
 }
 
-/** Human-readable JSON file for manual backup, version 3 with focus history, saved searches, and item history. */
+/** Human-readable JSON file for manual backup, version 4 with all saved sections. */
 export function serializeBackup(
   state: PersistedState,
   now: Date = new Date(),
@@ -159,13 +229,18 @@ export function serializeBackup(
       focusHistory: extras.focusHistory ?? [],
       savedSearches: extras.savedSearches ?? [],
       itemHistory: normalizeItemHistory(extras.itemHistory ?? []),
+      reminderHistory: parseReminderHistory(
+        JSON.stringify({ version: 1, entries: extras.reminderHistory ?? [] }),
+      ),
+      restockState: normalizeRestockState(extras.restockState ?? { hiddenUntil: {}, purchases: [] }),
+      shoppingState: normalizeShoppingState(extras.shoppingState ?? { rows: {} }),
     },
     null,
     2,
   );
 }
 
-/** Restores backup version 3 and still accepts older version 1 and 2 files. */
+/** Restores backup version 4 and still accepts older version 1, 2, and 3 files. */
 export function parseBackup(raw: string | null, now: Date = new Date()): ParsedBackup | null {
   if (!raw) return null;
   try {
@@ -184,6 +259,18 @@ export function parseBackup(raw: string | null, now: Date = new Date()): ParsedB
       data.itemHistory === undefined
         ? null
         : normalizeItemHistory(data.itemHistory as ItemHistoryEntry[]);
+    const reminderHistory =
+      data.reminderHistory === undefined
+        ? null
+        : parseReminderHistory(JSON.stringify({ version: 1, entries: data.reminderHistory }));
+    const restockState =
+      data.restockState === undefined
+        ? null
+        : normalizeRestockState(data.restockState as RestockState);
+    const shoppingState =
+      data.shoppingState === undefined
+        ? null
+        : normalizeShoppingState(data.shoppingState as ShoppingState);
     return {
       version: data.version,
       items: data.items as Item[],
@@ -191,10 +278,36 @@ export function parseBackup(raw: string | null, now: Date = new Date()): ParsedB
       focusHistory,
       savedSearches,
       itemHistory,
+      reminderHistory,
+      restockState,
+      shoppingState,
     };
   } catch {
     return null;
   }
+}
+
+export interface LocalPantryBackupState {
+  itemHistory: ItemHistoryEntry[];
+  reminderHistory: ReminderHistoryEntry[];
+  restockState: RestockState;
+  shoppingState: ShoppingState;
+}
+
+/**
+ * Chooses Pantry sections after an import. Version 4 files replace every section;
+ * version 1 to 3 files keep the local copy of any section they do not have.
+ */
+export function resolveImportedPantryState(
+  parsed: ParsedBackup,
+  local: LocalPantryBackupState,
+): LocalPantryBackupState {
+  return {
+    itemHistory: resolveImportedItemHistory(parsed.itemHistory, local.itemHistory),
+    reminderHistory: parsed.reminderHistory ?? local.reminderHistory,
+    restockState: parsed.restockState ?? local.restockState,
+    shoppingState: parsed.shoppingState ?? local.shoppingState,
+  };
 }
 
 export function backupFilename(now: Date = new Date()): string {

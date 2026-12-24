@@ -219,13 +219,17 @@ const restockPurchaseSchema = z.object({
   createdAt: isoString,
 });
 
-const restockStateFileSchema = z.object({
-  version: z.literal(1),
+export const restockStateBackupSchema = z.object({
   hiddenUntil: z.record(z.string().min(1), isoString),
   purchases: z.array(restockPurchaseSchema).max(100),
 });
 
-function normalizeRestockState(state: RestockState): RestockState {
+const restockStateFileSchema = z.object({
+  version: z.literal(1),
+  ...restockStateBackupSchema.shape,
+});
+
+export function normalizeRestockState(state: RestockState): RestockState {
   const hiddenUntil: Record<string, string> = {};
   for (const [itemId, until] of Object.entries(state.hiddenUntil)) {
     if (!itemId) continue;
