@@ -335,11 +335,11 @@ Route      Status     Time       Bytes  Result
 Result: PASSED — 7 routes loaded with fresh requests.
 ```
 
-Each route was requested once with a unique fresh query and returned 200, so the cold-cache fix held on this production build. The 2026-12-24 closed-app reminder deploy (`2026-12-24T14:09:09Z`) also succeeded. The phone-side reminder behavior still needs the checks in [`docs/PHONE-CHECKS.md`](docs/PHONE-CHECKS.md) on a real phone.
+Each route was requested once with a unique fresh query and returned 200. This confirms that the deployed site loads every page route; the page cache can still answer a page route with a cache hit, so the empty-cache check is the separate local Worker run above. The 2026-12-24 closed-app reminder deploy (`2026-12-24T14:09:09Z`) also succeeded. The phone-side reminder behavior still needs the checks in [`docs/PHONE-CHECKS.md`](docs/PHONE-CHECKS.md) on a real phone.
 
 ### Live route check
 
-`npm run check:live` loads every page route on the live site with a fresh request and fails if a route returns an error or an empty page. Each request adds a unique `live-check` query value, sends `Cache-Control: no-cache`, and uses `cache: "no-store"`. It checks `/`, `/dump`, `/pantry`, `/vault`, `/week`, `/search`, and `/settings`. A route passes only when the final status is 2xx, the content type is HTML, the page title matches the route, and the visible page text is not empty. It prints the route, status, time, bytes, and result for every route.
+`npm run check:live` loads every page route on the live site with a fresh request and fails if a route returns an error or an empty page. Each request adds a unique `live-check` query value, sends `Cache-Control: no-cache`, and uses `cache: "no-store"`. It checks `/`, `/dump`, `/pantry`, `/vault`, `/week`, `/search`, and `/settings`. `/api/parse` is a POST API route and `/share-target` is a share handler that redirects to Dump, so `check:live` leaves them out; their own tests cover them. A route passes only when the final status is 2xx, the content type is HTML, the page title matches the route, and the visible page text is not empty. It prints the route, status, time, bytes, and result for every route.
 
 ```bash
 npm run check:live

@@ -39,12 +39,16 @@ before the next check. This keeps each result separate.
 
 **Steps**
 
-1. If alerts are off, turn them on in Settings or with the alerts switch on
-   Today. To see the first prompt, reset Daystack's notification permission in
-   the iPhone Settings app, then turn alerts on again.
+1. If Daystack is already installed, delete it from the iPhone. Reinstall it
+   from Xcode and open it. Turn alerts on in Settings (or with the alerts
+   switch on Today). A fresh install shows the system prompt because iOS has
+   not asked for notification permission for Daystack yet. Turning
+   notifications off and on in iPhone Settings later changes the permission
+   but does not show the first prompt again.
 2. Read the system prompt. Choose **Allow**.
-3. Repeat with **Don't Allow** after turning alerts off and resetting the
-   permission, then return to Settings. Allow notifications again.
+3. To see **Don't Allow**, delete Daystack again, reinstall it from Xcode, turn
+   alerts on, and choose **Don't Allow** in the prompt. Return to Daystack
+   Settings, allow notifications in iPhone Settings, and return to Daystack.
 
 **Expected result**
 
@@ -64,8 +68,9 @@ before the next check. This keeps each result separate.
 **Steps**
 
 1. With alerts on, add a card due two minutes from now.
-2. Close Daystack from the app switcher so it is not running. Lock the phone.
-3. Wait for the due minute without opening Daystack.
+2. Also add a second card due two hours ago.
+3. Close Daystack from the app switcher so it is not running. Lock the phone.
+4. Wait for the due minute without opening Daystack.
 
 **Expected result**
 
@@ -74,7 +79,8 @@ before the next check. This keeps each result separate.
   `9:05 AM · Phone check`.
 - The body says `Due now. Tap to open this card.`
 - Only one notification arrives for that card and due time.
-- A notification that is due more than 60 minutes ago does not fire.
+- A card due more than 60 minutes ago (for example the two-hour-old card)
+  does not fire a notification.
 
 **Record:** Pass [ ] Fail [ ] Notes:
 
