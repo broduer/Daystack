@@ -23,8 +23,16 @@ export function KeptCardUndoNotices() {
   const cardCompleteUndo = keptActionInfo("cardComplete");
   const cardSplitUndo = keptActionInfo("cardSplit");
   const bulkCardsUndo = keptActionInfo("bulkCards");
+  const reviewBulkMoveUndo = keptActionInfo("reviewBulkMove");
 
-  if (!cardEditUndo && !repeatUndo && !cardCompleteUndo && !cardSplitUndo && !bulkCardsUndo) {
+  if (
+    !cardEditUndo &&
+    !repeatUndo &&
+    !cardCompleteUndo &&
+    !cardSplitUndo &&
+    !bulkCardsUndo &&
+    !reviewBulkMoveUndo
+  ) {
     return null;
   }
 
@@ -98,6 +106,16 @@ export function KeptCardUndoNotices() {
     });
   };
 
+  const handleUndoBulkMove = () => {
+    runUndo(() => undoKeptAction("reviewBulkMove"), {
+      success: BULK_CARDS_UNDO_SUCCESS,
+      failure: {
+        title: bulkCardsUndoFailureTitle("move"),
+        description: BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
+      },
+    });
+  };
+
   return (
     <div data-kept-card-notices className="mb-5 space-y-2">
       {cardEditUndo ? (
@@ -133,6 +151,13 @@ export function KeptCardUndoNotices() {
           message={`Bulk change (${bulkCardsUndo.title}) is kept for Undo for 24 hours.`}
           onUndo={handleUndoBulk}
           actionLabel="Undo bulk change"
+        />
+      ) : null}
+      {reviewBulkMoveUndo ? (
+        <KeptUndoNotice
+          message={`Bulk change (${reviewBulkMoveUndo.title}) is kept for Undo for 24 hours.`}
+          onUndo={handleUndoBulkMove}
+          actionLabel="Undo bulk move"
         />
       ) : null}
     </div>

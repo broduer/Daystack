@@ -9,6 +9,8 @@ import type {
   PantryAddUndoPayload,
   RepeatUndoPayload,
   RestockUndoPayload,
+  ReviewBulkMoveUndoEntry,
+  ReviewBulkMoveUndoPayload,
   ShoppingRowUndoPayload,
 } from "./kept-action-undo";
 import type { PantryDataState } from "./pantry-actions";
@@ -25,7 +27,8 @@ export type KeptActionRecoveryId =
   | "cardComplete"
   | "cardSplit"
   | "pantryAdd"
-  | "bulkCards";
+  | "bulkCards"
+  | "reviewBulkMove";
 
 /** Compares every saved card field. Used for exact after-change snapshots. */
 export function itemSnapshotsEqual(left: Item, right: Item): boolean {
@@ -195,6 +198,28 @@ export function isBulkCardsUndoUsable(
   return payload.entries.some((entry) => isBulkSnoozeEntryUsable(data, entry));
 }
 
+export function isReviewBulkMoveEntryUsable(
+  data: PantryDataState,
+  entry: ReviewBulkMoveUndoEntry,
+): boolean {
+  const current = data.items.find((item) => item.id === entry.id);
+  return Boolean(current && itemSnapshotsEqual(current, entry.after));
+}
+
+export function usableReviewBulkMoveEntries(
+  data: PantryDataState,
+  payload: ReviewBulkMoveUndoPayload,
+): ReviewBulkMoveUndoEntry[] {
+  return payload.entries.filter((entry) => isReviewBulkMoveEntryUsable(data, entry));
+}
+
+export function isReviewBulkMoveUndoUsable(
+  data: PantryDataState,
+  payload: ReviewBulkMoveUndoPayload,
+): boolean {
+  return payload.entries.some((entry) => isReviewBulkMoveEntryUsable(data, entry));
+}
+
 /** True when a kept copy for this action can still restore the saved result. */
 export function isKeptActionPayloadUsable(
   id: KeptActionRecoveryId,
@@ -221,5 +246,7 @@ export function isKeptActionPayloadUsable(
       return isPantryAddUndoUsable(data, payload as PantryAddUndoPayload, now);
     case "bulkCards":
       return isBulkCardsUndoUsable(data, payload as BulkCardsUndoPayload);
+    case "reviewBulkMove":
+      return isReviewBulkMoveUndoUsable(data, payload as ReviewBulkMoveUndoPayload);
   }
 }

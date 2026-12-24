@@ -12,12 +12,15 @@ import {
   createPantryAddUndoRecord,
   createRepeatUndoRecord,
   createRestockUndoRecord,
+  createReviewBulkMoveUndoRecord,
   createShoppingRowUndoRecord,
   deletedItemUndoStore,
   pantryAddUndoStore,
   repeatUndoStore,
   restockUndoStore,
   restockUndoTargetItemId,
+  reviewBulkMoveUndoStore,
+  reviewBulkMoveUndoTitle,
   shoppingRowUndoStore,
   type BulkCardsUndoPayload,
   type CardCompleteUndoPayload,
@@ -30,14 +33,22 @@ import {
   type PantryKeptActionPayloadMap,
   type RepeatUndoPayload,
   type RestockUndoPayload,
+  type ReviewBulkMoveUndoPayload,
   type ShoppingRowUndoPayload,
   type ShoppingRowUndoInput,
 } from "./kept-action-undo";
+import type { KeptClearUndoRecord } from "./kept-clear-undo";
 import {
   isKeptActionPayloadUsable,
   usableBulkCloseEntries,
   usableBulkSnoozeEntries,
+  usableReviewBulkMoveEntries,
 } from "./kept-action-validity";
+import {
+  createFocusClearUndoRecord,
+  focusClearUndoStore,
+} from "./focus-clear-undo";
+import { restoreFocusHistory, type FocusLogEntry } from "./focus-log";
 import { removeRestockPurchase } from "./pantry";
 import {
   restorePantryItem,
@@ -49,23 +60,42 @@ import {
   undoSplitPantryItem,
   type PantryDataState,
 } from "./pantry-actions";
-import type { KeptUndoStorage } from "./kept-undo";
+import {
+  createReminderClearUndoRecord,
+  reminderClearUndoStore,
+} from "./reminder-clear-undo";
+import {
+  restoreReminderHistory,
+  type ReminderHistoryEntry,
+} from "./reminder-history";
+import {
+  createReviewClearUndoRecord,
+  reviewClearUndoStore,
+} from "./review-clear-undo";
+import { restoreReviewMoveLog, type ReviewMoveLogEntry } from "./review-log";
+import { restoreReviewDates } from "./week-review";
 import type { KeptUndoStore } from "./kept-undo-store";
 
-/** Names kept on the hook and context from before the table-driven slots. */
-export interface KeptActionLegacyNames {
-  info: string;
-  undo: string;
-  token: string;
-  clear: string;
-  record: string;
+export type KeptClearSlotId = "reviewLog" | "reminderHistory" | "focusHistory";
+export type KeptSlotId = PantryKeptActionId | KeptClearSlotId;
+export type KeptSlotRecord = KeptActionRecord<unknown> | KeptClearUndoRecord<unknown>;
+
+/** Live log readers and writers used when Undo restores a cleared log. */
+export interface KeptUndoClearAccess {
+  getReviewEntries?: () => ReviewMoveLogEntry[];
+  setReviewEntries?: (next: ReviewMoveLogEntry[]) => void;
+  getReminderEntries?: () => ReminderHistoryEntry[];
+  setReminderEntries?: (next: ReminderHistoryEntry[]) => void;
+  getFocusEntries?: () => FocusLogEntry[];
+  setFocusEntries?: (next: FocusLogEntry[]) => void;
 }
 
-/** One row of kept Undo wiring: storage, create, restore, prune, and Recovery text. */
+/** One Pantry/card slot in the kept Undo table. */
 export interface KeptActionSlotSpec {
+  kind: "action";
   id: PantryKeptActionId;
   key: string;
-  store: KeptUndoStore<KeptActionRecord<unknown>>;
+  store: KeptUndoStore<unknown>;
   buildRecord: (
     payload: unknown,
     title: string | undefined,
@@ -73,22 +103,31 @@ export interface KeptActionSlotSpec {
     data: PantryDataState,
   ) => KeptActionRecord<unknown>;
   apply: (data: PantryDataState, payload: unknown, now: Date) => PantryDataState | null;
-  recovery: (record: KeptActionRecord<unknown>) => { label: string; restores: string };
+  recovery: (record: unknown) => { label: string; restores: string };
   /** Shrinks a still-usable copy to the entries it can still restore. */
-  pruneRecord?: (
-    record: KeptActionRecord<unknown>,
-    data: PantryDataState,
-  ) => KeptActionRecord<unknown>;
+  pruneRecord?: (record: unknown, data: PantryDataState) => unknown;
   /** Other slots to drop right after this action saves its copy. */
   afterRecord?: (
     payload: unknown,
     getRecord: (id: PantryKeptActionId) => KeptActionRecord<unknown> | null,
     clearSlot: (id: PantryKeptActionId) => void,
   ) => void;
-  legacy?: KeptActionLegacyNames;
 }
 
-function defineSlot<P>(spec: {
+/** One cleared-log slot in the kept Undo table. */
+export interface KeptClearSlotSpec {
+  kind: "clear";
+  id: KeptClearSlotId;
+  key: string;
+  store: KeptUndoStore<unknown>;
+  buildRecord: (entries: unknown[], now: Date) => KeptClearUndoRecord<unknown>;
+  apply: (access: KeptUndoClearAccess, record: unknown) => boolean;
+  recovery: (record: unknown) => { label: string; restores: string };
+}
+
+export type KeptUndoSlotSpec = KeptActionSlotSpec | KeptClearSlotSpec;
+
+function defineActionSlot<P>(spec: {
   id: PantryKeptActionId;
   store: KeptUndoStore<KeptActionRecord<P>>;
   buildRecord: (
@@ -105,9 +144,44 @@ function defineSlot<P>(spec: {
     getRecord: (id: PantryKeptActionId) => KeptActionRecord<unknown> | null,
     clearSlot: (id: PantryKeptActionId) => void,
   ) => void;
-  legacy?: KeptActionLegacyNames;
 }): KeptActionSlotSpec {
-  return { ...spec, key: spec.store.key } as unknown as KeptActionSlotSpec;
+  return {
+    kind: "action",
+    id: spec.id,
+    key: spec.store.key,
+    store: spec.store as unknown as KeptUndoStore<unknown>,
+    buildRecord: (payload, title, now, data) =>
+      spec.buildRecord(payload as P, title, now, data) as KeptActionRecord<unknown>,
+    apply: (data, payload, now) => spec.apply(data, payload as P, now),
+    recovery: (record) => spec.recovery(record as KeptActionRecord<P>),
+    pruneRecord: spec.pruneRecord
+      ? (record, data) => spec.pruneRecord!(record as KeptActionRecord<P>, data)
+      : undefined,
+    afterRecord: spec.afterRecord
+      ? (payload, getRecord, clearSlot) =>
+          spec.afterRecord!(payload as P, getRecord, clearSlot)
+      : undefined,
+  };
+}
+
+function defineClearSlot<TEntry>(spec: {
+  id: KeptClearSlotId;
+  store: KeptUndoStore<KeptClearUndoRecord<TEntry>>;
+  buildRecord: (entries: TEntry[], now: Date) => KeptClearUndoRecord<TEntry>;
+  apply: (access: KeptUndoClearAccess, record: KeptClearUndoRecord<TEntry>) => boolean;
+  recovery: (record: KeptClearUndoRecord<TEntry>) => { label: string; restores: string };
+}): KeptClearSlotSpec {
+  return {
+    kind: "clear",
+    id: spec.id,
+    key: spec.store.key,
+    store: spec.store as unknown as KeptUndoStore<unknown>,
+    buildRecord: (entries, now) =>
+      spec.buildRecord(entries as TEntry[], now) as KeptClearUndoRecord<unknown>,
+    apply: (access, record) =>
+      spec.apply(access, record as KeptClearUndoRecord<TEntry>),
+    recovery: (record) => spec.recovery(record as KeptClearUndoRecord<TEntry>),
+  };
 }
 
 function restockRestores(record: KeptActionRecord<RestockUndoPayload>): string {
@@ -161,12 +235,68 @@ function bulkCardsRecovery(payload: BulkCardsUndoPayload): { label: string; rest
 }
 
 /**
- * The single table for kept Pantry/card action slots. A new undoable action
- * adds one row here and one payload type, then uses the generic recorder and
- * undo functions; no per-action hook wiring is needed.
+ * The single table for every kept Undo slot: cleared logs and Pantry/card
+ * actions. A new undoable action adds one row here and one payload type. The
+ * shared hook engine, storage events, timer, Recovery list, and restore
+ * snapshots all follow this table.
  */
-export const KEPT_ACTION_SLOTS: readonly KeptActionSlotSpec[] = [
-  defineSlot<DeletedItemUndoPayload>({
+export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
+  defineClearSlot<ReviewMoveLogEntry>({
+    id: "reviewLog",
+    store: reviewClearUndoStore,
+    buildRecord: createReviewClearUndoRecord,
+    apply: (access, record) => {
+      if (!access.getReviewEntries || !access.setReviewEntries) return false;
+      access.setReviewEntries(
+        restoreReviewMoveLog(access.getReviewEntries(), record.entries),
+      );
+      return true;
+    },
+    recovery: (record) => {
+      const count = record.entries.length;
+      return {
+        label: "Review move log clear",
+        restores: `${count} cleared ${count === 1 ? "move" : "moves"} in the Week review move log`,
+      };
+    },
+  }),
+  defineClearSlot<ReminderHistoryEntry>({
+    id: "reminderHistory",
+    store: reminderClearUndoStore,
+    buildRecord: createReminderClearUndoRecord,
+    apply: (access, record) => {
+      if (!access.getReminderEntries || !access.setReminderEntries) return false;
+      access.setReminderEntries(
+        restoreReminderHistory(access.getReminderEntries(), record.entries),
+      );
+      return true;
+    },
+    recovery: (record) => {
+      const count = record.entries.length;
+      return {
+        label: "Reminder history clear",
+        restores: `${count} cleared ${count === 1 ? "reminder" : "reminders"} in reminder history`,
+      };
+    },
+  }),
+  defineClearSlot<FocusLogEntry>({
+    id: "focusHistory",
+    store: focusClearUndoStore,
+    buildRecord: createFocusClearUndoRecord,
+    apply: (access, record) => {
+      if (!access.getFocusEntries || !access.setFocusEntries) return false;
+      access.setFocusEntries(restoreFocusHistory(access.getFocusEntries(), record.entries));
+      return true;
+    },
+    recovery: (record) => {
+      const count = record.entries.length;
+      return {
+        label: "Focus history clear",
+        restores: `${count} cleared focus ${count === 1 ? "session" : "sessions"}`,
+      };
+    },
+  }),
+  defineActionSlot<DeletedItemUndoPayload>({
     id: "deletedItem",
     store: deletedItemUndoStore,
     buildRecord: (payload, _title, now) => createDeletedItemUndoRecord(payload, now),
@@ -184,7 +314,7 @@ export const KEPT_ACTION_SLOTS: readonly KeptActionSlotSpec[] = [
       const restock = getRecord("restock");
       if (
         restock &&
-        restockUndoTargetItemId((restock.payload as RestockUndoPayload)) === payload.item.id
+        restockUndoTargetItemId(restock.payload as RestockUndoPayload) === payload.item.id
       ) {
         clearSlot("restock");
       }
@@ -196,15 +326,8 @@ export const KEPT_ACTION_SLOTS: readonly KeptActionSlotSpec[] = [
         clearSlot("shoppingRow");
       }
     },
-    legacy: {
-      info: "deletedItemUndo",
-      undo: "undoKeptDeleteItem",
-      token: "getDeletedItemUndoToken",
-      clear: "clearKeptDeleteItem",
-      record: "recordDeletedItem",
-    },
   }),
-  defineSlot<RestockUndoPayload>({
+  defineActionSlot<RestockUndoPayload>({
     id: "restock",
     store: restockUndoStore,
     buildRecord: (payload, title, now) => createRestockUndoRecord(payload, title ?? "Pantry item", now),
@@ -228,15 +351,8 @@ export const KEPT_ACTION_SLOTS: readonly KeptActionSlotSpec[] = [
         clearSlot("shoppingRow");
       }
     },
-    legacy: {
-      info: "restockUndo",
-      undo: "undoKeptRestockChange",
-      token: "getRestockUndoToken",
-      clear: "clearKeptRestockChange",
-      record: "recordRestock",
-    },
   }),
-  defineSlot<ShoppingRowUndoPayload>({
+  defineActionSlot<ShoppingRowUndoPayload>({
     id: "shoppingRow",
     store: shoppingRowUndoStore,
     buildRecord: (payload, title, now, data) => {
@@ -255,15 +371,8 @@ export const KEPT_ACTION_SLOTS: readonly KeptActionSlotSpec[] = [
       return next === data ? null : next;
     },
     recovery: (record) => ({ label: "Shopping row change", restores: shoppingRowRestores(record) }),
-    legacy: {
-      info: "shoppingRowUndo",
-      undo: "undoKeptShoppingRowChange",
-      token: "getShoppingRowUndoToken",
-      clear: "clearKeptShoppingRowChange",
-      record: "recordShoppingRow",
-    },
   }),
-  defineSlot<CardEditUndoPayload>({
+  defineActionSlot<CardEditUndoPayload>({
     id: "cardEdit",
     store: cardEditUndoStore,
     buildRecord: (payload, title, now) =>
@@ -276,15 +385,8 @@ export const KEPT_ACTION_SLOTS: readonly KeptActionSlotSpec[] = [
       label: "Card edit",
       restores: `Card details for “${record.title}” from before the edit`,
     }),
-    legacy: {
-      info: "cardEditUndo",
-      undo: "undoKeptCardEdit",
-      token: "getCardEditUndoToken",
-      clear: "clearKeptCardEdit",
-      record: "recordCardEdit",
-    },
   }),
-  defineSlot<RepeatUndoPayload>({
+  defineActionSlot<RepeatUndoPayload>({
     id: "repeat",
     store: repeatUndoStore,
     buildRecord: (payload, title, now) =>
@@ -297,15 +399,8 @@ export const KEPT_ACTION_SLOTS: readonly KeptActionSlotSpec[] = [
       label: "Repeat change",
       restores: `Repeat schedule for “${record.title}” from before ${repeatKindLabel(record.payload.kind)}`,
     }),
-    legacy: {
-      info: "repeatUndo",
-      undo: "undoKeptRepeatChange",
-      token: "getRepeatUndoToken",
-      clear: "clearKeptRepeatChange",
-      record: "recordRepeat",
-    },
   }),
-  defineSlot<CardCompleteUndoPayload>({
+  defineActionSlot<CardCompleteUndoPayload>({
     id: "cardComplete",
     store: cardCompleteUndoStore,
     buildRecord: (payload, _title, now) => createCardCompleteUndoRecord(payload, now),
@@ -325,15 +420,8 @@ export const KEPT_ACTION_SLOTS: readonly KeptActionSlotSpec[] = [
         ? `Completed card “${record.title}” and its repeat copy`
         : `Completed card “${record.title}”`,
     }),
-    legacy: {
-      info: "cardCompleteUndo",
-      undo: "undoKeptCardComplete",
-      token: "getCardCompleteUndoToken",
-      clear: "clearKeptCardComplete",
-      record: "recordCardComplete",
-    },
   }),
-  defineSlot<CardSplitUndoPayload>({
+  defineActionSlot<CardSplitUndoPayload>({
     id: "cardSplit",
     store: cardSplitUndoStore,
     buildRecord: (payload, _title, now) => createCardSplitUndoRecord(payload, now),
@@ -351,15 +439,8 @@ export const KEPT_ACTION_SLOTS: readonly KeptActionSlotSpec[] = [
       label: "Split card",
       restores: `Card “${record.title}” and its 2-minute first step`,
     }),
-    legacy: {
-      info: "cardSplitUndo",
-      undo: "undoKeptCardSplit",
-      token: "getCardSplitUndoToken",
-      clear: "clearKeptCardSplit",
-      record: "recordCardSplit",
-    },
   }),
-  defineSlot<PantryAddUndoPayload>({
+  defineActionSlot<PantryAddUndoPayload>({
     id: "pantryAdd",
     store: pantryAddUndoStore,
     buildRecord: (payload, title, now) =>
@@ -373,15 +454,8 @@ export const KEPT_ACTION_SLOTS: readonly KeptActionSlotSpec[] = [
       label: "Pantry add",
       restores: `Pantry stock and shopping row for “${record.title}” from before Add to Pantry`,
     }),
-    legacy: {
-      info: "pantryAddUndo",
-      undo: "undoKeptPantryAdd",
-      token: "getPantryAddUndoToken",
-      clear: "clearKeptPantryAdd",
-      record: "recordPantryAdd",
-    },
   }),
-  defineSlot<BulkCardsUndoPayload>({
+  defineActionSlot<BulkCardsUndoPayload>({
     id: "bulkCards",
     store: bulkCardsUndoStore,
     buildRecord: (payload, _title, now) => createBulkCardsUndoRecord(payload, now),
@@ -425,23 +499,50 @@ export const KEPT_ACTION_SLOTS: readonly KeptActionSlotSpec[] = [
       return { ...record, title: bulkCardsUndoTitle(next), payload: next };
     },
   }),
+  defineActionSlot<ReviewBulkMoveUndoPayload>({
+    id: "reviewBulkMove",
+    store: reviewBulkMoveUndoStore,
+    buildRecord: (payload, _title, now) => createReviewBulkMoveUndoRecord(payload, now),
+    apply: (data, payload, now) => {
+      if (!isKeptActionPayloadUsable("reviewBulkMove", payload, data, now)) return null;
+      const entries = usableReviewBulkMoveEntries(data, payload);
+      if (entries.length === 0) return null;
+      const items = restoreReviewDates(
+        data.items,
+        entries.map((entry) => ({
+          id: entry.id,
+          dueAt: entry.before.dueAt,
+          expiresAt: entry.before.expiresAt,
+        })),
+      );
+      return items === data.items ? null : { ...data, items };
+    },
+    recovery: (record) => {
+      const count = record.payload.entries.length;
+      const cards = count === 1 ? "card" : "cards";
+      return {
+        label: `Bulk move (${count} ${cards})`,
+        restores:
+          count === 1
+            ? "1 card back on its old day"
+            : `${count} cards back on their old days`,
+      };
+    },
+    pruneRecord: (record, data) => {
+      const entries = usableReviewBulkMoveEntries(data, record.payload);
+      if (entries.length === record.payload.entries.length) return record;
+      const next: ReviewBulkMoveUndoPayload = { entries };
+      return { ...record, title: reviewBulkMoveUndoTitle(next), payload: next };
+    },
+  }),
 ];
 
-const SLOTS_BY_ID = new Map(KEPT_ACTION_SLOTS.map((slot) => [slot.id, slot]));
+const SLOTS_BY_ID = new Map(KEPT_UNDO_SLOTS.map((slot) => [slot.id, slot]));
 
-export function keptActionSlot(id: PantryKeptActionId): KeptActionSlotSpec {
+export function keptUndoSlot(id: KeptSlotId): KeptUndoSlotSpec {
   const slot = SLOTS_BY_ID.get(id);
-  if (!slot) throw new Error(`Unknown kept action slot: ${id}`);
+  if (!slot) throw new Error(`Unknown kept Undo slot: ${id}`);
   return slot;
-}
-
-/** Loads the active copy for one slot and removes expired or bad values. */
-export function loadKeptActionSlot(
-  id: PantryKeptActionId,
-  storage: Pick<KeptUndoStorage, "getItem" | "removeItem"> | null,
-  now: Date = new Date(),
-): KeptActionRecord<unknown> | null {
-  return keptActionSlot(id).store.load(storage, now);
 }
 
 export type { PantryKeptActionPayloadMap };

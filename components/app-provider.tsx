@@ -31,8 +31,10 @@ import { useReviewStore } from "@/components/use-review-store";
 import { useReminderStore } from "@/components/use-reminder-store";
 import { useBackupTools } from "@/components/use-backup-tools";
 import { usePantryActions } from "@/components/use-pantry-actions";
-import { useKeptClearUndos } from "@/components/use-kept-clear-undos";
-import { useKeptPantryUndos } from "@/components/use-kept-pantry-undos";
+import { usePantryDataAccess } from "@/components/use-pantry-data-access";
+import { useKeptUndoSlots } from "@/components/use-kept-undo-slots";
+import { useKeptClearUndoApi } from "@/components/use-kept-clear-undos";
+import { useKeptPantryUndoApi } from "@/components/use-kept-pantry-undos";
 import { useRestoreUndo } from "@/components/use-restore-undo";
 import { useResetAndDemo } from "@/components/use-reset-and-demo";
 import type { RestoreChoices } from "@/lib/backup-restore";
@@ -73,6 +75,7 @@ import type {
 import { uid } from "@/lib/utils";
 import type { CardEditInput, CardEditOutcome } from "@/lib/card-edit";
 import {
+  createReviewBulkMoveUndoPayload,
   moveOverdueItemsToToday,
   rescheduleOverdueItemsToDateKey,
   restoreReviewDates,
@@ -260,6 +263,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }),
     [],
   );
+  const { readPantryData, applyPantryData } = usePantryDataAccess({
+    stateRef,
+    commit,
+    getPantrySections,
+    setPantrySections,
+  });
+  const clearUndoAccess = React.useMemo(
+    () => ({
+      getReviewEntries: getReviewLogEntries,
+      setReviewEntries: setReviewLogEntries,
+      getReminderEntries,
+      setReminderEntries,
+      ...focusHistoryAccess,
+    }),
+    [
+      getReviewLogEntries,
+      setReviewLogEntries,
+      getReminderEntries,
+      setReminderEntries,
+      focusHistoryAccess,
+    ],
+  );
+  // One engine instance owns every kept Undo slot for the whole app.
+  const keptUndoSlots = useKeptUndoSlots({
+    readPantryData,
+    applyPantryData,
+    clearAccess: clearUndoAccess,
+  });
   const {
     reviewLogUndo,
     reminderHistoryUndo,
@@ -274,25 +305,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     undoClearFocusHistory,
     getFocusHistoryUndoToken,
     clearKeptUndos: clearKeptClearUndos,
-  } = useKeptClearUndos({
-    getReviewEntries: getReviewLogEntries,
-    setReviewEntries: setReviewLogEntries,
-    getReminderEntries,
-    setReminderEntries,
-    ...focusHistoryAccess,
-  });
+  } = useKeptClearUndoApi(keptUndoSlots, clearUndoAccess);
   const {
     recorder: pantryKeptUndoRecorder,
     keptActionInfo,
     undoKeptAction,
     getKeptActionToken,
     clearKeptPantryUndos,
-  } = useKeptPantryUndos({
-    stateRef,
-    commit,
-    getPantrySections,
-    setPantrySections,
-  });
+  } = useKeptPantryUndoApi(keptUndoSlots);
   const clearKeptUndos = React.useCallback(() => {
     clearKeptClearUndos();
     clearKeptPantryUndos();
@@ -513,10 +533,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (outcome.moved.length > 0) {
         commit({ ...current, items: outcome.items });
         appendReviewLog(current.items, outcome.items, outcome.moved, now);
+        if (outcome.moved.length > 1) {
+          const payload = createReviewBulkMoveUndoPayload(
+            current.items,
+            outcome.items,
+            outcome.moved,
+          );
+          if (payload) pantryKeptUndoRecorder.record("reviewBulkMove", payload);
+        }
       }
       return outcome.moved;
     },
-    [commit, appendReviewLog],
+    [commit, appendReviewLog, pantryKeptUndoRecorder],
   );
 
   const rescheduleReview = React.useCallback(
@@ -528,10 +556,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (outcome.moved.length > 0) {
         commit({ ...current, items: outcome.items });
         appendReviewLog(current.items, outcome.items, outcome.moved, now);
+        if (outcome.moved.length > 1) {
+          const payload = createReviewBulkMoveUndoPayload(
+            current.items,
+            outcome.items,
+            outcome.moved,
+          );
+          if (payload) pantryKeptUndoRecorder.record("reviewBulkMove", payload);
+        }
       }
       return outcome.moved;
     },
-    [commit, appendReviewLog],
+    [commit, appendReviewLog, pantryKeptUndoRecorder],
   );
 
   const undoReviewMoves = React.useCallback(

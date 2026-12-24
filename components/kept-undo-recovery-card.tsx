@@ -23,8 +23,16 @@ import {
 import { KEPT_UNDO_KEYS } from "@/lib/kept-undo-keys";
 import { SHOPPING_TRIP_SUMMARY_CHANGED_EVENT } from "@/lib/shopping-trip";
 
-/** Undo button for the active bulk copy; mounted only when that copy exists. */
-function BulkRecoveryUndoAction({ label, onDone }: { label: string; onDone?: () => void }) {
+/** Undo button for an active bulk copy; mounted only when that copy exists. */
+function BulkRecoveryUndoAction({
+  label,
+  slotId,
+  onDone,
+}: {
+  label: string;
+  slotId: "bulkCards" | "reviewBulkMove";
+  onDone?: () => void;
+}) {
   const app = useOptionalApp();
   const toastContext = useOptionalToast();
   return (
@@ -35,11 +43,11 @@ function BulkRecoveryUndoAction({ label, onDone }: { label: string; onDone?: () 
       disabled={!app}
       onClick={() => {
         if (!app) return;
-        if (app.undoKeptAction("bulkCards")) {
+        if (app.undoKeptAction(slotId)) {
           toastContext?.toast(BULK_CARDS_UNDO_SUCCESS);
         } else {
           toastContext?.toast({
-            title: bulkCardsUndoFailureTitle(),
+            title: bulkCardsUndoFailureTitle(slotId === "bulkCards" ? undefined : "move"),
             description: BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
             tone: "danger",
           });
@@ -72,7 +80,7 @@ export function KeptUndoRecoveryList({
         <p className="mt-4 rounded-2xl border border-dashed border-line-strong bg-canvas/30 px-3.5 py-3 text-xs leading-relaxed text-faint">
           No kept Undo copies are active. Cleared logs, deleted items, restock changes, shopping
           changes, card edits, repeat changes, completed cards, splits, Pantry adds, bulk changes,
-          and restore snapshots show here for 24 hours.
+          Week review bulk moves, and restore snapshots show here for 24 hours.
         </p>
       ) : (
         <ul className="mt-4 space-y-2" aria-label="Active kept Undo copies">
@@ -93,8 +101,12 @@ export function KeptUndoRecoveryList({
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
-                {entry.id === "bulkCards" ? (
-                  <BulkRecoveryUndoAction label={entry.label} onDone={onUndoDone} />
+                {entry.id === "bulkCards" || entry.id === "reviewBulkMove" ? (
+                  <BulkRecoveryUndoAction
+                    label={entry.label}
+                    slotId={entry.id}
+                    onDone={onUndoDone}
+                  />
                 ) : null}
                 <Button
                   type="button"

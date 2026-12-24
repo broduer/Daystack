@@ -4,6 +4,7 @@ import * as React from "react";
 import { Check } from "lucide-react";
 import { useApp } from "@/components/app-provider";
 import { ReviewMoveLog } from "@/components/review-move-log";
+import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
@@ -16,6 +17,11 @@ import {
   parseIso,
   toDateInputValue,
 } from "@/lib/dates";
+import {
+  BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
+  BULK_CARDS_UNDO_SUCCESS,
+  bulkCardsUndoFailureTitle,
+} from "@/lib/kept-action-undo";
 import type { Item } from "@/lib/types";
 import {
   REVIEW_DATE_SHORTCUTS,
@@ -44,8 +50,21 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
     clearReviewLog,
     undoClearReviewLog,
     getReviewLogUndoToken,
+    undoKeptAction,
+    getKeptActionToken,
   } = useApp();
   const { toast } = useToast();
+  const { undoAction } = useKeptActionToast();
+  const bulkMoveMessages = React.useMemo(
+    () => ({
+      success: BULK_CARDS_UNDO_SUCCESS,
+      failure: {
+        title: bulkCardsUndoFailureTitle("move"),
+        description: BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
+      },
+    }),
+    [],
+  );
   const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
   const [bulkError, setBulkError] = React.useState<string | null>(null);
   const [rescheduleIds, setRescheduleIds] = React.useState<string[] | null>(null);
@@ -116,6 +135,20 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
         : destination === "today"
           ? `Overdue dates for ${count} cards are now today.`
           : `Overdue dates for ${count} cards are now set for ${dateLabel}.`;
+    if (count > 1) {
+      const undoToken = getKeptActionToken("reviewBulkMove") ?? undefined;
+      toast({
+        title: toastTitle,
+        description,
+        tone: "success",
+        duration: 7000,
+        action: undoAction(
+          () => undoKeptAction("reviewBulkMove", undoToken),
+          bulkMoveMessages,
+        ),
+      });
+      return;
+    }
     toast({
       title: toastTitle,
       description,
@@ -127,10 +160,7 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
           undoReviewMoves(moved);
           toast({
             title: "Move undone",
-            description:
-              count === 1
-                ? `“${title}” is back on its old date.`
-                : `${count} cards are back on their old dates.`,
+            description: `“${title}” is back on its old date.`,
             tone: "success",
           });
         },

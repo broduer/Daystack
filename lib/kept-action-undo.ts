@@ -451,6 +451,79 @@ export function createPantryAddUndoRecord(
   return { savedAt: now.toISOString(), title, payload };
 }
 
+/* ---------- Week review bulk move ---------- */
+
+export const REVIEW_BULK_MOVE_UNDO_STORAGE_KEY = KEPT_UNDO_KEYS.reviewBulkMove;
+
+export interface ReviewMoveDateValues {
+  dueAt: string | null;
+  expiresAt: string | null;
+}
+
+export interface ReviewBulkMoveUndoEntry {
+  id: string;
+  /** Old due and expiry dates to put back. */
+  before: ReviewMoveDateValues;
+  /** Exact card right after the move, so Undo skips a card changed by hand. */
+  after: Item;
+}
+
+export interface ReviewBulkMoveUndoPayload {
+  entries: ReviewBulkMoveUndoEntry[];
+}
+
+const reviewMoveDateValuesSchema = z.object({
+  dueAt: isoString.nullable(),
+  expiresAt: isoString.nullable(),
+});
+
+const reviewBulkMovePayloadSchema = z.object({
+  entries: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        before: reviewMoveDateValuesSchema,
+        after: itemSchema,
+      }),
+    )
+    .min(1)
+    .max(100),
+});
+
+export const reviewBulkMoveUndoStore = createActionUndoStore<ReviewBulkMoveUndoPayload>(
+  REVIEW_BULK_MOVE_UNDO_STORAGE_KEY,
+  (value) => {
+    const parsed = reviewBulkMovePayloadSchema.safeParse(value);
+    if (!parsed.success) return null;
+    const seen = new Set<string>();
+    for (const entry of parsed.data.entries) {
+      if (seen.has(entry.id)) return null;
+      seen.add(entry.id);
+      if (entry.after.id !== entry.id) return null;
+    }
+    return {
+      entries: parsed.data.entries.map((entry) => ({
+        id: entry.id,
+        before: entry.before,
+        after: entry.after as Item,
+      })),
+    };
+  },
+);
+
+/** Plain words for a bulk Week review move, such as “2 moved cards”. */
+export function reviewBulkMoveUndoTitle(payload: ReviewBulkMoveUndoPayload): string {
+  const count = payload.entries.length;
+  return `${count} moved ${count === 1 ? "card" : "cards"}`;
+}
+
+export function createReviewBulkMoveUndoRecord(
+  payload: ReviewBulkMoveUndoPayload,
+  now: Date = new Date(),
+): KeptActionRecord<ReviewBulkMoveUndoPayload> {
+  return { savedAt: now.toISOString(), title: reviewBulkMoveUndoTitle(payload), payload };
+}
+
 /* ---------- Bulk card close or snooze ---------- */
 
 export const BULK_CARDS_UNDO_STORAGE_KEY = KEPT_UNDO_KEYS.bulkCards;
@@ -557,7 +630,7 @@ export const BULK_CARDS_UNDO_SUCCESS = {
 export const BULK_CARDS_UNDO_FAILURE_DESCRIPTION =
   "The 24-hour Undo copy has expired, a newer bulk change replaced it, or a card changed.";
 
-export function bulkCardsUndoFailureTitle(kind?: "close" | "snooze"): string {
+export function bulkCardsUndoFailureTitle(kind?: "close" | "snooze" | "move"): string {
   return kind ? `Could not undo ${kind}` : "Could not undo bulk change";
 }
 
@@ -572,6 +645,7 @@ export interface PantryKeptActionPayloadMap {
   cardSplit: CardSplitUndoPayload;
   pantryAdd: PantryAddUndoPayload;
   bulkCards: BulkCardsUndoPayload;
+  reviewBulkMove: ReviewBulkMoveUndoPayload;
 }
 
 export type PantryKeptActionId = keyof PantryKeptActionPayloadMap;
@@ -590,15 +664,6 @@ export interface PantryKeptUndoRecorder {
     payload: PantryKeptActionInputMap[K],
     title?: string,
   ): boolean;
-  /** Older named writers kept for existing callers and tests. */
-  recordDeletedItem(payload: DeletedItemUndoPayload): boolean;
-  recordRestock(payload: RestockUndoPayload, title: string): boolean;
-  recordShoppingRow(payload: ShoppingRowUndoInput, title: string): boolean;
-  recordCardEdit(payload: CardEditUndoPayload, title: string): boolean;
-  recordRepeat(payload: RepeatUndoPayload, title: string): boolean;
-  recordCardComplete(payload: CardCompleteUndoPayload): boolean;
-  recordCardSplit(payload: CardSplitUndoPayload): boolean;
-  recordPantryAdd(payload: PantryAddUndoPayload, title: string): boolean;
   /** Removes kept copies that can no longer restore against this Pantry state. */
   pruneStale(data: import("./pantry-actions").PantryDataState): void;
 }

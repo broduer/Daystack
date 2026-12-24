@@ -12,6 +12,7 @@ import {
   toDateInputValue,
 } from "./dates";
 import { isItemActive, isOverdue } from "./stack";
+import type { ReviewBulkMoveUndoPayload } from "./kept-action-undo";
 import type { Item } from "./types";
 
 export interface WeekReview {
@@ -210,6 +211,30 @@ export function rescheduleOverdueItemsToDateKey(
   const target = fromDateInputValue(dateKey);
   if (!target) return null;
   return movePickedOverdueItems(items, ids, target, now);
+}
+
+/** Builds one kept bulk-move payload from the cards a Week review move changed. */
+export function createReviewBulkMoveUndoPayload(
+  beforeItems: Item[],
+  afterItems: Item[],
+  snapshots: ReviewDateSnapshot[],
+): ReviewBulkMoveUndoPayload | null {
+  const afterById = new Map(afterItems.map((item) => [item.id, item]));
+  const entries: ReviewBulkMoveUndoPayload["entries"] = [];
+  const seen = new Set<string>();
+  for (const snapshot of snapshots) {
+    if (seen.has(snapshot.id)) continue;
+    seen.add(snapshot.id);
+    const before = beforeItems.find((item) => item.id === snapshot.id);
+    const after = afterById.get(snapshot.id);
+    if (!before || !after) continue;
+    entries.push({
+      id: snapshot.id,
+      before: { dueAt: snapshot.dueAt, expiresAt: snapshot.expiresAt },
+      after,
+    });
+  }
+  return entries.length > 0 ? { entries } : null;
 }
 
 /**

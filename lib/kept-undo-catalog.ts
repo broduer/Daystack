@@ -1,14 +1,5 @@
 import { KEPT_UNDO_KEYS, type KeptUndoKeyName } from "./kept-undo-keys";
-import { loadStoredFocusClearUndo, parseFocusClearUndo } from "./focus-clear-undo";
-import { KEPT_ACTION_SLOTS } from "./kept-action-slots";
-import {
-  loadStoredReminderClearUndo,
-  parseReminderClearUndo,
-} from "./reminder-clear-undo";
-import {
-  loadStoredReviewClearUndo,
-  parseReviewClearUndo,
-} from "./review-clear-undo";
+import { KEPT_UNDO_SLOTS } from "./kept-action-slots";
 import {
   loadStoredRestoreUndo,
   restoreUndoSummary,
@@ -20,7 +11,7 @@ import {
   SHOPPING_TRIP_SUMMARY_STORAGE_KEY,
   shoppingTripSummaryExpiresAt,
 } from "./shopping-trip";
-import { keptUndoExpiresAt, type KeptUndoStorage } from "./kept-undo";
+import type { KeptUndoStorage } from "./kept-undo";
 
 export type KeptUndoRecoveryId = KeptUndoKeyName;
 
@@ -42,22 +33,7 @@ interface RawKeptSlot {
 }
 
 const RAW_KEPT_SLOTS: RawKeptSlot[] = [
-  {
-    field: "reviewLog",
-    key: KEPT_UNDO_KEYS.reviewLog,
-    parse: (raw, now) => parseReviewClearUndo(raw, now),
-  },
-  {
-    field: "reminderHistory",
-    key: KEPT_UNDO_KEYS.reminderHistory,
-    parse: (raw, now) => parseReminderClearUndo(raw, now),
-  },
-  {
-    field: "focusHistory",
-    key: KEPT_UNDO_KEYS.focusHistory,
-    parse: (raw, now) => parseFocusClearUndo(raw, now),
-  },
-  ...KEPT_ACTION_SLOTS.map((slot) => ({
+  ...KEPT_UNDO_SLOTS.map((slot) => ({
     field: slot.id as RawKeptUndoField,
     key: slot.key,
     parse: (raw: string, now: Date) => slot.store.parse(raw, now),
@@ -83,6 +59,7 @@ export function emptyKeptUndos(): RestoreUndoKeptUndos {
     cardSplit: null,
     pantryAdd: null,
     bulkCards: null,
+    reviewBulkMove: null,
     shoppingTrip: null,
   };
 }
@@ -145,46 +122,7 @@ export function loadKeptUndoRecoveryEntries(
     });
   }
 
-  const review = loadStoredReviewClearUndo(storage, now);
-  if (review) {
-    entries.push({
-      id: "reviewLog",
-      label: "Review move log clear",
-      restores: `${review.entries.length} cleared ${
-        review.entries.length === 1 ? "move" : "moves"
-      } in the Week review move log`,
-      savedAt: review.clearedAt,
-      expiresAt: keptUndoExpiresAt(review.clearedAt),
-    });
-  }
-
-  const reminder = loadStoredReminderClearUndo(storage, now);
-  if (reminder) {
-    entries.push({
-      id: "reminderHistory",
-      label: "Reminder history clear",
-      restores: `${reminder.entries.length} cleared ${
-        reminder.entries.length === 1 ? "reminder" : "reminders"
-      } in reminder history`,
-      savedAt: reminder.clearedAt,
-      expiresAt: keptUndoExpiresAt(reminder.clearedAt),
-    });
-  }
-
-  const focus = loadStoredFocusClearUndo(storage, now);
-  if (focus) {
-    entries.push({
-      id: "focusHistory",
-      label: "Focus history clear",
-      restores: `${focus.entries.length} cleared focus ${
-        focus.entries.length === 1 ? "session" : "sessions"
-      }`,
-      savedAt: focus.clearedAt,
-      expiresAt: keptUndoExpiresAt(focus.clearedAt),
-    });
-  }
-
-  for (const slot of KEPT_ACTION_SLOTS) {
+  for (const slot of KEPT_UNDO_SLOTS) {
     const record = slot.store.load(storage, now);
     if (!record) continue;
     const recovery = slot.recovery(record);
@@ -192,7 +130,7 @@ export function loadKeptUndoRecoveryEntries(
       id: slot.id,
       label: recovery.label,
       restores: recovery.restores,
-      savedAt: record.savedAt,
+      savedAt: slot.store.savedAt(record),
       expiresAt: slot.store.expiresAt(record),
     });
   }
