@@ -34,6 +34,8 @@ export interface Item {
   repeatCycle: RepeatCycle;
   /** While true, completing a repeating card closes it without creating the next one. */
   repeatPaused?: boolean;
+  /** Who paused the repeat, such as "you". */
+  repeatPausedBy?: string | null;
   quantity: number;
   status: ItemStatus;
   source: ItemSource;

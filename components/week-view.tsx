@@ -22,6 +22,7 @@ import { CategoryIcon } from "@/components/category-icon";
 import { BackupControls } from "@/components/backup-controls";
 import { CalendarExportButton } from "@/components/calendar-export-button";
 import { CardEditButton } from "@/components/card-edit-button";
+import { RepeatQuickMenu, RepeatSummaryLine } from "@/components/repeat-quick-menu";
 import { WeekReviewPanel } from "@/components/week-review-panel";
 import { FocusHeatmap } from "@/components/focus-heatmap";
 import { CalendarReminderCard } from "@/components/calendar-settings";
@@ -475,7 +476,7 @@ export function WeekView() {
               </ul>
             </div>
 
-            <FocusHeatmap entries={focusHistory} now={now} />
+            <FocusHeatmap entries={focusHistory} now={now} goalMinutes={goalMinutes} />
 
             <form
               onSubmit={handleSaveGoal}
@@ -668,13 +669,13 @@ export function WeekView() {
   );
 }
 
-function AgendaRow({ item, now, onDone }: { item: Item; now: Date; onDone: () => void }) {
+export function AgendaRow({ item, now, onDone }: { item: Item; now: Date; onDone: () => void }) {
   const reason = stackReason(item, now);
   const amount = item.amount !== null && item.amount > 0 ? formatMoney(item.amount) : null;
   const due = parseIso(item.dueAt);
   const dueTimeText = due ? formatDueTime(item.dueTime) : null;
   return (
-    <div className="flex items-start gap-3 border-b border-line/60 px-4 py-4 last:border-b-0 sm:items-center sm:gap-4 sm:px-5">
+    <div className="flex flex-wrap items-start gap-x-3 gap-y-3 border-b border-line/60 px-4 py-4 last:border-b-0 sm:flex-nowrap sm:items-center sm:gap-4 sm:px-5">
       <CategoryIcon category={item.category} className="mt-0.5 sm:mt-0" />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
@@ -703,8 +704,10 @@ function AgendaRow({ item, now, onDone }: { item: Item; now: Date; onDone: () =>
             </span>
           ) : null}
         </div>
+        <RepeatSummaryLine item={item} now={now} className="mt-1.5" />
       </div>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex w-full shrink-0 items-center justify-end gap-2 border-t border-line/40 pt-3 sm:w-auto sm:border-0 sm:pt-0">
+        <RepeatQuickMenu item={item} now={now} />
         <CardEditButton item={item} />
         <CalendarExportButton
           items={[]}

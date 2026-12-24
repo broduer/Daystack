@@ -308,6 +308,7 @@ describe("saved card edits", () => {
 
     const paused = expectEdited(applyCardEdit(item, inputFor(item, { repeatPaused: true }), NOW));
     expect(paused.item.repeatPaused).toBe(true);
+    expect(paused.item.repeatPausedBy).toBe("you");
     expect(paused.item.dueAt).toBe(item.dueAt);
     expect(paused.item.repeatCycle).toBe("weekly");
     expect(shouldSpawnRepeat(paused.item)).toBe(false);
@@ -318,6 +319,7 @@ describe("saved card edits", () => {
       applyCardEdit(paused.item, inputFor(paused.item, { repeatPaused: false }), NOW),
     );
     expect(resumed.item.repeatPaused).toBe(false);
+    expect(resumed.item.repeatPausedBy).toBeUndefined();
     expect(resumed.item.dueAt).toBe(item.dueAt);
     expect(shouldSpawnRepeat(resumed.item)).toBe(true);
     const resumedPreview = previewCardRepeat(paused.item, inputFor(paused.item, { repeatPaused: false }), NOW);
@@ -448,6 +450,7 @@ describe("saved card edits", () => {
     const paused = expectEdited(applyCardEdit(original, inputFor(original, { repeatPaused: true }), NOW));
     const pausedUndone = undoCardEdit(paused.item, paused.previous);
     expect(pausedUndone.repeatPaused).toBeUndefined();
+    expect(pausedUndone.repeatPausedBy).toBeUndefined();
     expect(pausedUndone.dueAt).toBe(original.dueAt);
 
     const skipped = expectEdited(applyCardEdit(original, inputFor(original, { skipNext: true }), NOW));

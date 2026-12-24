@@ -30,6 +30,7 @@ const itemSchema = z.object({
   locationHint: z.string().nullable(),
   repeatCycle: z.enum(REPEAT_CYCLES),
   repeatPaused: z.boolean().optional(),
+  repeatPausedBy: z.string().max(80).nullable().optional(),
   quantity: z.number().finite(),
   status: z.enum(ITEM_STATUSES),
   source: z.enum(ITEM_SOURCES),

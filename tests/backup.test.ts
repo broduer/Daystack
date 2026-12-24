@@ -86,14 +86,18 @@ describe("backup version 2 with focus history and saved searches", () => {
     expect(parsed?.savedSearches).toEqual([BILLS_SEARCH]);
   });
 
-  it("keeps a paused repeat through saved storage and backups", () => {
+  it("keeps a paused repeat and who paused it through saved storage and backups", () => {
     const items = createSeedItems(NOW).map((item, index) =>
-      index === 0 ? { ...item, repeatCycle: "weekly" as const, repeatPaused: true } : item,
+      index === 0
+        ? { ...item, repeatCycle: "weekly" as const, repeatPaused: true, repeatPausedBy: "you" }
+        : item,
     );
     const backup = parseBackup(serializeBackup({ items, reset: emptyReset(NOW) }, NOW), NOW);
     expect(backup?.items[0].repeatPaused).toBe(true);
+    expect(backup?.items[0].repeatPausedBy).toBe("you");
     const persisted = parsePersisted(serializePersisted({ items, reset: emptyReset(NOW) }), NOW);
     expect(persisted?.items[0].repeatPaused).toBe(true);
+    expect(persisted?.items[0].repeatPausedBy).toBe("you");
   });
 
   it("rejects a version 2 file with malformed new sections or duplicate cards", () => {

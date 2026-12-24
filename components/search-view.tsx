@@ -22,6 +22,7 @@ import { FieldLabel, Input, Select } from "@/components/ui/input";
 import { CategoryIcon } from "@/components/category-icon";
 import { CalendarExportButton } from "@/components/calendar-export-button";
 import { CardEditButton } from "@/components/card-edit-button";
+import { RepeatQuickMenu, RepeatSummaryLine } from "@/components/repeat-quick-menu";
 import { useToast } from "@/components/ui/toast";
 import { useApp } from "@/components/app-provider";
 import { useNow } from "@/components/hooks";
@@ -585,7 +586,7 @@ export function SearchView() {
   );
 }
 
-function SearchResultCard({
+export function SearchResultCard({
   item,
   now,
   selectable = false,
@@ -685,8 +686,12 @@ function SearchResultCard({
                 </span>
               ) : null}
             </div>
+            <RepeatSummaryLine item={item} now={now} className="mt-2" />
           </div>
-          <CardEditButton item={item} className="mt-0.5" />
+          <div className="flex shrink-0 items-start gap-0.5 sm:gap-1">
+            <RepeatQuickMenu item={item} now={now} className="mt-0.5" />
+            <CardEditButton item={item} className="mt-0.5" />
+          </div>
         </div>
       </article>
     </li>

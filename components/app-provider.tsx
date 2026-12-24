@@ -32,6 +32,20 @@ import {
   restoreReviewDates,
   type ReviewDateSnapshot,
 } from "@/lib/week-review";
+import {
+  applyQuickRepeatAction,
+  type QuickRepeatAction,
+  type QuickRepeatResult,
+} from "@/lib/repeat-actions";
+import {
+  REVIEW_MOVE_LOG_STORAGE_KEY,
+  appendReviewMoveLogEntries,
+  buildReviewMoveLogEntries,
+  clearReviewMoveLog,
+  parseReviewMoveLog,
+  serializeReviewMoveLog,
+  type ReviewMoveLogEntry,
+} from "@/lib/review-log";
 
 export interface CompleteResult {
   title: string;
@@ -57,9 +71,12 @@ interface AppContextValue {
   undoSplit: (originalId: string, firstStepId: string, previousEffort: number) => void;
   updateItem: (id: string, input: CardEditInput) => CardEditOutcome | null;
   restoreItem: (previous: Item) => void;
+  quickRepeatAction: (id: string, action: QuickRepeatAction) => QuickRepeatResult | null;
   moveReviewToToday: (ids: string[]) => ReviewDateSnapshot[];
   rescheduleReview: (ids: string[], dateKey: string) => ReviewDateSnapshot[] | null;
   undoReviewMoves: (snapshots: ReviewDateSnapshot[]) => void;
+  reviewLog: ReviewMoveLogEntry[];
+  clearReviewLog: (confirmed?: boolean) => void;
   adjustQuantity: (id: string, delta: number) => void;
   toggleResetStep: (stepId: string) => void;
   loadDemo: () => number;
@@ -133,11 +150,18 @@ function createNextOccurrence(item: Item, now: Date): Item | null {
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = React.useState<PersistedState>(initialState);
   const [hydrated, setHydrated] = React.useState(false);
+  const [reviewLog, setReviewLog] = React.useState<ReviewMoveLogEntry[]>([]);
   const stateRef = React.useRef<PersistedState>(state);
+  const reviewLogRef = React.useRef<ReviewMoveLogEntry[]>([]);
 
   const commit = React.useCallback((next: PersistedState) => {
     stateRef.current = next;
     setState(next);
+  }, []);
+
+  const replaceReviewLog = React.useCallback((next: ReviewMoveLogEntry[]) => {
+    reviewLogRef.current = next;
+    setReviewLog(next);
   }, []);
 
   // Load once from local storage after mount, so server and client HTML match.
@@ -151,8 +175,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const next = loaded ?? initialState();
     stateRef.current = next;
     setState(next);
+    let loadedLog: ReviewMoveLogEntry[] = [];
+    try {
+      loadedLog = parseReviewMoveLog(window.localStorage.getItem(REVIEW_MOVE_LOG_STORAGE_KEY));
+    } catch {
+      loadedLog = [];
+    }
+    replaceReviewLog(loadedLog);
     setHydrated(true);
-  }, []);
+  }, [replaceReviewLog]);
 
   // Persist on every change after hydration.
   React.useEffect(() => {
@@ -164,16 +195,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [state, hydrated]);
 
+  // Persist the Week review move log after hydration.
+  React.useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(REVIEW_MOVE_LOG_STORAGE_KEY, serializeReviewMoveLog(reviewLog));
+    } catch (error) {
+      console.warn("[daystack] Could not save the review move log.", error);
+    }
+  }, [reviewLog, hydrated]);
+
   // Keep multiple tabs in sync.
   React.useEffect(() => {
     const onStorage = (event: StorageEvent) => {
+      if (event.key === REVIEW_MOVE_LOG_STORAGE_KEY) {
+        replaceReviewLog(parseReviewMoveLog(event.newValue));
+        return;
+      }
       if (event.key !== STORAGE_KEY || !event.newValue) return;
       const parsed = parsePersisted(event.newValue, new Date());
       if (parsed) commit(parsed);
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [commit]);
+  }, [commit, replaceReviewLog]);
 
   // Wake snoozed items automatically.
   React.useEffect(() => {
@@ -384,25 +429,56 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [commit],
   );
 
+  const quickRepeatAction = React.useCallback(
+    (id: string, action: QuickRepeatAction): QuickRepeatResult | null => {
+      const current = stateRef.current;
+      const target = current.items.find((item) => item.id === id);
+      if (!target) return null;
+      const result = applyQuickRepeatAction(target, action, new Date());
+      if (!result.changed) return result;
+      const items = current.items.map((item) => (item.id === id ? result.item : item));
+      commit({ ...current, items });
+      return result;
+    },
+    [commit],
+  );
+
+  const appendReviewLog = React.useCallback(
+    (beforeItems: Item[], afterItems: Item[], snapshots: ReviewDateSnapshot[], now: Date) => {
+      const entries = buildReviewMoveLogEntries(beforeItems, afterItems, snapshots, now.toISOString(), () => uid());
+      if (entries.length === 0) return;
+      replaceReviewLog(appendReviewMoveLogEntries(reviewLogRef.current, entries));
+    },
+    [replaceReviewLog],
+  );
+
   const moveReviewToToday = React.useCallback(
     (ids: string[]): ReviewDateSnapshot[] => {
       const current = stateRef.current;
-      const outcome = moveOverdueItemsToToday(current.items, ids, new Date());
-      if (outcome.moved.length > 0) commit({ ...current, items: outcome.items });
+      const now = new Date();
+      const outcome = moveOverdueItemsToToday(current.items, ids, now);
+      if (outcome.moved.length > 0) {
+        commit({ ...current, items: outcome.items });
+        appendReviewLog(current.items, outcome.items, outcome.moved, now);
+      }
       return outcome.moved;
     },
-    [commit],
+    [commit, appendReviewLog],
   );
 
   const rescheduleReview = React.useCallback(
     (ids: string[], dateKey: string): ReviewDateSnapshot[] | null => {
       const current = stateRef.current;
-      const outcome = rescheduleOverdueItemsToDateKey(current.items, ids, dateKey, new Date());
+      const now = new Date();
+      const outcome = rescheduleOverdueItemsToDateKey(current.items, ids, dateKey, now);
       if (!outcome) return null;
-      if (outcome.moved.length > 0) commit({ ...current, items: outcome.items });
+      if (outcome.moved.length > 0) {
+        commit({ ...current, items: outcome.items });
+        appendReviewLog(current.items, outcome.items, outcome.moved, now);
+      }
       return outcome.moved;
     },
-    [commit],
+    [commit, appendReviewLog],
   );
 
   const undoReviewMoves = React.useCallback(
@@ -413,6 +489,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       commit({ ...current, items });
     },
     [commit],
+  );
+
+  const clearReviewLog = React.useCallback(
+    (confirmed = true) => {
+      const next = clearReviewMoveLog(reviewLogRef.current, confirmed);
+      if (next === reviewLogRef.current) return;
+      replaceReviewLog(next);
+    },
+    [replaceReviewLog],
   );
 
   const adjustQuantity = React.useCallback(
@@ -443,13 +528,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const now = new Date();
     const items = createSeedItems(now);
     commit({ items, reset: emptyReset(now) });
+    replaceReviewLog([]);
     return items.length;
-  }, [commit]);
+  }, [commit, replaceReviewLog]);
 
   const resetAll = React.useCallback(() => {
     const now = new Date();
     commit({ items: [], reset: emptyReset(now) });
-  }, [commit]);
+    replaceReviewLog([]);
+  }, [commit, replaceReviewLog]);
 
   const exportBackup = React.useCallback((): string => {
     const now = new Date();
@@ -465,6 +552,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const parsed = parseBackup(raw, new Date());
       if (!parsed) return null;
       commit({ items: parsed.items, reset: parsed.reset });
+      replaceReviewLog([]);
       // Older version 1 backups have no focus history or saved searches. Keep the
       // local copies in that case instead of wiping them.
       if (parsed.focusHistory !== null) {
@@ -475,7 +563,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       return parsed.items.length;
     },
-    [commit],
+    [commit, replaceReviewLog],
   );
 
   const value = React.useMemo<AppContextValue>(
@@ -492,9 +580,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       undoSplit,
       updateItem,
       restoreItem,
+      quickRepeatAction,
       moveReviewToToday,
       rescheduleReview,
       undoReviewMoves,
+      reviewLog,
+      clearReviewLog,
       adjustQuantity,
       toggleResetStep,
       loadDemo,
@@ -515,9 +606,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       undoSplit,
       updateItem,
       restoreItem,
+      quickRepeatAction,
       moveReviewToToday,
       rescheduleReview,
       undoReviewMoves,
+      reviewLog,
+      clearReviewLog,
       adjustQuantity,
       toggleResetStep,
       loadDemo,

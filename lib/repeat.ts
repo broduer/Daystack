@@ -1,5 +1,5 @@
 import type { Item, RepeatCycle } from "./types";
-import { addDays, addMonths, endOfDay, parseIso } from "./dates";
+import { addDays, addMonths, endOfDay, fromDateInputValue, parseIso, toDateInputValue } from "./dates";
 
 export function addRepeatCycle(date: Date, cycle: RepeatCycle): Date {
   switch (cycle) {
@@ -71,4 +71,45 @@ export function nextRepeatDates(
 /** True when completing the card should create its next repeat. */
 export function shouldSpawnRepeat(item: Pick<Item, "repeatCycle" | "repeatPaused">): boolean {
   return item.repeatCycle !== "none" && item.repeatPaused !== true;
+}
+
+export interface SkippedRepeatDates {
+  dueAt: string | null;
+  expiresAt: string | null;
+  /** The end-of-day ISO date the skipped occurrence moved to. */
+  skipAt: string | null;
+}
+
+/**
+ * Moves the next occurrence of a repeating card one repeat forward, matching
+ * the edit sheet's Skip next target. Due dates win over expiry dates. A card
+ * with no dates gets a due date two cycles from today.
+ */
+export function skipNextRepeatDates(
+  schedule: Pick<Item, "dueAt" | "expiresAt" | "repeatCycle">,
+  now: Date,
+): SkippedRepeatDates | null {
+  const cycle = schedule.repeatCycle;
+  if (cycle === "none") return null;
+  const due = parseIso(schedule.dueAt);
+  const expires = parseIso(schedule.expiresAt);
+  const base = due ?? expires;
+  if (base) {
+    const targetDay = fromDateInputValue(toDateInputValue(nextRepeatDate(base, cycle, now)));
+    if (!targetDay) return null;
+    const target = targetDay.toISOString();
+    return {
+      dueAt: due ? target : schedule.dueAt,
+      expiresAt: !due && expires ? target : schedule.expiresAt,
+      skipAt: target,
+    };
+  }
+  const next = nextRepeatDates({ dueAt: null, expiresAt: null, repeatCycle: cycle }, now);
+  const nextDue = parseIso(next?.dueAt);
+  if (!nextDue) return null;
+  const skipped = addRepeatCycle(nextDue, cycle);
+  const targetDay = fromDateInputValue(toDateInputValue(skipped));
+  if (!targetDay) return null;
+  const target = targetDay.toISOString();
+  return { dueAt: target, expiresAt: null, skipAt: target };
 }

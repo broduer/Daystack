@@ -1,5 +1,6 @@
 import { fromDateInputValue, normalizeDueTime, parseIso, startOfDay, toDateInputValue } from "./dates";
-import { nextRepeatDate, nextRepeatDates } from "./repeat";
+import { nextRepeatDate, nextRepeatDates, skipNextRepeatDates } from "./repeat";
+import { LOCAL_REPEAT_ACTOR } from "./repeat-actions";
 import { isCategory, isRepeatCycle, type Category, type Item, type RepeatCycle } from "./types";
 
 export const MAX_EDIT_TITLE_LENGTH = 200;
@@ -102,15 +103,18 @@ function resolveEditSchedule(item: Item, input: CardEditInput, now: Date): Resol
   const paused = repeatCycle !== "none" && input.repeatPaused === true;
   let skipDate: Date | null = null;
   if (repeatCycle !== "none" && !paused && input.skipNext === true) {
-    const base = dueDate ?? expiry;
-    if (base) {
-      const skipped = nextRepeatDate(base, repeatCycle, now);
-      const skippedDay = fromDateInputValue(toDateInputValue(skipped));
-      if (skippedDay) {
-        skipDate = skippedDay;
-        if (dueDate) dueDate = skippedDay;
-        else expiry = skippedDay;
-      }
+    const skipped = skipNextRepeatDates(
+      {
+        dueAt: dueDate ? dueDate.toISOString() : null,
+        expiresAt: expiry ? expiry.toISOString() : null,
+        repeatCycle,
+      },
+      now,
+    );
+    if (skipped) {
+      dueDate = parseIso(skipped.dueAt);
+      expiry = parseIso(skipped.expiresAt);
+      skipDate = parseIso(skipped.skipAt);
     }
   }
 
@@ -269,6 +273,11 @@ export function applyCardEdit(item: Item, input: CardEditInput, now: Date = new 
     repeatCycle,
     repeatPaused,
   };
+  if (repeatCycle === "none" || !repeatPaused) {
+    delete updated.repeatPausedBy;
+  } else {
+    updated.repeatPausedBy = item.repeatPausedBy?.trim() || LOCAL_REPEAT_ACTOR;
+  }
   return { ok: true, item: updated, previous: item };
 }
 
@@ -292,6 +301,8 @@ export function undoCardEdit(current: Item, previous: Item): Item {
   };
   if (previous.repeatPaused === undefined) delete restored.repeatPaused;
   else restored.repeatPaused = previous.repeatPaused;
+  if (previous.repeatPausedBy === undefined) delete restored.repeatPausedBy;
+  else restored.repeatPausedBy = previous.repeatPausedBy;
   if (previous.dueTime === undefined) delete restored.dueTime;
   else restored.dueTime = normalizeDueTime(previous.dueTime);
   return restored;
