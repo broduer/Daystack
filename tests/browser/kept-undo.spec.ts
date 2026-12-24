@@ -889,3 +889,170 @@ test("another tab's stock change sends the Pantry restock section key and prunes
   expect(stock?.quantity ?? 0).toBeGreaterThan(0);
   expect(stock?.expiresAt).not.toBeNull();
 });
+
+test("Recovery Undo restores a Pantry copy after a reload and clears its row", async ({ page }) => {
+  await seed(page, [
+    makeItem({
+      id: "recover-pasta",
+      title: "Pasta",
+      category: "Food",
+      nextAction: "Cook it.",
+      dueAt: null,
+      locationHint: "Cupboard",
+      quantity: 0,
+      unit: "box",
+      lowStockThreshold: 2,
+    }),
+  ]);
+  await page.goto("/pantry");
+  const pantryRegion = page.getByRole("region", { name: "In the pantry" });
+  await expect(pantryRegion.getByRole("heading", { name: "Pasta", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Got it for Pasta" }).click();
+  await page.getByRole("button", { name: "Add Pasta to Pantry" }).click();
+  await expect(
+    page.getByText("Add to Pantry for “Pasta” is kept for Undo for 24 hours."),
+  ).toBeVisible();
+  await expect(page.getByLabel("Quantity: 3 boxes")).toBeVisible();
+  expect(await storedKey(page, KEPT_KEYS.pantryAdd)).not.toBeNull();
+
+  // Reload Settings, then undo the copy from its Recovery row instead of the notice.
+  await page.goto("/settings");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Kept Undo copies." })).toBeVisible();
+  await expect(page.getByText("Pantry add", { exact: true })).toBeVisible();
+  const recoveryUndo = page.getByRole("button", { name: "Undo kept copy: Pantry add" });
+  await expect(recoveryUndo).toBeEnabled();
+  await recoveryUndo.click();
+  await expect(page.getByText("Pantry add undone")).toBeVisible();
+  await expect(page.getByText("Pantry add", { exact: true })).toHaveCount(0);
+  expect(await storedKey(page, KEPT_KEYS.pantryAdd)).toBeNull();
+
+  const quantity = await page.evaluate((storageKey) => {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { items: Array<{ id: string; quantity: number }> };
+    return parsed.items.find((item) => item.id === "recover-pasta")?.quantity ?? null;
+  }, STORAGE_KEY);
+  expect(quantity).toBe(0);
+  await page.goto("/pantry");
+  await expect(page.getByLabel("Quantity: 0 boxes")).toBeVisible();
+});
+
+test("a Pantry kept notice is shared on another screen and Undo clears it in both open screens", async ({
+  context,
+}) => {
+  const screenA = await context.newPage();
+  await seed(screenA, [
+    makeItem({
+      id: "shared-pasta",
+      title: "Pasta",
+      category: "Food",
+      nextAction: "Cook it.",
+      dueAt: null,
+      locationHint: "Cupboard",
+      quantity: 0,
+      unit: "box",
+      lowStockThreshold: 2,
+    }),
+  ]);
+  await screenA.goto("/pantry");
+  const pantryRegion = screenA.getByRole("region", { name: "In the pantry" });
+  await expect(pantryRegion.getByRole("heading", { name: "Pasta", exact: true })).toBeVisible();
+  await screenA.getByRole("button", { name: "Got it for Pasta" }).click();
+  await screenA.getByRole("button", { name: "Add Pasta to Pantry" }).click();
+  const noticeText = "Add to Pantry for “Pasta” is kept for Undo for 24 hours.";
+  await expect(screenA.getByText(noticeText)).toHaveCount(1);
+
+  // A second screen shows the same copy once, not a duplicate from a local notice.
+  const screenB = await context.newPage();
+  await screenB.goto("/week");
+  await expect(screenB.getByText(noticeText)).toHaveCount(1);
+  await expect(screenB.locator("[data-kept-undo-notice]")).toHaveCount(1);
+  await expect(screenA.getByText(noticeText)).toHaveCount(1);
+
+  await screenB.getByRole("button", { name: "Undo add" }).click();
+  await expect(screenB.getByText("Pantry add undone")).toBeVisible();
+  await expect(screenB.getByText(noticeText)).toHaveCount(0);
+  await expect(screenA.getByText(noticeText)).toHaveCount(0);
+  expect(await storedKey(screenB, KEPT_KEYS.pantryAdd)).toBeNull();
+  const quantity = await screenB.evaluate((storageKey) => {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { items: Array<{ id: string; quantity: number }> };
+    return parsed.items.find((item) => item.id === "shared-pasta")?.quantity ?? null;
+  }, STORAGE_KEY);
+  expect(quantity).toBe(0);
+});
+
+test("a cleared-log kept notice is shared on another screen and Undo clears it", async ({ page }) => {
+  const old = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
+  await seed(page, [
+    makeItem({ id: "shared-clear", title: "Shared clear", dueAt: old }),
+  ]);
+  await page.goto("/week");
+  await page.getByRole("button", { name: "Move Shared clear to today" }).click();
+  await page.getByRole("button", { name: "Clear move log" }).click();
+  await page.getByRole("button", { name: "Clear log", exact: true }).click();
+  const noticeText = "1 cleared move is kept for Undo for 24 hours.";
+  await expect(page.getByText(noticeText)).toHaveCount(1);
+  expect(await storedKey(page, "daystack:review-log-undo:v1")).not.toBeNull();
+
+  await page.goto("/pantry");
+  await expect(page.getByText(noticeText)).toHaveCount(1);
+  await page.getByRole("button", { name: "Undo clear" }).click();
+  await expect(page.getByText("Move log restored")).toBeVisible();
+  await expect(page.getByText(noticeText)).toHaveCount(0);
+  expect(await storedKey(page, "daystack:review-log-undo:v1")).toBeNull();
+  const restoredLog = await storedKey(page, "daystack:review-log:v1");
+  expect(restoredLog).toContain("Shared clear");
+});
+
+test("the newest-copy command names the newest action, undoes it, and leaves the older copy", async ({ page }) => {
+  await seed(page, [
+    makeItem({ id: "older", title: "Older card", nextAction: "Do the older task." }),
+    makeItem({
+      id: "newer",
+      title: "Newer repeat",
+      nextAction: "Do the newer task.",
+      repeatCycle: "weekly",
+    }),
+  ]);
+  await page.goto("/");
+  await waitForTitles(page, ["Older card", "Newer repeat"]);
+
+  // First make an older card edit copy.
+  await page.getByRole("button", { name: "Edit Older card" }).click();
+  await page.getByLabel("Title").fill("Older edited");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("heading", { name: "Older edited", exact: true })).toBeVisible();
+  await expect(page.getByText("Card edit to “Older edited” is kept for Undo for 24 hours.")).toBeVisible();
+  await page.waitForTimeout(30);
+
+  // Then make a newer repeat change copy in another slot.
+  const repeatButton = page.getByRole("button", { name: "Repeat options for Newer repeat" });
+  await repeatButton.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  await repeatButton.click();
+  await page.getByRole("menuitem", { name: "Pause repeat" }).click();
+  await expect(
+    page.getByText("Repeat change for “Newer repeat” is kept for Undo for 24 hours."),
+  ).toBeVisible();
+
+  const newest = page.locator("[data-kept-newest-undo]");
+  await expect(newest).toContainText("Newest kept copy: Repeat change for “Newer repeat”");
+  await page
+    .getByRole("button", { name: "Undo newest copy: Repeat change for “Newer repeat”" })
+    .click();
+  await expect(page.getByText("Repeat change undone")).toBeVisible();
+  expect(await storedKey(page, KEPT_KEYS.repeat)).toBeNull();
+  expect(await storedKey(page, KEPT_KEYS.cardEdit)).not.toBeNull();
+  await expect(page.getByText("Card edit to “Older edited” is kept for Undo for 24 hours.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Older edited", exact: true })).toBeVisible();
+  await expect(page.getByText(/Paused by you/)).toHaveCount(0);
+
+  // The older copy is still there and still undoable from its own notice.
+  await expect(newest).toContainText("Newest kept copy: Card edit to “Older edited”");
+  await page.getByRole("button", { name: "Undo edit" }).click();
+  await expect(page.getByRole("heading", { name: "Older card", exact: true })).toBeVisible();
+  expect(await storedKey(page, KEPT_KEYS.cardEdit)).toBeNull();
+});
