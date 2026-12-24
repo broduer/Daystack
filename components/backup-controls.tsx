@@ -6,18 +6,20 @@ import { useApp } from "@/components/app-provider";
 import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
-import { BACKUP_MAX_BYTES, backupFilename, parseBackup } from "@/lib/storage";
+import { BACKUP_MAX_BYTES, backupFilename, parseBackup, type ParsedBackup } from "@/lib/storage";
+import {
+  backupSectionSummaries,
+  type BackupSectionId,
+  type RestoreChoice,
+  type RestoreChoices,
+} from "@/lib/backup-restore";
+import { cn } from "@/lib/utils";
 
 interface PendingRestore {
   raw: string;
-  count: number;
   name: string;
-  focusCount: number | null;
-  searchCount: number | null;
-  historyCount: number | null;
-  reminderCount: number | null;
-  restockCount: number | null;
-  shoppingCount: number | null;
+  parsed: ParsedBackup;
+  choices: RestoreChoices;
 }
 
 function joinAnd(parts: string[]): string {
@@ -25,56 +27,44 @@ function joinAnd(parts: string[]): string {
   return `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
 }
 
-function pendingSummary(pending: PendingRestore): string {
-  const extras: string[] = [];
-  if (pending.focusCount !== null) {
-    extras.push(`${pending.focusCount} focus ${pending.focusCount === 1 ? "session" : "sessions"}`);
-  }
-  if (pending.searchCount !== null) {
-    extras.push(`${pending.searchCount} saved ${pending.searchCount === 1 ? "search" : "searches"}`);
-  }
-  if (pending.historyCount !== null) {
-    extras.push(`${pending.historyCount} item history ${pending.historyCount === 1 ? "entry" : "entries"}`);
-  }
-  if (pending.reminderCount !== null) {
-    extras.push(`${pending.reminderCount} reminder history ${pending.reminderCount === 1 ? "entry" : "entries"}`);
-  }
-  if (pending.restockCount !== null) {
-    extras.push(`${pending.restockCount} restock ${pending.restockCount === 1 ? "card" : "cards"}`);
-  }
-  if (pending.shoppingCount !== null) {
-    extras.push(`${pending.shoppingCount} shopping ${pending.shoppingCount === 1 ? "mark" : "marks"}`);
-  }
-  return extras.length > 0
-    ? `${cardCount(pending.count)}, ${joinAnd(extras)}`
-    : cardCount(pending.count);
-}
-
-function restoreExtrasText(pending: PendingRestore): { restored: string[]; kept: string[] } {
-  const restored: string[] = [];
-  const kept: string[] = [];
-  if (pending.focusCount !== null) restored.push("focus history");
-  else kept.push("focus history");
-  if (pending.searchCount !== null) restored.push("saved searches");
-  else kept.push("saved searches");
-  if (pending.historyCount !== null) restored.push("item history");
-  else kept.push("item history");
-  if (pending.reminderCount !== null) restored.push("reminder history");
-  else kept.push("reminder history");
-  if (pending.restockCount !== null) restored.push("restock cards");
-  else kept.push("restock cards");
-  if (pending.shoppingCount !== null) restored.push("shopping marks");
-  else kept.push("shopping marks");
-  return { restored, kept };
-}
-
 function cardCount(count: number): string {
   return count === 1 ? "1 card" : `${count} cards`;
 }
 
+function defaultRestoreChoices(parsed: ParsedBackup): RestoreChoices {
+  const choices: RestoreChoices = {};
+  for (const summary of backupSectionSummaries(parsed)) {
+    if (summary.count !== null) choices[summary.id] = "replace";
+  }
+  return choices;
+}
+
+function pendingSummary(parsed: ParsedBackup): string {
+  const present = backupSectionSummaries(parsed).filter((summary) => summary.count !== null);
+  if (present.length === 0) return cardCount(parsed.items.length);
+  return `${cardCount(parsed.items.length)} and ${present.length} ${
+    present.length === 1 ? "section" : "sections"
+  }`;
+}
+
+function restoreOutcomeText(
+  parsed: ParsedBackup,
+  choices: RestoreChoices,
+): { replaced: string[]; kept: string[] } {
+  const summaries = backupSectionSummaries(parsed);
+  const replaced: string[] = [];
+  const kept: string[] = [];
+  for (const summary of summaries) {
+    if (summary.count === null || choices[summary.id] === "keep") kept.push(summary.label);
+    else replaced.push(summary.label);
+  }
+  return { replaced, kept };
+}
+
 /**
  * Local-only backup and restore. Export downloads a JSON file. Restore checks
- * the file with the storage schema and asks before replacing local data.
+ * the file with the storage schema, shows counts and a Replace or Keep choice
+ * for every section, and asks before replacing local data.
  */
 export function BackupControls({ variant = "card" }: { variant?: "card" | "compact" }) {
   const { items, hydrated, exportBackup, importBackup } = useApp();
@@ -140,21 +130,22 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
 
     setPending({
       raw,
-      count: parsed.items.length,
       name: file.name,
-      focusCount: parsed.focusHistory === null ? null : parsed.focusHistory.length,
-      searchCount: parsed.savedSearches === null ? null : parsed.savedSearches.length,
-      historyCount: parsed.itemHistory === null ? null : parsed.itemHistory.length,
-      reminderCount: parsed.reminderHistory === null ? null : parsed.reminderHistory.length,
-      restockCount: parsed.restockState === null ? null : parsed.restockState.purchases.length,
-      shoppingCount: parsed.shoppingState === null ? null : Object.keys(parsed.shoppingState.rows).length,
+      parsed,
+      choices: defaultRestoreChoices(parsed),
     });
+  };
+
+  const setPendingChoice = (id: BackupSectionId, choice: RestoreChoice) => {
+    setPending((current) =>
+      current ? { ...current, choices: { ...current.choices, [id]: choice } } : current,
+    );
   };
 
   const confirmRestore = () => {
     if (!pending) return;
     const restoring = pending;
-    const count = importBackup(restoring.raw);
+    const count = importBackup(restoring.raw, restoring.choices);
     setPending(null);
     if (count === null) {
       toast({
@@ -164,14 +155,16 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       });
       return;
     }
-    const extras = restoreExtrasText(restoring);
-    const keptText =
-      extras.kept.length > 0
-        ? ` This file has no ${joinAnd(extras.kept)}, so the local ${extras.kept.length === 1 ? "copy stays" : "copies stay"} as ${extras.kept.length === 1 ? "it is" : "they are"}.`
-        : "";
+    const outcome = restoreOutcomeText(restoring.parsed, restoring.choices);
+    const sectionText = [
+      outcome.replaced.length > 0 ? `Replaced ${joinAnd(outcome.replaced)}.` : "",
+      outcome.kept.length > 0 ? `Kept local ${joinAnd(outcome.kept)}.` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
     toast({
       title: "Backup restored",
-      description: `${cardCount(count)} ${count === 1 ? "is" : "are"} back on this device.${extras.restored.length > 0 ? ` ${joinAnd(extras.restored).replace(/^./, (letter) => letter.toUpperCase())} restored too.` : ""}${keptText}`,
+      description: `${cardCount(count)} ${count === 1 ? "is" : "are"} back on this device.${sectionText ? ` ${sectionText}` : ""}`,
       tone: "success",
     });
   };
@@ -188,15 +181,15 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     />
   );
 
-  const pendingExtras = pending ? restoreExtrasText(pending) : null;
+  const pendingSummaries = pending ? backupSectionSummaries(pending.parsed) : [];
   const restoreDialog = (
     <Modal
       open={pending !== null}
       onClose={() => setPending(null)}
       title="Restore this backup?"
       description={
-        pending && pendingExtras
-          ? `${pending.name} has ${pendingSummary(pending)}. Restoring replaces the cards and Sunday Reset checklist on this device${pendingExtras.restored.length > 0 ? `, and restores ${joinAnd(pendingExtras.restored)}` : ""}.${pendingExtras.kept.length > 0 ? ` This file has no ${joinAnd(pendingExtras.kept)}, so the local ${pendingExtras.kept.length === 1 ? "copy stays" : "copies stay"} as ${pendingExtras.kept.length === 1 ? "it is" : "they are"}.` : ""} This cannot be undone.`
+        pending
+          ? `${pending.name} has ${pendingSummary(pending.parsed)}. Restoring replaces the cards and Sunday Reset checklist on this device. Choose Replace or Keep for each section below. This cannot be undone.`
           : ""
       }
       footer={
@@ -209,7 +202,60 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
           </Button>
         </>
       }
-    />
+    >
+      {pending ? (
+        <div className="space-y-2" aria-label="Backup sections">
+          {pendingSummaries.map((summary) => {
+            const present = summary.count !== null;
+            const choice = pending.choices[summary.id] ?? "replace";
+            return (
+              <div
+                key={summary.id}
+                className="rounded-2xl border border-line bg-canvas/30 px-3 py-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-ink">{summary.label}</p>
+                    <p className="mt-0.5 text-[11px] font-semibold text-muted">
+                      {summary.countLabel}
+                      {summary.detail ? ` · ${summary.detail}` : ""}
+                      {!present ? " · local copy stays" : ""}
+                    </p>
+                  </div>
+                  {present ? (
+                    <div
+                      role="group"
+                      aria-label={`${summary.label} restore choice`}
+                      className="inline-flex shrink-0 rounded-full border border-line bg-canvas/50 p-0.5"
+                    >
+                      {(["replace", "keep"] as const).map((option) => {
+                        const selected = choice === option;
+                        return (
+                          <button
+                            key={option}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => setPendingChoice(summary.id, option)}
+                            className={cn(
+                              "inline-flex h-11 min-w-11 items-center justify-center rounded-full px-3 text-[11px] font-bold transition-colors",
+                              selected
+                                ? "bg-accent text-accent-ink"
+                                : "text-muted hover:bg-white/[0.05] hover:text-ink",
+                            )}
+                          >
+                            {option === "replace" ? "Replace" : "Keep"}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+    </Modal>
   );
 
   if (variant === "compact") {
@@ -256,8 +302,9 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
         </div>
         <p className="mt-2 text-xs leading-relaxed text-faint">
           Saved only in this browser. The backup holds cards, the Sunday Reset checklist, focus history, saved
-          searches, item history, reminder history, restock cards, and shopping marks. Download a JSON copy to
-          keep your stack safe or move it later.
+          searches, item history, reminder history, restock cards, shopping marks, the review move log, focus
+          goal, heatmap range, and calendar reminder. Download a JSON copy to keep your stack safe or move it
+          later.
         </p>
         <div className="mt-3.5 grid grid-cols-2 gap-2">
           <Button

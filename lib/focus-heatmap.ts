@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { addDays, fromDateInputValue, parseIso, startOfDay, toDateInputValue } from "./dates";
 import { DEFAULT_FOCUS_GOAL_MINS, normalizeFocusGoal } from "./focus-goal";
 import type { FocusLogEntry } from "./focus-log";
@@ -7,6 +8,7 @@ export const FOCUS_HEATMAP_RANGES = [7, 30, 90] as const;
 export type FocusHeatmapRange = (typeof FOCUS_HEATMAP_RANGES)[number];
 export const DEFAULT_FOCUS_HEATMAP_RANGE: FocusHeatmapRange = 30;
 export const FOCUS_HEATMAP_STORAGE_KEY = "daystack:focus-heatmap:v1";
+export const focusHeatmapRangeBackupSchema = z.union([z.literal(7), z.literal(30), z.literal(90)]);
 
 export type FocusHeatmapLevel = 0 | 1 | 2 | 3 | 4;
 

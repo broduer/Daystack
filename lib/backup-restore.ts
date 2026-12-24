@@ -1,0 +1,393 @@
+import {
+  FOCUS_GOAL_STORAGE_KEY,
+  normalizeFocusGoal,
+  parseFocusGoal,
+  serializeFocusGoal,
+} from "./focus-goal";
+import {
+  FOCUS_HEATMAP_STORAGE_KEY,
+  normalizeFocusHeatmapRange,
+  parseFocusHeatmapRange,
+  serializeFocusHeatmapRange,
+  type FocusHeatmapRange,
+} from "./focus-heatmap";
+import {
+  FOCUS_LOG_STORAGE_KEY,
+  parseFocusLog,
+  serializeFocusLog,
+  type FocusLogEntry,
+} from "./focus-log";
+import { REMINDER_LABELS, normalizeReminderMinutes, type ReminderOffset } from "./ics";
+import { CALENDAR_STORAGE_KEY, parseCalendarSettings, serializeCalendarSettings } from "./ics-settings";
+import type { ItemHistoryEntry } from "./item-history";
+import {
+  resolvePantryBackupSections,
+  type PantrySectionChoices,
+  type PantryStoredSections,
+} from "./pantry-store";
+import type { RestockState } from "./pantry";
+import type { ReminderHistoryEntry } from "./reminder-history";
+import { normalizeReviewMoveLog, type ReviewMoveLogEntry } from "./review-log";
+import {
+  SAVED_SEARCHES_STORAGE_KEY,
+  parseSavedSearches,
+  serializeSavedSearches,
+  type SavedSearch,
+} from "./saved-searches";
+import type { ShoppingState } from "./shopping";
+import type { BackupExtras, ParsedBackup } from "./storage";
+
+export const BACKUP_SECTION_IDS = [
+  "focusHistory",
+  "savedSearches",
+  "itemHistory",
+  "reminderHistory",
+  "restockState",
+  "shoppingState",
+  "reviewMoveLog",
+  "focusGoalMinutes",
+  "heatmapRange",
+  "calendarReminderMinutes",
+] as const;
+
+export type BackupSectionId = (typeof BACKUP_SECTION_IDS)[number];
+export type RestoreChoice = "replace" | "keep";
+export type RestoreChoices = Partial<Record<BackupSectionId, RestoreChoice>>;
+export type RestoreStatus = "replaced" | "kept" | "absent";
+
+export interface LocalBackupState {
+  focusHistory: FocusLogEntry[];
+  savedSearches: SavedSearch[];
+  itemHistory: ItemHistoryEntry[];
+  reminderHistory: ReminderHistoryEntry[];
+  restockState: RestockState;
+  shoppingState: ShoppingState;
+  reviewMoveLog: ReviewMoveLogEntry[];
+  focusGoalMinutes: number;
+  heatmapRange: FocusHeatmapRange;
+  calendarReminderMinutes: ReminderOffset;
+}
+
+export interface LocalBackupLiveState {
+  pantry: PantryStoredSections;
+  reminderHistory: ReminderHistoryEntry[];
+  reviewMoveLog: ReviewMoveLogEntry[];
+}
+
+export interface BackupStorageWrite {
+  key: string;
+  value: string;
+}
+
+export interface BackupRestorePlan {
+  sections: LocalBackupState;
+  statuses: Record<BackupSectionId, RestoreStatus>;
+  replaced: BackupSectionId[];
+  kept: BackupSectionId[];
+  absent: BackupSectionId[];
+  /** Only sections stored outside AppProvider state need a direct storage write. */
+  storageWrites: BackupStorageWrite[];
+}
+
+export interface BackupSectionSummary {
+  id: BackupSectionId;
+  label: string;
+  /** Null when the file predates this section. */
+  count: number | null;
+  countLabel: string;
+  detail: string | null;
+}
+
+function safeRead(read: (key: string) => string | null, key: string): string | null {
+  try {
+    return read(key);
+  } catch {
+    return null;
+  }
+}
+
+/** Reads all settings and logs for export or restore, mixing live state and storage. */
+export function readLocalBackupState(
+  read: (key: string) => string | null,
+  live: LocalBackupLiveState,
+): LocalBackupState {
+  return {
+    focusHistory: parseFocusLog(safeRead(read, FOCUS_LOG_STORAGE_KEY)),
+    savedSearches: parseSavedSearches(safeRead(read, SAVED_SEARCHES_STORAGE_KEY)),
+    itemHistory: live.pantry.itemHistory,
+    reminderHistory: live.reminderHistory,
+    restockState: live.pantry.restockState,
+    shoppingState: live.pantry.shoppingState,
+    reviewMoveLog: live.reviewMoveLog,
+    focusGoalMinutes: parseFocusGoal(safeRead(read, FOCUS_GOAL_STORAGE_KEY)),
+    heatmapRange: parseFocusHeatmapRange(safeRead(read, FOCUS_HEATMAP_STORAGE_KEY)),
+    calendarReminderMinutes: parseCalendarSettings(safeRead(read, CALENDAR_STORAGE_KEY)).reminderMinutes,
+  };
+}
+
+export function backupExtrasFromLocal(local: LocalBackupState): BackupExtras {
+  return {
+    focusHistory: local.focusHistory,
+    savedSearches: local.savedSearches,
+    itemHistory: local.itemHistory,
+    reminderHistory: local.reminderHistory,
+    restockState: local.restockState,
+    shoppingState: local.shoppingState,
+    reviewMoveLog: local.reviewMoveLog,
+    focusGoalMinutes: local.focusGoalMinutes,
+    heatmapRange: local.heatmapRange,
+    calendarReminderMinutes: local.calendarReminderMinutes,
+  };
+}
+
+type SectionDecision<T> = { value: T; status: RestoreStatus };
+
+function decideSection<T>(
+  backupValue: T | null,
+  localValue: T,
+  choice: RestoreChoice | undefined,
+  normalize: (value: T) => T = (value) => value,
+): SectionDecision<T> {
+  if (backupValue === null) return { value: localValue, status: "absent" };
+  if (choice === "keep") return { value: localValue, status: "kept" };
+  return { value: normalize(backupValue), status: "replaced" };
+}
+
+/**
+ * Resolves every backup section using its Replace or Keep choice. Sections
+ * missing from an older file always keep their local copy. Only sections
+ * replaced by the file produce storage writes.
+ */
+export function resolveBackupRestore(
+  parsed: ParsedBackup,
+  local: LocalBackupState,
+  choices: RestoreChoices = {},
+): BackupRestorePlan {
+  const focus = decideSection(parsed.focusHistory, local.focusHistory, choices.focusHistory);
+  const searches = decideSection(parsed.savedSearches, local.savedSearches, choices.savedSearches);
+  const reminder = decideSection(
+    parsed.reminderHistory,
+    local.reminderHistory,
+    choices.reminderHistory,
+  );
+  const review = decideSection(
+    parsed.reviewMoveLog,
+    local.reviewMoveLog,
+    choices.reviewMoveLog,
+    normalizeReviewMoveLog,
+  );
+  const goal = decideSection(
+    parsed.focusGoalMinutes,
+    local.focusGoalMinutes,
+    choices.focusGoalMinutes,
+    normalizeFocusGoal,
+  );
+  const heatmap = decideSection(
+    parsed.heatmapRange,
+    local.heatmapRange,
+    choices.heatmapRange,
+    normalizeFocusHeatmapRange,
+  );
+  const calendar = decideSection(
+    parsed.calendarReminderMinutes,
+    local.calendarReminderMinutes,
+    choices.calendarReminderMinutes,
+    normalizeReminderMinutes,
+  );
+
+  const pantryChoices: PantrySectionChoices = {
+    itemHistory: choices.itemHistory,
+    restockState: choices.restockState,
+    shoppingState: choices.shoppingState,
+  };
+  const pantry = resolvePantryBackupSections(
+    parsed,
+    {
+      itemHistory: local.itemHistory,
+      restockState: local.restockState,
+      shoppingState: local.shoppingState,
+    },
+    pantryChoices,
+  );
+
+  const sections: LocalBackupState = {
+    focusHistory: focus.value,
+    savedSearches: searches.value,
+    itemHistory: pantry.sections.itemHistory,
+    reminderHistory: reminder.value,
+    restockState: pantry.sections.restockState,
+    shoppingState: pantry.sections.shoppingState,
+    reviewMoveLog: review.value,
+    focusGoalMinutes: goal.value,
+    heatmapRange: heatmap.value,
+    calendarReminderMinutes: calendar.value,
+  };
+
+  const statuses: Record<BackupSectionId, RestoreStatus> = {
+    focusHistory: focus.status,
+    savedSearches: searches.status,
+    itemHistory: pantry.statuses.itemHistory,
+    reminderHistory: reminder.status,
+    restockState: pantry.statuses.restockState,
+    shoppingState: pantry.statuses.shoppingState,
+    reviewMoveLog: review.status,
+    focusGoalMinutes: goal.status,
+    heatmapRange: heatmap.status,
+    calendarReminderMinutes: calendar.status,
+  };
+
+  const replaced = BACKUP_SECTION_IDS.filter((id) => statuses[id] === "replaced");
+  const kept = BACKUP_SECTION_IDS.filter((id) => statuses[id] === "kept");
+  const absent = BACKUP_SECTION_IDS.filter((id) => statuses[id] === "absent");
+
+  const storageWrites: BackupStorageWrite[] = [];
+  if (statuses.focusHistory === "replaced") {
+    storageWrites.push({
+      key: FOCUS_LOG_STORAGE_KEY,
+      value: serializeFocusLog(sections.focusHistory),
+    });
+  }
+  if (statuses.savedSearches === "replaced") {
+    storageWrites.push({
+      key: SAVED_SEARCHES_STORAGE_KEY,
+      value: serializeSavedSearches(sections.savedSearches),
+    });
+  }
+  if (statuses.focusGoalMinutes === "replaced") {
+    storageWrites.push({
+      key: FOCUS_GOAL_STORAGE_KEY,
+      value: serializeFocusGoal(sections.focusGoalMinutes),
+    });
+  }
+  if (statuses.heatmapRange === "replaced") {
+    storageWrites.push({
+      key: FOCUS_HEATMAP_STORAGE_KEY,
+      value: serializeFocusHeatmapRange(sections.heatmapRange),
+    });
+  }
+  if (statuses.calendarReminderMinutes === "replaced") {
+    storageWrites.push({
+      key: CALENDAR_STORAGE_KEY,
+      value: serializeCalendarSettings({
+        version: 1,
+        reminderMinutes: sections.calendarReminderMinutes,
+      }),
+    });
+  }
+
+  return { sections, statuses, replaced, kept, absent, storageWrites };
+}
+
+function quantityLabel(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+/** Labels and counts for every section shown in the restore dialog. */
+export function backupSectionSummaries(parsed: ParsedBackup): BackupSectionSummary[] {
+  const restockHiddenCount =
+    parsed.restockState === null ? 0 : Object.keys(parsed.restockState.hiddenUntil).length;
+  const restockTotalCount =
+    parsed.restockState === null
+      ? null
+      : parsed.restockState.purchases.length + restockHiddenCount;
+  const entry = (
+    id: BackupSectionId,
+    label: string,
+    count: number | null,
+    singular: string,
+    plural: string,
+    detail: string | null = null,
+  ): BackupSectionSummary => ({
+    id,
+    label,
+    count,
+    countLabel: count === null ? "Not in this file" : quantityLabel(count, singular, plural),
+    detail,
+  });
+
+  return [
+    entry(
+      "focusHistory",
+      "Focus history",
+      parsed.focusHistory === null ? null : parsed.focusHistory.length,
+      "session",
+      "sessions",
+    ),
+    entry(
+      "savedSearches",
+      "Saved searches",
+      parsed.savedSearches === null ? null : parsed.savedSearches.length,
+      "search",
+      "searches",
+    ),
+    entry(
+      "itemHistory",
+      "Item history",
+      parsed.itemHistory === null ? null : parsed.itemHistory.length,
+      "entry",
+      "entries",
+    ),
+    entry(
+      "reminderHistory",
+      "Reminder history",
+      parsed.reminderHistory === null ? null : parsed.reminderHistory.length,
+      "entry",
+      "entries",
+    ),
+    {
+      id: "restockState",
+      label: "Restock cards",
+      count: restockTotalCount,
+      countLabel:
+        restockTotalCount === null ? "Not in this file" : quantityLabel(restockTotalCount, "card", "cards"),
+      detail:
+        parsed.restockState === null
+          ? null
+          : `${parsed.restockState.purchases.length} bought restock ${parsed.restockState.purchases.length === 1 ? "row" : "rows"}${
+              restockHiddenCount > 0 ? ` · ${restockHiddenCount} hidden` : ""
+            }`,
+    },
+    entry(
+      "shoppingState",
+      "Shopping marks",
+      parsed.shoppingState === null ? null : Object.keys(parsed.shoppingState.rows).length,
+      "mark",
+      "marks",
+    ),
+    entry(
+      "reviewMoveLog",
+      "Review move log",
+      parsed.reviewMoveLog === null ? null : parsed.reviewMoveLog.length,
+      "move",
+      "moves",
+    ),
+    {
+      id: "focusGoalMinutes",
+      label: "Focus goal",
+      count: parsed.focusGoalMinutes === null ? null : 1,
+      countLabel: parsed.focusGoalMinutes === null ? "Not in this file" : "1 goal",
+      detail:
+        parsed.focusGoalMinutes === null
+          ? null
+          : `${parsed.focusGoalMinutes} min a day`,
+    },
+    {
+      id: "heatmapRange",
+      label: "Heatmap range",
+      count: parsed.heatmapRange === null ? null : 1,
+      countLabel: parsed.heatmapRange === null ? "Not in this file" : "1 range",
+      detail: parsed.heatmapRange === null ? null : `${parsed.heatmapRange} days`,
+    },
+    {
+      id: "calendarReminderMinutes",
+      label: "Calendar reminder",
+      count: parsed.calendarReminderMinutes === null ? null : 1,
+      countLabel: parsed.calendarReminderMinutes === null ? "Not in this file" : "1 setting",
+      detail:
+        parsed.calendarReminderMinutes === null
+          ? null
+          : REMINDER_LABELS[parsed.calendarReminderMinutes] ?? "No reminder",
+    },
+  ];
+}
+

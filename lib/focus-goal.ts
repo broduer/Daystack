@@ -21,6 +21,8 @@ export function normalizeFocusGoal(value: unknown, fallback = DEFAULT_FOCUS_GOAL
   return Math.min(MAX_FOCUS_GOAL_MINS, Math.max(MIN_FOCUS_GOAL_MINS, Math.round(picked)));
 }
 
+export const focusGoalBackupSchema = z.number().int().min(MIN_FOCUS_GOAL_MINS).max(MAX_FOCUS_GOAL_MINS);
+
 const goalFileSchema = z.object({
   version: z.literal(1),
   goalMinutes: z.number().finite(),

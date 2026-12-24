@@ -7,12 +7,19 @@ import {
   emptyReset,
   parseBackup,
   parsePersisted,
-  resolveImportedPantryState,
   serializeBackup,
   serializePersisted,
   type PersistedState,
   type ResetState,
 } from "@/lib/storage";
+import { usePantryStore } from "@/components/use-pantry-store";
+import {
+  backupExtrasFromLocal,
+  readLocalBackupState,
+  resolveBackupRestore,
+  type RestoreChoices,
+} from "@/lib/backup-restore";
+import { clearStoredShoppingTripDraft } from "@/lib/shopping-trip";
 import { addDays, parseIso, startOfDay, weekKey } from "@/lib/dates";
 import { nextRepeatDate } from "@/lib/repeat";
 import {
@@ -31,29 +38,13 @@ import {
   type ReminderHistoryEvent,
 } from "@/lib/reminder-history";
 import {
-  RESTOCK_STATE_STORAGE_KEY,
-  emptyRestockState,
-  parseRestockState,
-  serializeRestockState,
   type RestockPurchase,
   type RestockPurchaseEdit,
   type RestockState,
   type ShoppingItem,
 } from "@/lib/pantry";
-import {
-  ITEM_HISTORY_STORAGE_KEY,
-  parseItemHistory,
-  serializeItemHistory,
-  type ItemHistoryEntry,
-} from "@/lib/item-history";
-import {
-  SHOPPING_STATE_STORAGE_KEY,
-  emptyShoppingState,
-  parseShoppingState,
-  serializeShoppingState,
-  type ShoppingState,
-  type ShoppingUndoToken,
-} from "@/lib/shopping";
+import type { ItemHistoryEntry } from "@/lib/item-history";
+import type { ShoppingState, ShoppingUndoToken } from "@/lib/shopping";
 import {
   addPantryShoppingItem,
   adjustPantryQuantity,
@@ -96,8 +87,6 @@ import { createSeedItems } from "@/lib/seed";
 import { notifyConnectorEvent } from "@/lib/connectors";
 import { uid } from "@/lib/utils";
 import type { CardEditInput, CardEditOutcome } from "@/lib/card-edit";
-import { FOCUS_LOG_STORAGE_KEY, parseFocusLog, serializeFocusLog } from "@/lib/focus-log";
-import { SAVED_SEARCHES_STORAGE_KEY, parseSavedSearches, serializeSavedSearches } from "@/lib/saved-searches";
 import {
   moveOverdueItemsToToday,
   rescheduleOverdueItemsToDateKey,
@@ -199,7 +188,7 @@ interface AppContextValue {
   loadDemo: () => number;
   resetAll: () => void;
   exportBackup: () => string;
-  importBackup: (raw: string) => number | null;
+  importBackup: (raw: string, choices?: RestoreChoices) => number | null;
 }
 
 const AppContext = React.createContext<AppContextValue | null>(null);
@@ -251,17 +240,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = React.useState(false);
   const [reviewLog, setReviewLog] = React.useState<ReviewMoveLogEntry[]>([]);
   const [reminderHistory, setReminderHistory] = React.useState<ReminderHistoryEntry[]>([]);
-  const [restockState, setRestockState] = React.useState<RestockState>(emptyRestockState);
-  const [itemHistory, setItemHistory] = React.useState<ItemHistoryEntry[]>([]);
-  const [shoppingState, setShoppingState] = React.useState<ShoppingState>(emptyShoppingState);
+  const {
+    restockState,
+    itemHistory,
+    shoppingState,
+    hydrate: hydratePantry,
+    getSections: getPantrySections,
+    setSections: setPantrySections,
+    clearLocal: clearPantryLocal,
+  } = usePantryStore();
   const stateRef = React.useRef<PersistedState>(state);
   const reviewLogRef = React.useRef<ReviewMoveLogEntry[]>([]);
   const lastClearedReviewLogRef = React.useRef<ReviewMoveLogEntry[]>([]);
   const reminderHistoryRef = React.useRef<ReminderHistoryEntry[]>([]);
   const lastClearedReminderHistoryRef = React.useRef<ReminderHistoryEntry[]>([]);
-  const restockStateRef = React.useRef<RestockState>(emptyRestockState());
-  const itemHistoryRef = React.useRef<ItemHistoryEntry[]>([]);
-  const shoppingStateRef = React.useRef<ShoppingState>(emptyShoppingState());
 
   const commit = React.useCallback((next: PersistedState) => {
     stateRef.current = next;
@@ -276,21 +268,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const replaceReminderHistory = React.useCallback((next: ReminderHistoryEntry[]) => {
     reminderHistoryRef.current = next;
     setReminderHistory(next);
-  }, []);
-
-  const replaceRestockState = React.useCallback((next: RestockState) => {
-    restockStateRef.current = next;
-    setRestockState(next);
-  }, []);
-
-  const replaceItemHistory = React.useCallback((next: ItemHistoryEntry[]) => {
-    itemHistoryRef.current = next;
-    setItemHistory(next);
-  }, []);
-
-  const replaceShoppingState = React.useCallback((next: ShoppingState) => {
-    shoppingStateRef.current = next;
-    setShoppingState(next);
   }, []);
 
   // Load once from local storage after mount, so server and client HTML match.
@@ -318,29 +295,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       loadedHistory = [];
     }
     replaceReminderHistory(loadedHistory);
-    let loadedRestock: RestockState = emptyRestockState();
-    try {
-      loadedRestock = parseRestockState(window.localStorage.getItem(RESTOCK_STATE_STORAGE_KEY));
-    } catch {
-      loadedRestock = emptyRestockState();
-    }
-    replaceRestockState(loadedRestock);
-    let loadedItemHistory: ItemHistoryEntry[] = [];
-    try {
-      loadedItemHistory = parseItemHistory(window.localStorage.getItem(ITEM_HISTORY_STORAGE_KEY));
-    } catch {
-      loadedItemHistory = [];
-    }
-    replaceItemHistory(loadedItemHistory);
-    let loadedShopping: ShoppingState = emptyShoppingState();
-    try {
-      loadedShopping = parseShoppingState(window.localStorage.getItem(SHOPPING_STATE_STORAGE_KEY));
-    } catch {
-      loadedShopping = emptyShoppingState();
-    }
-    replaceShoppingState(loadedShopping);
+    hydratePantry();
     setHydrated(true);
-  }, [replaceReviewLog, replaceReminderHistory, replaceRestockState, replaceItemHistory, replaceShoppingState]);
+  }, [replaceReviewLog, replaceReminderHistory, hydratePantry]);
 
   // Persist on every change after hydration.
   React.useEffect(() => {
@@ -362,7 +319,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [reviewLog, hydrated]);
 
-  // Persist reminder history and Pantry restock cards after hydration.
+  // Persist reminder history after hydration. The Pantry store saves its own sections.
   React.useEffect(() => {
     if (!hydrated) return;
     try {
@@ -371,33 +328,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       console.warn("[daystack] Could not save reminder history.", error);
     }
   }, [reminderHistory, hydrated]);
-
-  React.useEffect(() => {
-    if (!hydrated) return;
-    try {
-      window.localStorage.setItem(RESTOCK_STATE_STORAGE_KEY, serializeRestockState(restockState));
-    } catch (error) {
-      console.warn("[daystack] Could not save restock cards.", error);
-    }
-  }, [restockState, hydrated]);
-
-  React.useEffect(() => {
-    if (!hydrated) return;
-    try {
-      window.localStorage.setItem(ITEM_HISTORY_STORAGE_KEY, serializeItemHistory(itemHistory));
-    } catch (error) {
-      console.warn("[daystack] Could not save item history.", error);
-    }
-  }, [itemHistory, hydrated]);
-
-  React.useEffect(() => {
-    if (!hydrated) return;
-    try {
-      window.localStorage.setItem(SHOPPING_STATE_STORAGE_KEY, serializeShoppingState(shoppingState));
-    } catch (error) {
-      console.warn("[daystack] Could not save shopping list marks.", error);
-    }
-  }, [shoppingState, hydrated]);
 
   // Keep multiple tabs in sync.
   React.useEffect(() => {
@@ -410,25 +340,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         replaceReminderHistory(parseReminderHistory(event.newValue));
         return;
       }
-      if (event.key === RESTOCK_STATE_STORAGE_KEY) {
-        replaceRestockState(parseRestockState(event.newValue));
-        return;
-      }
-      if (event.key === ITEM_HISTORY_STORAGE_KEY) {
-        replaceItemHistory(parseItemHistory(event.newValue));
-        return;
-      }
-      if (event.key === SHOPPING_STATE_STORAGE_KEY) {
-        replaceShoppingState(parseShoppingState(event.newValue));
-        return;
-      }
       if (event.key !== STORAGE_KEY || !event.newValue) return;
       const parsed = parsePersisted(event.newValue, new Date());
       if (parsed) commit(parsed);
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [commit, replaceReviewLog, replaceReminderHistory, replaceRestockState, replaceItemHistory, replaceShoppingState]);
+  }, [commit, replaceReviewLog, replaceReminderHistory]);
 
   // Wake snoozed items automatically.
   React.useEffect(() => {
@@ -483,22 +401,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const readPantryData = React.useCallback(
     (): PantryDataState => ({
       items: stateRef.current.items,
-      restockState: restockStateRef.current,
-      itemHistory: itemHistoryRef.current,
-      shoppingState: shoppingStateRef.current,
+      ...getPantrySections(),
     }),
-    [],
+    [getPantrySections],
   );
 
   const applyPantryData = React.useCallback(
     (next: PantryDataState) => {
       const current = stateRef.current;
       if (next.items !== current.items) commit({ ...current, items: next.items });
-      if (next.restockState !== restockStateRef.current) replaceRestockState(next.restockState);
-      if (next.itemHistory !== itemHistoryRef.current) replaceItemHistory(next.itemHistory);
-      if (next.shoppingState !== shoppingStateRef.current) replaceShoppingState(next.shoppingState);
+      setPantrySections({
+        restockState: next.restockState,
+        itemHistory: next.itemHistory,
+        shoppingState: next.shoppingState,
+      });
     },
-    [commit, replaceItemHistory, replaceRestockState, replaceShoppingState],
+    [commit, setPantrySections],
   );
 
   const addItems = React.useCallback(
@@ -510,12 +428,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (created.length === 0) return [];
       const current = stateRef.current;
       commit({ ...current, items: [...created, ...current.items] });
-      const nextHistory = recordAddedFoodHistory(itemHistoryRef.current, created, now, uid);
-      if (nextHistory !== itemHistoryRef.current) replaceItemHistory(nextHistory);
+      const sections = getPantrySections();
+      const nextHistory = recordAddedFoodHistory(sections.itemHistory, created, now, uid);
+      if (nextHistory !== sections.itemHistory) setPantrySections({ itemHistory: nextHistory });
       for (const item of created) notifyConnectorEvent("item.created", item, now);
       return created;
     },
-    [commit, replaceItemHistory],
+    [commit, getPantrySections, setPantrySections],
   );
 
   const completeItem = React.useCallback(
@@ -952,10 +871,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     replaceReviewLog([]);
     lastClearedReminderHistoryRef.current = [];
     replaceReminderHistory([]);
-    replaceRestockState(emptyRestockState());
-    replaceShoppingState(emptyShoppingState());
-    if (!options?.keepItemHistory) replaceItemHistory([]);
-  }, [replaceReviewLog, replaceReminderHistory, replaceRestockState, replaceShoppingState, replaceItemHistory]);
+    clearPantryLocal(options);
+    clearStoredShoppingTripDraft();
+  }, [replaceReviewLog, replaceReminderHistory, clearPantryLocal]);
 
   const loadDemo = React.useCallback((): number => {
     const now = new Date();
@@ -975,54 +893,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const now = new Date();
     const current = stateRef.current;
     const reset = current.reset.weekKey === weekKey(now) ? current.reset : emptyReset(now);
-    const focusHistory = parseFocusLog(readStorageValue(FOCUS_LOG_STORAGE_KEY));
-    const savedSearches = parseSavedSearches(readStorageValue(SAVED_SEARCHES_STORAGE_KEY));
-    return serializeBackup({ items: current.items, reset }, now, {
-      focusHistory,
-      savedSearches,
-      itemHistory: itemHistoryRef.current,
+    const local = readLocalBackupState(readStorageValue, {
+      pantry: getPantrySections(),
       reminderHistory: reminderHistoryRef.current,
-      restockState: restockStateRef.current,
-      shoppingState: shoppingStateRef.current,
+      reviewMoveLog: reviewLogRef.current,
     });
-  }, []);
+    return serializeBackup({ items: current.items, reset }, now, backupExtrasFromLocal(local));
+  }, [getPantrySections]);
 
   const importBackup = React.useCallback(
-    (raw: string): number | null => {
+    (raw: string, choices: RestoreChoices = {}): number | null => {
       const parsed = parseBackup(raw, new Date());
       if (!parsed) return null;
-      const localPantry = {
-        itemHistory: itemHistoryRef.current,
+      const local = readLocalBackupState(readStorageValue, {
+        pantry: getPantrySections(),
         reminderHistory: reminderHistoryRef.current,
-        restockState: restockStateRef.current,
-        shoppingState: shoppingStateRef.current,
-      };
-      const resolved = resolveImportedPantryState(parsed, localPantry);
+        reviewMoveLog: reviewLogRef.current,
+      });
+      const plan = resolveBackupRestore(parsed, local, choices);
       commit({ items: parsed.items, reset: parsed.reset });
-      clearLocalLogs({ keepItemHistory: true });
-      // Version 4 replaces every Pantry section. Older backups keep the local
-      // copy of each section they do not have, as with focus history and searches.
-      replaceItemHistory(resolved.itemHistory);
-      replaceReminderHistory(resolved.reminderHistory);
-      replaceRestockState(resolved.restockState);
-      replaceShoppingState(resolved.shoppingState);
-      // Older backups have no focus history or saved searches. Keep the
-      // local copies in that case instead of wiping them.
-      if (parsed.focusHistory !== null) {
-        restoreStorageValue(FOCUS_LOG_STORAGE_KEY, serializeFocusLog(parsed.focusHistory));
-      }
-      if (parsed.savedSearches !== null) {
-        restoreStorageValue(SAVED_SEARCHES_STORAGE_KEY, serializeSavedSearches(parsed.savedSearches));
-      }
+      lastClearedReviewLogRef.current = [];
+      lastClearedReminderHistoryRef.current = [];
+      replaceReviewLog(plan.sections.reviewMoveLog);
+      replaceReminderHistory(plan.sections.reminderHistory);
+      setPantrySections({
+        itemHistory: plan.sections.itemHistory,
+        restockState: plan.sections.restockState,
+        shoppingState: plan.sections.shoppingState,
+      });
+      clearStoredShoppingTripDraft();
+      for (const write of plan.storageWrites) restoreStorageValue(write.key, write.value);
       return parsed.items.length;
     },
     [
       commit,
-      clearLocalLogs,
-      replaceItemHistory,
+      getPantrySections,
+      setPantrySections,
+      replaceReviewLog,
       replaceReminderHistory,
-      replaceRestockState,
-      replaceShoppingState,
     ],
   );
 

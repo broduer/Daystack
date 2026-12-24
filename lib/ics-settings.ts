@@ -12,6 +12,14 @@ export function defaultCalendarSettings(): CalendarSettings {
   return { version: 1, reminderMinutes: 0 };
 }
 
+export const calendarReminderBackupSchema = z.union([
+  z.literal(0),
+  z.literal(60),
+  z.literal(1440),
+  z.literal(4320),
+  z.literal(10080),
+]);
+
 const calendarSettingsSchema = z.object({
   version: z.literal(1),
   reminderMinutes: z.number().finite(),

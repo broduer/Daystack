@@ -20,6 +20,7 @@ import { normalizeItemHistory, resolveImportedItemHistory, type ItemHistoryEntry
 import { normalizeReminderHistory, type ReminderHistoryEntry } from "../lib/reminder-history";
 import { normalizeRestockState, type RestockState } from "../lib/pantry";
 import { normalizeShoppingState, type ShoppingState } from "../lib/shopping";
+import type { ReviewMoveLogEntry } from "../lib/review-log";
 import { addDays } from "../lib/dates";
 import { createSeedItems } from "../lib/seed";
 
@@ -126,6 +127,28 @@ const SHOPPING_STATE: ShoppingState = normalizeShoppingState({
   },
 });
 
+const REVIEW_MOVES: ReviewMoveLogEntry[] = [
+  {
+    id: "move-2",
+    movedAt: new Date(2026, 11, 23, 8, 0, 0).toISOString(),
+    itemId: "bill",
+    itemTitle: "Electric bill",
+    fromDate: "2026-12-19",
+    toDate: "2026-12-23",
+  },
+  {
+    id: "move-1",
+    movedAt: new Date(2026, 11, 22, 8, 0, 0).toISOString(),
+    itemId: "spinach",
+    itemTitle: "Spinach",
+    fromDate: "2026-12-20",
+    toDate: "2026-12-22",
+  },
+];
+const FOCUS_GOAL_MINUTES = 45;
+const HEATMAP_RANGE = 90 as const;
+const CALENDAR_REMINDER_MINUTES = 1440 as const;
+
 const BILLS_SEARCH = makeSavedSearch(
   "Open bills",
   { ...defaultSearchFilters(), query: "bill", status: "active", category: "Money" },
@@ -156,6 +179,21 @@ function versionThreeBackup(items: ReturnType<typeof createSeedItems>): string {
   });
 }
 
+function versionFourBackup(items: ReturnType<typeof createSeedItems>): string {
+  return JSON.stringify({
+    version: 4,
+    exportedAt: NOW.toISOString(),
+    items,
+    reset: { weekKey: "2026-12-21", done: ["bills", "meals"] },
+    focusHistory: FOCUS_ENTRIES,
+    savedSearches: [BILLS_SEARCH],
+    itemHistory: HISTORY_ENTRIES,
+    reminderHistory: REMINDER_ENTRIES,
+    restockState: RESTOCK_STATE,
+    shoppingState: SHOPPING_STATE,
+  });
+}
+
 describe("backup history and saved searches", () => {
   it("restores an older version 1 backup and marks the newer sections as absent", () => {
     const items = createSeedItems(NOW);
@@ -177,6 +215,10 @@ describe("backup history and saved searches", () => {
     expect(parsed?.reminderHistory).toBeNull();
     expect(parsed?.restockState).toBeNull();
     expect(parsed?.shoppingState).toBeNull();
+    expect(parsed?.reviewMoveLog).toBeNull();
+    expect(parsed?.focusGoalMinutes).toBeNull();
+    expect(parsed?.heatmapRange).toBeNull();
+    expect(parsed?.calendarReminderMinutes).toBeNull();
   });
 
   it("still restores a version 2 backup and leaves item history absent", () => {
@@ -192,9 +234,13 @@ describe("backup history and saved searches", () => {
     expect(parsed?.reminderHistory).toBeNull();
     expect(parsed?.restockState).toBeNull();
     expect(parsed?.shoppingState).toBeNull();
+    expect(parsed?.reviewMoveLog).toBeNull();
+    expect(parsed?.focusGoalMinutes).toBeNull();
+    expect(parsed?.heatmapRange).toBeNull();
+    expect(parsed?.calendarReminderMinutes).toBeNull();
   });
 
-  it("exports version 4 with reminder history, restock cards, and shopping marks, and round-trips it", () => {
+  it("exports version 5 with all saved sections and round-trips it", () => {
     const items = createSeedItems(NOW);
     const reset = { weekKey: "2026-12-21", done: ["bills", "meals"] };
     const raw = serializeBackup({ items, reset }, NOW, {
@@ -204,6 +250,10 @@ describe("backup history and saved searches", () => {
       reminderHistory: REMINDER_ENTRIES,
       restockState: RESTOCK_STATE,
       shoppingState: SHOPPING_STATE,
+      reviewMoveLog: REVIEW_MOVES,
+      focusGoalMinutes: FOCUS_GOAL_MINUTES,
+      heatmapRange: HEATMAP_RANGE,
+      calendarReminderMinutes: CALENDAR_REMINDER_MINUTES,
     });
     const json = JSON.parse(raw) as {
       version: number;
@@ -216,17 +266,25 @@ describe("backup history and saved searches", () => {
       reminderHistory: ReminderHistoryEntry[];
       restockState: RestockState;
       shoppingState: ShoppingState;
+      reviewMoveLog: ReviewMoveLogEntry[];
+      focusGoalMinutes: number;
+      heatmapRange: number;
+      calendarReminderMinutes: number;
     };
-    expect(BACKUP_VERSION).toBe(4);
-    expect(json.version).toBe(4);
+    expect(BACKUP_VERSION).toBe(5);
+    expect(json.version).toBe(5);
     expect(Object.keys(json).sort()).toEqual([
+      "calendarReminderMinutes",
       "exportedAt",
+      "focusGoalMinutes",
       "focusHistory",
+      "heatmapRange",
       "itemHistory",
       "items",
       "reminderHistory",
       "reset",
       "restockState",
+      "reviewMoveLog",
       "savedSearches",
       "shoppingState",
       "version",
@@ -245,10 +303,14 @@ describe("backup history and saved searches", () => {
     expect(json.reminderHistory).toEqual(normalizeReminderHistory(REMINDER_ENTRIES));
     expect(json.restockState).toEqual(RESTOCK_STATE);
     expect(json.shoppingState).toEqual(SHOPPING_STATE);
+    expect(json.reviewMoveLog.map((entry) => entry.id)).toEqual(["move-2", "move-1"]);
+    expect(json.focusGoalMinutes).toBe(45);
+    expect(json.heatmapRange).toBe(90);
+    expect(json.calendarReminderMinutes).toBe(1440);
 
     const parsed = parseBackup(raw, NOW);
     expect(parsed).not.toBeNull();
-    expect(parsed?.version).toBe(4);
+    expect(parsed?.version).toBe(5);
     expect(parsed?.items).toEqual(items);
     expect(parsed?.reset).toEqual(reset);
     expect(parsed?.focusHistory).toHaveLength(2);
@@ -259,6 +321,10 @@ describe("backup history and saved searches", () => {
     expect(parsed?.reminderHistory).toEqual(normalizeReminderHistory(REMINDER_ENTRIES));
     expect(parsed?.restockState).toEqual(RESTOCK_STATE);
     expect(parsed?.shoppingState).toEqual(SHOPPING_STATE);
+    expect(parsed?.reviewMoveLog?.map((entry) => entry.id)).toEqual(["move-2", "move-1"]);
+    expect(parsed?.focusGoalMinutes).toBe(45);
+    expect(parsed?.heatmapRange).toBe(90);
+    expect(parsed?.calendarReminderMinutes).toBe(1440);
   });
 
   it("still imports a version 3 file and keeps local reminder, restock, and shopping state", () => {
@@ -274,6 +340,10 @@ describe("backup history and saved searches", () => {
     expect(parsed?.reminderHistory).toBeNull();
     expect(parsed?.restockState).toBeNull();
     expect(parsed?.shoppingState).toBeNull();
+    expect(parsed?.reviewMoveLog).toBeNull();
+    expect(parsed?.focusGoalMinutes).toBeNull();
+    expect(parsed?.heatmapRange).toBeNull();
+    expect(parsed?.calendarReminderMinutes).toBeNull();
 
     const localHistory: ItemHistoryEntry[] = [
       { ...HISTORY_ENTRIES[0], id: "local-only", itemTitle: "Local oats" },
@@ -318,6 +388,24 @@ describe("backup history and saved searches", () => {
     expect(resolvedEmpty.reminderHistory).toEqual([]);
     expect(resolvedEmpty.restockState).toEqual({ hiddenUntil: {}, purchases: [] });
     expect(resolvedEmpty.shoppingState).toEqual({ rows: {} });
+  });
+
+  it("still imports a version 4 file and marks the version 5 sections as absent", () => {
+    const items = createSeedItems(NOW);
+    const parsed = parseBackup(versionFourBackup(items), NOW);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.version).toBe(4);
+    expect(parsed?.items).toEqual(items);
+    expect(parsed?.focusHistory).toHaveLength(2);
+    expect(parsed?.savedSearches).toEqual([BILLS_SEARCH]);
+    expect(parsed?.itemHistory).toEqual(normalizeItemHistory(HISTORY_ENTRIES));
+    expect(parsed?.reminderHistory).toEqual(normalizeReminderHistory(REMINDER_ENTRIES));
+    expect(parsed?.restockState).toEqual(RESTOCK_STATE);
+    expect(parsed?.shoppingState).toEqual(SHOPPING_STATE);
+    expect(parsed?.reviewMoveLog).toBeNull();
+    expect(parsed?.focusGoalMinutes).toBeNull();
+    expect(parsed?.heatmapRange).toBeNull();
+    expect(parsed?.calendarReminderMinutes).toBeNull();
   });
 
   it("imports history from a backup with it and keeps local history for an older backup", () => {
@@ -474,11 +562,33 @@ describe("backup history and saved searches", () => {
       "reminderHistory",
       "restockState",
       "shoppingState",
+      "reviewMoveLog",
+      "focusGoalMinutes",
+      "heatmapRange",
+      "calendarReminderMinutes",
     ]) {
       const missing = { ...base };
       delete missing[key];
       expect(parseBackup(JSON.stringify(missing), NOW)).toBeNull();
     }
+
+    expect(
+      parseBackup(
+        JSON.stringify({ ...base, reviewMoveLog: [{ ...REVIEW_MOVES[0], fromDate: "2026-02-31" }] }),
+        NOW,
+      ),
+    ).toBeNull();
+    expect(
+      parseBackup(
+        JSON.stringify({ ...base, reviewMoveLog: [{ ...REVIEW_MOVES[0], itemTitle: "" }] }),
+        NOW,
+      ),
+    ).toBeNull();
+    expect(parseBackup(JSON.stringify({ ...base, focusGoalMinutes: 0 }), NOW)).toBeNull();
+    expect(parseBackup(JSON.stringify({ ...base, focusGoalMinutes: 9999 }), NOW)).toBeNull();
+    expect(parseBackup(JSON.stringify({ ...base, focusGoalMinutes: 12.5 }), NOW)).toBeNull();
+    expect(parseBackup(JSON.stringify({ ...base, heatmapRange: 14 }), NOW)).toBeNull();
+    expect(parseBackup(JSON.stringify({ ...base, calendarReminderMinutes: 30 }), NOW)).toBeNull();
 
     expect(
       parseBackup(

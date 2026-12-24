@@ -35,9 +35,11 @@ const reviewMoveLogEntrySchema = z.object({
   toDate: dateKey,
 });
 
+export const reviewMoveLogEntriesSchema = z.array(reviewMoveLogEntrySchema).max(200);
+
 const reviewMoveLogFileSchema = z.object({
   version: z.literal(1),
-  entries: z.array(reviewMoveLogEntrySchema).max(200),
+  entries: reviewMoveLogEntriesSchema,
 });
 
 /** Newest first, unique ids, capped at the last twenty moves. */
