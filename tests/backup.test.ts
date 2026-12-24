@@ -89,15 +89,27 @@ describe("backup version 2 with focus history and saved searches", () => {
   it("keeps a paused repeat and who paused it through saved storage and backups", () => {
     const items = createSeedItems(NOW).map((item, index) =>
       index === 0
-        ? { ...item, repeatCycle: "weekly" as const, repeatPaused: true, repeatPausedBy: "you" }
+        ? {
+            ...item,
+            repeatCycle: "weekly" as const,
+            repeatPaused: true,
+            repeatPausedBy: "you",
+            repeatPausedUntil: "2026-12-31",
+          }
         : item,
     );
     const backup = parseBackup(serializeBackup({ items, reset: emptyReset(NOW) }, NOW), NOW);
     expect(backup?.items[0].repeatPaused).toBe(true);
     expect(backup?.items[0].repeatPausedBy).toBe("you");
+    expect(backup?.items[0].repeatPausedUntil).toBe("2026-12-31");
     const persisted = parsePersisted(serializePersisted({ items, reset: emptyReset(NOW) }), NOW);
     expect(persisted?.items[0].repeatPaused).toBe(true);
     expect(persisted?.items[0].repeatPausedBy).toBe("you");
+    expect(persisted?.items[0].repeatPausedUntil).toBe("2026-12-31");
+    const badUntil = items.map((item, index) =>
+      index === 0 ? { ...item, repeatPaused: true, repeatPausedUntil: "2026-02-31" } : item,
+    );
+    expect(parsePersisted(serializePersisted({ items: badUntil, reset: emptyReset(NOW) }), NOW)).toBeNull();
   });
 
   it("rejects a version 2 file with malformed new sections or duplicate cards", () => {

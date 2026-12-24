@@ -36,6 +36,8 @@ export interface Item {
   repeatPaused?: boolean;
   /** Who paused the repeat, such as "you". */
   repeatPausedBy?: string | null;
+  /** Local date (yyyy-mm-dd) when a pause ends; the repeat resumes after this day. */
+  repeatPausedUntil?: string | null;
   quantity: number;
   status: ItemStatus;
   source: ItemSource;

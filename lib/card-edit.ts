@@ -1,6 +1,5 @@
 import { fromDateInputValue, normalizeDueTime, parseIso, startOfDay, toDateInputValue } from "./dates";
-import { nextRepeatDate, nextRepeatDates, skipNextRepeatDates } from "./repeat";
-import { LOCAL_REPEAT_ACTOR } from "./repeat-actions";
+import { LOCAL_REPEAT_ACTOR, nextRepeatDate, nextRepeatDates, skipNextRepeatDates } from "./repeat";
 import { isCategory, isRepeatCycle, type Category, type Item, type RepeatCycle } from "./types";
 
 export const MAX_EDIT_TITLE_LENGTH = 200;
@@ -275,8 +274,14 @@ export function applyCardEdit(item: Item, input: CardEditInput, now: Date = new 
   };
   if (repeatCycle === "none" || !repeatPaused) {
     delete updated.repeatPausedBy;
+    delete updated.repeatPausedUntil;
   } else {
     updated.repeatPausedBy = item.repeatPausedBy?.trim() || LOCAL_REPEAT_ACTOR;
+    if (item.repeatPaused && item.repeatPausedUntil && fromDateInputValue(item.repeatPausedUntil)) {
+      updated.repeatPausedUntil = item.repeatPausedUntil;
+    } else {
+      delete updated.repeatPausedUntil;
+    }
   }
   return { ok: true, item: updated, previous: item };
 }
@@ -303,6 +308,8 @@ export function undoCardEdit(current: Item, previous: Item): Item {
   else restored.repeatPaused = previous.repeatPaused;
   if (previous.repeatPausedBy === undefined) delete restored.repeatPausedBy;
   else restored.repeatPausedBy = previous.repeatPausedBy;
+  if (previous.repeatPausedUntil === undefined) delete restored.repeatPausedUntil;
+  else restored.repeatPausedUntil = previous.repeatPausedUntil;
   if (previous.dueTime === undefined) delete restored.dueTime;
   else restored.dueTime = normalizeDueTime(previous.dueTime);
   return restored;

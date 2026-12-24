@@ -9,10 +9,16 @@ import { SearchResultCard } from "@/components/search-view";
 import { ToastProvider } from "@/components/ui/toast";
 import { AgendaRow } from "@/components/week-view";
 import { formatShortDate, fromDateInputValue, toDateInputValue } from "../lib/dates";
-import { shouldSpawnRepeat } from "../lib/repeat";
+import { buildNextRepeatOccurrence, shouldSpawnRepeat } from "../lib/repeat";
 import {
   LOCAL_REPEAT_ACTOR,
+  REPEAT_QUICK_CYCLES,
+  applyPauseRepeatUntil,
   applyQuickRepeatAction,
+  applyQuickRepeatCycle,
+  isRepeatPaused,
+  previewPauseRepeatUntil,
+  previewQuickRepeatCycle,
   repeatNextDateKey,
   repeatPausedByLabel,
   repeatStatusLine,
@@ -200,6 +206,140 @@ describe("quick repeat controls", () => {
       expect(skippedWhilePaused.reason).toContain("Resume the repeat");
     });
   }
+
+  it("changes the repeat cycle from the quick menu and previews the next date before saving", () => {
+    const item = makeItem({ dueAt: date("2026-12-24"), dueTime: "17:00", repeatCycle: "weekly" });
+    const preview = previewQuickRepeatCycle(item, "monthly", NOW);
+    expect(preview.ok).toBe(true);
+    if (!preview.ok) throw new Error(preview.error);
+    expect(preview.changed).toBe(true);
+    expect(preview.cycle).toBe("monthly");
+    expect(preview.label).toBe("Every month");
+    expect(preview.nextDateKey).toBe("2027-01-24");
+    expect(preview.nextDateLabel).toBe(dateLabelFromKey("2027-01-24"));
+    expect(preview.item.dueAt).toBe(item.dueAt);
+    expect(preview.item.dueTime).toBe("17:00");
+
+    const result = applyQuickRepeatCycle(item, "monthly", NOW);
+    expect(result.changed).toBe(true);
+    expect(result.cycle).toBe("monthly");
+    expect(result.nextDateKey).toBe("2027-01-24");
+    expect(result.nextDateLabel).toBe(dateLabelFromKey("2027-01-24"));
+    expect(result.item.repeatCycle).toBe("monthly");
+    expect(result.item.dueAt).toBe(item.dueAt);
+    expect(result.item.dueTime).toBe("17:00");
+    expect(repeatNextDateKey(result.item, NOW)).toBe("2027-01-24");
+    expect(repeatStatusLine(result.item, NOW)).toBe(`Next date: ${dateLabelFromKey("2027-01-24")}`);
+
+    const overdue = makeItem({ dueAt: date("2026-12-15"), dueTime: "17:00", repeatCycle: "weekly" });
+    const overduePreview = previewQuickRepeatCycle(overdue, "monthly", NOW);
+    expect(overduePreview.ok).toBe(true);
+    if (!overduePreview.ok) throw new Error(overduePreview.error);
+    expect(toDateInputValue(new Date(overduePreview.item.dueAt ?? ""))).toBe("2027-01-15");
+    expect(overduePreview.nextDateKey).toBe("2027-02-15");
+    const overdueApplied = applyQuickRepeatCycle(overdue, "monthly", NOW);
+    expect(overdueApplied.changed).toBe(true);
+    expect(toDateInputValue(new Date(overdueApplied.item.dueAt ?? ""))).toBe("2027-01-15");
+
+    const same = applyQuickRepeatCycle(item, "weekly", NOW);
+    expect(same.changed).toBe(false);
+    expect(same.reason).toContain("already repeats");
+    const invalid = applyQuickRepeatCycle(item, "none", NOW);
+    expect(invalid.changed).toBe(false);
+    expect(invalid.reason).toContain("repeating cycle");
+    expect(REPEAT_QUICK_CYCLES).not.toContain("none");
+    expect(REPEAT_QUICK_CYCLES).toContain("daily");
+    expect(REPEAT_QUICK_CYCLES).toContain("yearly");
+  });
+
+  it("pauses a repeat until a chosen date and previews the next date before saving", () => {
+    const item = makeItem({ dueAt: date("2026-12-24"), dueTime: "17:00", repeatCycle: "weekly" });
+    const preview = previewPauseRepeatUntil(item, "2026-12-31", NOW);
+    expect(preview.ok).toBe(true);
+    if (!preview.ok) throw new Error(preview.error);
+    expect(preview.changed).toBe(true);
+    expect(preview.dateKey).toBe("2026-12-31");
+    expect(preview.nextDateKey).toBe("2027-01-07");
+    expect(preview.nextDateLabel).toBe(dateLabelFromKey("2027-01-07"));
+    expect(preview.item.repeatPaused).toBe(true);
+    expect(preview.item.repeatPausedUntil).toBe("2026-12-31");
+
+    const result = applyPauseRepeatUntil(item, "2026-12-31", NOW);
+    expect(result.changed).toBe(true);
+    expect(result.item.repeatPaused).toBe(true);
+    expect(result.item.repeatPausedBy).toBe(LOCAL_REPEAT_ACTOR);
+    expect(result.item.repeatPausedUntil).toBe("2026-12-31");
+    expect(result.item.dueAt).toBe(item.dueAt);
+    expect(result.item.dueTime).toBe("17:00");
+    expect(result.nextDateKey).toBe("2027-01-07");
+    expect(result.nextDateLabel).toBe(dateLabelFromKey("2027-01-07"));
+    expect(isRepeatPaused(result.item, NOW)).toBe(true);
+    expect(isRepeatPaused(result.item, new Date(2026, 11, 31, 23, 0, 0))).toBe(true);
+    expect(isRepeatPaused(result.item, new Date(2027, 0, 1, 0, 0, 0))).toBe(false);
+    expect(shouldSpawnRepeat(result.item)).toBe(true);
+    expect(repeatNextDateKey(result.item, NOW)).toBe("2027-01-07");
+    expect(repeatStatusLine(result.item, NOW)).toBe(
+      `Paused by you until ${dateLabelFromKey("2026-12-31")} · Next date: ${dateLabelFromKey("2027-01-07")}`,
+    );
+    expect(repeatStatusLine(result.item, new Date(2027, 0, 1, 9, 0, 0))).toBe(
+      `Next date: ${dateLabelFromKey("2027-01-07")}`,
+    );
+
+    const resumed = applyQuickRepeatAction(result.item, "resume", NOW);
+    expect(resumed.changed).toBe(true);
+    expect(resumed.item.repeatPaused).toBe(false);
+    expect(resumed.item.repeatPausedUntil).toBeUndefined();
+    expect(resumed.item.repeatPausedBy).toBeUndefined();
+
+    const past = previewPauseRepeatUntil(item, "2026-12-19", NOW);
+    expect(past.ok).toBe(false);
+    if (!past.ok) expect(past.error).toContain("later date");
+    const bad = previewPauseRepeatUntil(item, "2026-02-31", NOW);
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.error).toContain("valid date");
+    const again = previewPauseRepeatUntil(result.item, "2026-12-31", NOW);
+    expect(again.ok).toBe(true);
+    if (again.ok) expect(again.changed).toBe(false);
+    const againApplied = applyPauseRepeatUntil(result.item, "2026-12-31", NOW);
+    expect(againApplied.changed).toBe(false);
+    expect(againApplied.reason).toContain("already paused");
+  });
+
+  it("completes a paused-until card by spawning the previewed post-pause occurrence, unpaused", () => {
+    const item = makeItem({ dueAt: date("2026-12-24"), dueTime: "17:00", repeatCycle: "weekly" });
+    const paused = applyPauseRepeatUntil(item, "2026-12-31", NOW).item;
+    const previewKey = repeatNextDateKey(paused, NOW);
+    expect(previewKey).toBe("2027-01-07");
+
+    const spawned = buildNextRepeatOccurrence(paused, NOW, "spawned-card");
+    expect(spawned).not.toBeNull();
+    expect(spawned?.id).toBe("spawned-card");
+    expect(spawned?.status).toBe("open");
+    expect(toDateInputValue(new Date(spawned?.dueAt ?? ""))).toBe(previewKey);
+    expect(spawned?.dueTime).toBe("17:00");
+    expect(spawned?.repeatCycle).toBe("weekly");
+    expect(spawned?.repeatPaused).toBe(false);
+    expect(spawned?.repeatPausedBy).toBeUndefined();
+    expect(spawned?.repeatPausedUntil).toBeUndefined();
+    expect(spawned?.completedAt).toBeNull();
+
+    const afterPause = buildNextRepeatOccurrence(paused, new Date(2027, 0, 1, 9, 0, 0), "after-card");
+    expect(toDateInputValue(new Date(afterPause?.dueAt ?? ""))).toBe("2027-01-07");
+    expect(afterPause?.repeatPaused).toBe(false);
+
+    const plainPause = applyQuickRepeatAction(item, "pause", NOW).item;
+    expect(shouldSpawnRepeat(plainPause)).toBe(false);
+    expect(buildNextRepeatOccurrence(plainPause, NOW, "plain-card")).toBeNull();
+    expect(buildNextRepeatOccurrence(makeItem({ repeatCycle: "none" }), NOW, "none-card")).toBeNull();
+  });
+
+  it("shows a paused-until date and next date on a card surface", () => {
+    const item = makeItem({ id: "until-card", title: "Paused until card", dueAt: date("2026-12-24"), repeatCycle: "weekly" });
+    const paused = applyPauseRepeatUntil(item, "2026-12-31", NOW).item;
+    const markup = surfaceMarkup("Today", paused);
+    expect(markup).toContain("Paused by you until Dec 31");
+    expect(markup).toContain("Next date: Jan 7");
+  });
 
   it("does nothing for a card that does not repeat", () => {
     const item = makeItem({ repeatCycle: "none", repeatPaused: true });

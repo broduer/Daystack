@@ -2,20 +2,36 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { Repeat2 } from "lucide-react";
+import { ChevronLeft, Repeat2 } from "lucide-react";
 import { useApp } from "@/components/app-provider";
 import { useToast } from "@/components/ui/toast";
-import { repeatPausedByLabel, repeatStatusLine, type QuickRepeatAction } from "@/lib/repeat-actions";
-import type { Item } from "@/lib/types";
+import { Button } from "@/components/ui/button";
+import { formatShortDate, fromDateInputValue, toDateInputValue } from "@/lib/dates";
+import {
+  REPEAT_QUICK_CYCLES,
+  isRepeatPaused,
+  previewPauseRepeatUntil,
+  previewQuickRepeatCycle,
+  repeatPausedByLabel,
+  repeatStatusLine,
+  type QuickRepeatAction,
+} from "@/lib/repeat-actions";
+import { REPEAT_LABELS, type Item, type RepeatCycle } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const MENU_WIDTH = 208;
+const MENU_WIDTH = 296;
+const MENU_ESTIMATE_HEIGHT = 410;
 
 interface MenuPosition {
   left: number;
+  width: number;
+  maxHeight: number;
   top?: number;
   bottom?: number;
 }
+
+type MenuView = "main" | "cycle" | "pause";
+type FocusRequest = "first" | "cycle" | "pause";
 
 /** Small repeat menu shared by Today, Week, and Search cards. */
 export function RepeatQuickMenu({
@@ -27,28 +43,70 @@ export function RepeatQuickMenu({
   now: Date;
   className?: string;
 }) {
-  const { quickRepeatAction } = useApp();
+  const { quickRepeatAction, changeQuickRepeatCycle, pauseQuickRepeatUntil } = useApp();
   const { toast } = useToast();
   const [open, setOpen] = React.useState(false);
+  const [view, setView] = React.useState<MenuView>("main");
+  const [focusRequest, setFocusRequest] = React.useState<FocusRequest>("first");
   const [position, setPosition] = React.useState<MenuPosition | null>(null);
+  const [draftCycle, setDraftCycle] = React.useState<RepeatCycle>(item.repeatCycle);
+  const [draftPauseUntil, setDraftPauseUntil] = React.useState("");
   const buttonRef = React.useRef<HTMLButtonElement>(null);
+  const popoverRef = React.useRef<HTMLDivElement>(null);
   const menuRef = React.useRef<HTMLDivElement>(null);
+  const cycleMenuItemRef = React.useRef<HTMLButtonElement>(null);
+  const pauseMenuItemRef = React.useRef<HTMLButtonElement>(null);
+  const cycleSelectRef = React.useRef<HTMLSelectElement>(null);
+  const pauseInputRef = React.useRef<HTMLInputElement>(null);
   const menuId = `repeat-menu-${React.useId().replace(/:/g, "")}`;
+  const previewId = `${menuId}-preview`;
   const repeating = item.repeatCycle !== "none";
+  const paused = isRepeatPaused(item, now);
+  const todayKey = toDateInputValue(now);
+
+  const cyclePreview = React.useMemo(
+    () => previewQuickRepeatCycle(item, draftCycle, now),
+    [item, draftCycle, now],
+  );
+  const pausePreview = React.useMemo(
+    () => previewPauseRepeatUntil(item, draftPauseUntil, now),
+    [item, draftPauseUntil, now],
+  );
+  const pauseUntilLabel =
+    item.repeatPausedUntil && fromDateInputValue(item.repeatPausedUntil)
+      ? formatShortDate(fromDateInputValue(item.repeatPausedUntil)!)
+      : null;
 
   const placeMenu = React.useCallback(() => {
     const rect = buttonRef.current?.getBoundingClientRect();
     if (!rect) return;
     const viewportWidth = window.innerWidth;
     const viewportHeight = window.innerHeight;
-    const left = Math.max(8, Math.min(viewportWidth - MENU_WIDTH - 8, rect.right - MENU_WIDTH));
-    const openUp =
-      viewportHeight - rect.bottom < 190 && rect.top > 190 && rect.top <= viewportHeight;
-    const top = Math.max(8, Math.min(viewportHeight - 190, rect.bottom + 6));
-    setPosition(openUp ? { left, bottom: viewportHeight - rect.top + 6 } : { left, top });
+    const width = Math.max(240, Math.min(MENU_WIDTH, viewportWidth - 16));
+    const left = Math.max(8, Math.min(viewportWidth - width - 8, rect.right - width));
+    const spaceBelow = viewportHeight - rect.bottom - 14;
+    const spaceAbove = rect.top - 14;
+    const openUp = spaceBelow < MENU_ESTIMATE_HEIGHT && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(220, openUp ? spaceAbove : spaceBelow);
+    setPosition(
+      openUp
+        ? { left, width, maxHeight, bottom: viewportHeight - rect.top + 6 }
+        : { left, width, maxHeight, top: Math.max(8, rect.bottom + 6) },
+    );
+  }, []);
+
+  const closeMenu = React.useCallback((restoreFocus: boolean) => {
+    setOpen(false);
+    setView("main");
+    setFocusRequest("first");
+    if (restoreFocus) buttonRef.current?.focus();
   }, []);
 
   const openMenu = () => {
+    setDraftCycle(item.repeatCycle);
+    setDraftPauseUntil(item.repeatPaused && item.repeatPausedUntil ? item.repeatPausedUntil : "");
+    setView("main");
+    setFocusRequest("first");
     placeMenu();
     setOpen(true);
   };
@@ -57,16 +115,21 @@ export function RepeatQuickMenu({
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
-      if (target && (buttonRef.current?.contains(target) || menuRef.current?.contains(target))) return;
-      setOpen(false);
+      if (target && (buttonRef.current?.contains(target) || popoverRef.current?.contains(target))) return;
+      closeMenu(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
-      setOpen(false);
-      buttonRef.current?.focus();
+      closeMenu(true);
     };
-    const onViewportChange = () => setOpen(false);
+    const onViewportChange = (event?: Event) => {
+      if (event?.type === "scroll") {
+        const target = event.target as Node | null;
+        if (target && popoverRef.current?.contains(target)) return;
+      }
+      closeMenu(false);
+    };
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("resize", onViewportChange);
@@ -77,22 +140,33 @@ export function RepeatQuickMenu({
       window.removeEventListener("resize", onViewportChange);
       window.removeEventListener("scroll", onViewportChange, true);
     };
-  }, [open]);
+  }, [open, closeMenu]);
 
   React.useEffect(() => {
     if (!open) return;
-    const firstEnabled = menuRef.current?.querySelector<HTMLButtonElement>("button:not([disabled])");
-    firstEnabled?.focus();
-  }, [open]);
+    if (view === "cycle") {
+      cycleSelectRef.current?.focus();
+      return;
+    }
+    if (view === "pause") {
+      pauseInputRef.current?.focus();
+      return;
+    }
+    if (focusRequest === "cycle") {
+      cycleMenuItemRef.current?.focus();
+      return;
+    }
+    if (focusRequest === "pause") {
+      pauseMenuItemRef.current?.focus();
+      return;
+    }
+    menuRef.current?.querySelector<HTMLButtonElement>('button[role="menuitem"]:not([disabled])')?.focus();
+  }, [open, view, focusRequest]);
 
   if (!repeating) return null;
 
-  const paused = Boolean(item.repeatPaused);
-
   const handleAction = (action: QuickRepeatAction) => {
     const result = quickRepeatAction(item.id, action);
-    setOpen(false);
-    buttonRef.current?.focus();
     if (!result || !result.changed) {
       toast({
         title: "Could not change repeat",
@@ -101,6 +175,7 @@ export function RepeatQuickMenu({
       });
       return;
     }
+    closeMenu(true);
     const line = repeatStatusLine(result.item, now);
     const copy: Record<QuickRepeatAction, { title: string; description: string }> = {
       pause: {
@@ -119,6 +194,67 @@ export function RepeatQuickMenu({
     toast({ ...copy[action], description: line ?? copy[action].description, tone: "success" });
   };
 
+  const handleSaveCycle = () => {
+    if (!cyclePreview.ok || !cyclePreview.changed) return;
+    const result = changeQuickRepeatCycle(item.id, cyclePreview.cycle);
+    if (!result) {
+      toast({
+        title: "Could not change repeat",
+        description: "The card may have changed. Try again.",
+        tone: "danger",
+      });
+      return;
+    }
+    if (!result.changed) {
+      toast({
+        title: "Could not change repeat",
+        description: result.reason ?? "Pick a different repeat cycle.",
+        tone: "danger",
+      });
+      return;
+    }
+    closeMenu(true);
+    toast({
+      title: "Repeat cycle changed",
+      description: `“${item.title}” now repeats ${REPEAT_LABELS[result.cycle].toLowerCase()}. Next date: ${result.nextDateLabel}.`,
+      tone: "success",
+    });
+  };
+
+  const handleSavePauseUntil = () => {
+    if (!pausePreview.ok || !pausePreview.changed) return;
+    const result = pauseQuickRepeatUntil(item.id, pausePreview.dateKey);
+    if (!result) {
+      toast({
+        title: "Could not pause repeat",
+        description: "The card may have changed. Try again.",
+        tone: "danger",
+      });
+      return;
+    }
+    if (!result.changed) {
+      toast({
+        title: "Could not pause repeat",
+        description: result.reason ?? "Pick a different date.",
+        tone: "danger",
+      });
+      return;
+    }
+    const untilDate = fromDateInputValue(result.dateKey);
+    const untilLabel = untilDate ? formatShortDate(untilDate) : result.dateKey;
+    closeMenu(true);
+    toast({
+      title: `Repeat paused until ${untilLabel}`,
+      description: `“${item.title}” resumes after ${untilLabel}. Next date: ${result.nextDateLabel}.`,
+      tone: "success",
+    });
+  };
+
+  const backToMain = (target: "cycle" | "pause") => {
+    setFocusRequest(target);
+    setView("main");
+  };
+
   const moveFocus = (direction: 1 | -1 | "first" | "last") => {
     const items = Array.from(
       menuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not([disabled])') ?? [],
@@ -134,17 +270,9 @@ export function RepeatQuickMenu({
   };
 
   const handleMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      setOpen(false);
-      buttonRef.current?.focus();
-      return;
-    }
     if (event.key === "Tab") {
       event.preventDefault();
-      setOpen(false);
-      buttonRef.current?.focus();
+      closeMenu(true);
       return;
     }
     const directions: Record<string, 1 | -1 | "first" | "last"> = {
@@ -159,14 +287,18 @@ export function RepeatQuickMenu({
     moveFocus(direction);
   };
 
-  const handleMenuBlur = (event: React.FocusEvent<HTMLDivElement>) => {
+  const handlePopoverBlur = (event: React.FocusEvent<HTMLDivElement>) => {
     const next = event.relatedTarget as Node | null;
-    if (next && (menuRef.current?.contains(next) || buttonRef.current?.contains(next))) return;
-    setOpen(false);
+    if (!next) return;
+    if (popoverRef.current?.contains(next) || buttonRef.current?.contains(next)) return;
+    closeMenu(false);
   };
 
   const itemClass =
-    "flex h-11 w-full items-center rounded-xl px-2.5 text-left text-xs font-semibold text-ink transition hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40";
+    "flex h-11 w-full items-center justify-between gap-2 rounded-xl px-2.5 text-left text-xs font-semibold text-ink transition hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40";
+  const fieldClass =
+    "h-11 w-full rounded-xl border border-line bg-canvas/60 px-3 text-sm text-ink outline-none transition focus:border-accent/50 focus:ring-2 focus:ring-accent/15";
+  const previewClass = "min-h-9 rounded-xl border border-line/70 bg-canvas/40 px-3 py-2 text-[11px] font-semibold leading-relaxed";
 
   return (
     <>
@@ -174,7 +306,7 @@ export function RepeatQuickMenu({
         ref={buttonRef}
         type="button"
         onClick={() => {
-          if (open) setOpen(false);
+          if (open) closeMenu(false);
           else openMenu();
         }}
         aria-haspopup="menu"
@@ -193,52 +325,234 @@ export function RepeatQuickMenu({
       {open && position
         ? createPortal(
             <div
-              ref={menuRef}
+              ref={popoverRef}
               id={menuId}
-              role="menu"
-              aria-label={`Repeat options for ${item.title}`}
-              onKeyDown={handleMenuKeyDown}
-              onBlur={handleMenuBlur}
               style={{
                 position: "fixed",
                 left: position.left,
-                width: MENU_WIDTH,
+                width: position.width,
+                maxHeight: position.maxHeight,
                 zIndex: 90,
                 ...(position.top !== undefined ? { top: position.top } : { bottom: position.bottom }),
               }}
-              className="rounded-2xl border border-line-strong bg-surface p-1.5 shadow-[0_24px_70px_-16px_rgba(0,0,0,0.9)]"
+              onBlur={handlePopoverBlur}
+              className="overflow-y-auto overscroll-contain rounded-2xl border border-line-strong bg-surface p-1.5 shadow-[0_24px_70px_-16px_rgba(0,0,0,0.9)]"
             >
-              <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-faint">
-                Repeat
-              </p>
-              <button
-                type="button"
-                role="menuitem"
-                disabled={paused}
-                onClick={() => handleAction("pause")}
-                className={itemClass}
-              >
-                Pause repeat
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                disabled={!paused}
-                onClick={() => handleAction("resume")}
-                className={itemClass}
-              >
-                Resume repeat
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                disabled={paused}
-                onClick={() => handleAction("skip")}
-                title={paused ? "Resume the repeat before skipping" : undefined}
-                className={itemClass}
-              >
-                Skip next
-              </button>
+              {view === "main" ? (
+                <div
+                  ref={menuRef}
+                  role="menu"
+                  aria-label={`Repeat options for ${item.title}`}
+                  onKeyDown={handleMenuKeyDown}
+                >
+                  <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-faint">
+                    Repeat · {REPEAT_LABELS[item.repeatCycle]}
+                  </p>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={paused}
+                    onClick={() => handleAction("pause")}
+                    className={itemClass}
+                  >
+                    Pause repeat
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={!paused}
+                    onClick={() => handleAction("resume")}
+                    className={itemClass}
+                  >
+                    Resume repeat
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={paused}
+                    onClick={() => handleAction("skip")}
+                    title={paused ? "Resume the repeat before skipping" : undefined}
+                    className={itemClass}
+                  >
+                    Skip next
+                  </button>
+                  <div role="separator" className="my-1 border-t border-line/70" />
+                  <button
+                    ref={cycleMenuItemRef}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setDraftCycle(item.repeatCycle);
+                      setFocusRequest("cycle");
+                      setView("cycle");
+                    }}
+                    className={itemClass}
+                  >
+                    <span>Change repeat cycle</span>
+                    <span className="text-[10px] font-semibold text-faint" aria-hidden="true">
+                      {REPEAT_LABELS[item.repeatCycle]}
+                    </span>
+                  </button>
+                  <button
+                    ref={pauseMenuItemRef}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setDraftPauseUntil(
+                        item.repeatPaused && item.repeatPausedUntil ? item.repeatPausedUntil : "",
+                      );
+                      setFocusRequest("pause");
+                      setView("pause");
+                    }}
+                    className={itemClass}
+                  >
+                    <span>Pause until date</span>
+                    {pauseUntilLabel ? (
+                      <span className="text-[10px] font-semibold text-faint" aria-hidden="true">
+                        {pauseUntilLabel}
+                      </span>
+                    ) : null}
+                  </button>
+                </div>
+              ) : view === "cycle" ? (
+                <div role="group" aria-label="Change repeat cycle" className="space-y-2.5 p-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => backToMain("cycle")}
+                      className="inline-flex h-9 items-center gap-1 rounded-full px-2 text-[11px] font-bold text-muted transition hover:bg-white/[0.06] hover:text-ink"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" strokeWidth={2} />
+                      Back
+                    </button>
+                    <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-faint">
+                      Repeat cycle
+                    </p>
+                  </div>
+                  <label htmlFor={`${menuId}-cycle`} className="block text-xs font-bold text-ink">
+                    How often should it repeat?
+                  </label>
+                  <select
+                    ref={cycleSelectRef}
+                    id={`${menuId}-cycle`}
+                    value={draftCycle}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      if (REPEAT_QUICK_CYCLES.includes(next as (typeof REPEAT_QUICK_CYCLES)[number])) {
+                        setDraftCycle(next as RepeatCycle);
+                      }
+                    }}
+                    className={fieldClass}
+                  >
+                    {REPEAT_QUICK_CYCLES.map((cycle) => (
+                      <option key={cycle} value={cycle}>
+                        {REPEAT_LABELS[cycle]}
+                      </option>
+                    ))}
+                  </select>
+                  <p
+                    id={previewId}
+                    data-repeat-preview="cycle"
+                    aria-live="polite"
+                    className={cn(
+                      previewClass,
+                      cyclePreview.ok ? "text-muted" : "border-danger/30 bg-danger/[0.06] text-danger",
+                    )}
+                  >
+                    {cyclePreview.ok
+                      ? cyclePreview.changed
+                        ? `Next date: ${cyclePreview.nextDateLabel}`
+                        : `Next date: ${cyclePreview.nextDateLabel} · Choose another cycle to save.`
+                      : cyclePreview.error}
+                  </p>
+                  <div className="flex items-center justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => backToMain("cycle")}
+                      className="h-11 px-3.5 text-xs"
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      disabled={!cyclePreview.ok || !cyclePreview.changed}
+                      onClick={handleSaveCycle}
+                      className="h-11 px-4 text-xs"
+                    >
+                      Save cycle
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div role="group" aria-label="Pause repeat until" className="space-y-2.5 p-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => backToMain("pause")}
+                      className="inline-flex h-9 items-center gap-1 rounded-full px-2 text-[11px] font-bold text-muted transition hover:bg-white/[0.06] hover:text-ink"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" strokeWidth={2} />
+                      Back
+                    </button>
+                    <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-faint">
+                      Pause until
+                    </p>
+                  </div>
+                  <label htmlFor={`${menuId}-until`} className="block text-xs font-bold text-ink">
+                    Pause until which date?
+                  </label>
+                  <input
+                    ref={pauseInputRef}
+                    id={`${menuId}-until`}
+                    type="date"
+                    min={todayKey}
+                    value={draftPauseUntil}
+                    onChange={(event) => setDraftPauseUntil(event.target.value)}
+                    aria-describedby={previewId}
+                    className={fieldClass}
+                  />
+                  <p
+                    id={previewId}
+                    data-repeat-preview="pause"
+                    aria-live="polite"
+                    className={cn(
+                      previewClass,
+                      pausePreview.ok ? "text-muted" : "border-danger/30 bg-danger/[0.06] text-danger",
+                    )}
+                  >
+                    {pausePreview.ok
+                      ? `Paused until ${formatShortDate(fromDateInputValue(pausePreview.dateKey)!)} · Next date: ${pausePreview.nextDateLabel}`
+                      : draftPauseUntil.trim() === ""
+                        ? "Pick a date to see the next repeat date. The repeat resumes after that day."
+                        : pausePreview.error}
+                  </p>
+                  <div className="flex items-center justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => backToMain("pause")}
+                      className="h-11 px-3.5 text-xs"
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      disabled={!pausePreview.ok || !pausePreview.changed}
+                      onClick={handleSavePauseUntil}
+                      className="h-11 px-4 text-xs"
+                    >
+                      Pause until
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>,
             document.body,
           )
@@ -264,7 +578,7 @@ export function RepeatSummaryLine({
       data-repeat-summary
       className={cn(
         "text-[11px] font-semibold leading-relaxed",
-        item.repeatPaused ? "text-warn" : "text-muted",
+        isRepeatPaused(item, now) ? "text-warn" : "text-muted",
         className,
       )}
     >

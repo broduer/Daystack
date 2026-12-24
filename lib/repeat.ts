@@ -1,6 +1,9 @@
 import type { Item, RepeatCycle } from "./types";
 import { addDays, addMonths, endOfDay, fromDateInputValue, parseIso, toDateInputValue } from "./dates";
 
+/** Local-only app, so quick repeat actions are attributed to the device user. */
+export const LOCAL_REPEAT_ACTOR = "you";
+
 export function addRepeatCycle(date: Date, cycle: RepeatCycle): Date {
   switch (cycle) {
     case "daily":
@@ -68,9 +71,61 @@ export function nextRepeatDates(
   return { dueAt, expiresAt };
 }
 
-/** True when completing the card should create its next repeat. */
-export function shouldSpawnRepeat(item: Pick<Item, "repeatCycle" | "repeatPaused">): boolean {
-  return item.repeatCycle !== "none" && item.repeatPaused !== true;
+/** The end-of-day date a paused-until repeat waits for, or null for a plain pause. */
+export function repeatPauseUntilDate(
+  item: Pick<Item, "repeatCycle" | "repeatPaused" | "repeatPausedUntil">,
+): Date | null {
+  if (item.repeatCycle === "none" || !item.repeatPaused || !item.repeatPausedUntil) return null;
+  return fromDateInputValue(item.repeatPausedUntil);
+}
+
+/** Anchor for next repeat dates: the pause end while paused, otherwise now. */
+export function repeatScheduleAnchor(
+  item: Pick<Item, "repeatCycle" | "repeatPaused" | "repeatPausedUntil">,
+  now: Date,
+): Date {
+  const until = repeatPauseUntilDate(item);
+  return until && until.getTime() > now.getTime() ? until : now;
+}
+
+/**
+ * True when completing the card should create its next repeat. A plain pause
+ * stops the series; a pause-until date still schedules the next occurrence
+ * after the pause ends.
+ */
+export function shouldSpawnRepeat(
+  item: Pick<Item, "repeatCycle" | "repeatPaused" | "repeatPausedUntil">,
+): boolean {
+  if (item.repeatCycle === "none") return false;
+  if (item.repeatPaused !== true) return true;
+  return repeatPauseUntilDate(item) !== null;
+}
+
+/**
+ * Builds the next occurrence for a completed repeating card. Active repeats
+ * anchor from now; a paused-until repeat anchors at the end of its pause so
+ * the new card lands on the previewed date and starts unpaused. Plain pauses
+ * and non-repeating cards return null.
+ */
+export function buildNextRepeatOccurrence(item: Item, now: Date, id: string): Item | null {
+  if (!shouldSpawnRepeat(item)) return null;
+  const dates = nextRepeatDates(item, repeatScheduleAnchor(item, now));
+  if (!dates) return null;
+  const next: Item = {
+    ...item,
+    id,
+    status: "open",
+    createdAt: now.toISOString(),
+    completedAt: null,
+    snoozedUntil: null,
+    firstStepOf: null,
+    repeatPaused: false,
+    dueAt: dates.dueAt,
+    expiresAt: dates.expiresAt,
+  };
+  delete next.repeatPausedBy;
+  delete next.repeatPausedUntil;
+  return next;
 }
 
 export interface SkippedRepeatDates {

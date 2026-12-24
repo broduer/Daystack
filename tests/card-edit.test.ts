@@ -462,6 +462,31 @@ describe("saved card edits", () => {
     expect(skippedUndone.repeatPaused).toBeUndefined();
   });
 
+  it("keeps a paused-until date on other edits and clears it on resume or undo", () => {
+    const item = makeItem({
+      repeatCycle: "weekly",
+      dueAt: fromDateInputValue("2026-12-24")?.toISOString() ?? null,
+      repeatPaused: true,
+      repeatPausedBy: "you",
+      repeatPausedUntil: "2026-12-31",
+    });
+    const renamed = expectEdited(applyCardEdit(item, inputFor(item, { title: "Renamed" }), NOW));
+    expect(renamed.item.repeatPaused).toBe(true);
+    expect(renamed.item.repeatPausedUntil).toBe("2026-12-31");
+    const resumed = expectEdited(applyCardEdit(renamed.item, inputFor(renamed.item, { repeatPaused: false }), NOW));
+    expect(resumed.item.repeatPaused).toBe(false);
+    expect(resumed.item.repeatPausedUntil).toBeUndefined();
+    const restored = undoCardEdit(resumed.item, resumed.previous);
+    expect(restored.repeatPaused).toBe(true);
+    expect(restored.repeatPausedUntil).toBe("2026-12-31");
+    const turnedOff = expectEdited(
+      applyCardEdit(renamed.item, inputFor(renamed.item, { repeatCycle: "none" }), NOW),
+    );
+    expect(turnedOff.item.repeatPausedUntil).toBeUndefined();
+    const undone = undoCardEdit(renamed.item, renamed.previous);
+    expect(undone.repeatPausedUntil).toBe("2026-12-31");
+  });
+
   it("keeps completion, snooze, and quantity changes made after an edit when undoing", () => {
     const original = makeItem({ quantity: 1, snoozedUntil: null });
     const first = expectEdited(applyCardEdit(original, inputFor(original, { title: "Edited title" })));

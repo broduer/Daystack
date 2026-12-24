@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import type { Item, ItemDraft, ItemSource } from "@/lib/types";
+import type { Item, ItemDraft, ItemSource, RepeatCycle } from "@/lib/types";
 import {
   STORAGE_KEY,
   emptyReset,
@@ -13,7 +13,7 @@ import {
   type ResetState,
 } from "@/lib/storage";
 import { addDays, endOfDay, parseIso, startOfDay, weekKey } from "@/lib/dates";
-import { nextRepeatDate, nextRepeatDates, shouldSpawnRepeat } from "@/lib/repeat";
+import { buildNextRepeatOccurrence, nextRepeatDate } from "@/lib/repeat";
 import { normalizeDrafts } from "@/lib/parser";
 import { createSeedItems } from "@/lib/seed";
 import { notifyConnectorEvent } from "@/lib/connectors";
@@ -33,8 +33,13 @@ import {
   type ReviewDateSnapshot,
 } from "@/lib/week-review";
 import {
+  applyPauseRepeatUntil,
   applyQuickRepeatAction,
+  applyQuickRepeatCycle,
+  clearExpiredRepeatPause,
   type QuickRepeatAction,
+  type QuickRepeatCycleResult,
+  type QuickRepeatPauseResult,
   type QuickRepeatResult,
 } from "@/lib/repeat-actions";
 import {
@@ -73,6 +78,8 @@ interface AppContextValue {
   updateItem: (id: string, input: CardEditInput) => CardEditOutcome | null;
   restoreItem: (previous: Item) => void;
   quickRepeatAction: (id: string, action: QuickRepeatAction) => QuickRepeatResult | null;
+  changeQuickRepeatCycle: (id: string, cycle: RepeatCycle) => QuickRepeatCycleResult | null;
+  pauseQuickRepeatUntil: (id: string, dateKey: string) => QuickRepeatPauseResult | null;
   moveReviewToToday: (ids: string[]) => ReviewDateSnapshot[];
   rescheduleReview: (ids: string[], dateKey: string) => ReviewDateSnapshot[] | null;
   undoReviewMoves: (snapshots: ReviewDateSnapshot[]) => void;
@@ -133,21 +140,7 @@ function buildItemFromDraft(draft: ItemDraft, source: ItemSource, createdAt: str
 }
 
 function createNextOccurrence(item: Item, now: Date): Item | null {
-  if (!shouldSpawnRepeat(item)) return null;
-  const dates = nextRepeatDates(item, now);
-  if (!dates) return null;
-
-  return {
-    ...item,
-    id: uid(),
-    status: "open",
-    createdAt: now.toISOString(),
-    completedAt: null,
-    snoozedUntil: null,
-    firstStepOf: null,
-    dueAt: dates.dueAt,
-    expiresAt: dates.expiresAt,
-  };
+  return buildNextRepeatOccurrence(item, now, uid());
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
@@ -232,11 +225,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const current = stateRef.current;
       let changed = false;
       const items = current.items.map((item) => {
-        if (item.status !== "snoozed") return item;
-        const until = parseIso(item.snoozedUntil);
-        if (!until || until.getTime() <= now.getTime()) {
+        if (item.status === "snoozed") {
+          const until = parseIso(item.snoozedUntil);
+          if (!until || until.getTime() <= now.getTime()) {
+            changed = true;
+            return { ...item, status: "open" as const, snoozedUntil: null };
+          }
+          return item;
+        }
+        const resumed = clearExpiredRepeatPause(item, now);
+        if (resumed !== item) {
           changed = true;
-          return { ...item, status: "open" as const, snoozedUntil: null };
+          return resumed;
         }
         return item;
       });
@@ -447,6 +447,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [commit],
   );
 
+  const changeQuickRepeatCycle = React.useCallback(
+    (id: string, cycle: RepeatCycle): QuickRepeatCycleResult | null => {
+      const current = stateRef.current;
+      const target = current.items.find((item) => item.id === id);
+      if (!target) return null;
+      const result = applyQuickRepeatCycle(target, cycle, new Date());
+      if (!result.changed) return result;
+      const items = current.items.map((item) => (item.id === id ? result.item : item));
+      commit({ ...current, items });
+      return result;
+    },
+    [commit],
+  );
+
+  const pauseQuickRepeatUntil = React.useCallback(
+    (id: string, dateKey: string): QuickRepeatPauseResult | null => {
+      const current = stateRef.current;
+      const target = current.items.find((item) => item.id === id);
+      if (!target) return null;
+      const result = applyPauseRepeatUntil(target, dateKey, new Date());
+      if (!result.changed) return result;
+      const items = current.items.map((item) => (item.id === id ? result.item : item));
+      commit({ ...current, items });
+      return result;
+    },
+    [commit],
+  );
+
   const appendReviewLog = React.useCallback(
     (beforeItems: Item[], afterItems: Item[], snapshots: ReviewDateSnapshot[], now: Date) => {
       const entries = buildReviewMoveLogEntries(beforeItems, afterItems, snapshots, now.toISOString(), () => uid());
@@ -597,6 +625,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateItem,
       restoreItem,
       quickRepeatAction,
+      changeQuickRepeatCycle,
+      pauseQuickRepeatUntil,
       moveReviewToToday,
       rescheduleReview,
       undoReviewMoves,
@@ -624,6 +654,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateItem,
       restoreItem,
       quickRepeatAction,
+      changeQuickRepeatCycle,
+      pauseQuickRepeatUntil,
       moveReviewToToday,
       rescheduleReview,
       undoReviewMoves,

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CATEGORIES, ITEM_SOURCES, ITEM_STATUSES, REPEAT_CYCLES, type Item } from "./types";
-import { normalizeDueTime, weekKey } from "./dates";
+import { fromDateInputValue, normalizeDueTime, weekKey } from "./dates";
 import { focusLogEntrySchema, parseFocusLog, type FocusLogEntry } from "./focus-log";
 import { parseSavedSearches, savedSearchSchema, type SavedSearch } from "./saved-searches";
 
@@ -11,6 +11,10 @@ export const BACKUP_MAX_BYTES = 5_000_000;
 
 const isoString = z.string().refine((value) => !Number.isNaN(new Date(value).getTime()), {
   message: "Invalid date",
+});
+
+const localDateKey = z.string().refine((value) => fromDateInputValue(value) !== null, {
+  message: "Invalid date key",
 });
 
 const itemSchema = z.object({
@@ -31,6 +35,7 @@ const itemSchema = z.object({
   repeatCycle: z.enum(REPEAT_CYCLES),
   repeatPaused: z.boolean().optional(),
   repeatPausedBy: z.string().max(80).nullable().optional(),
+  repeatPausedUntil: localDateKey.nullable().optional(),
   quantity: z.number().finite(),
   status: z.enum(ITEM_STATUSES),
   source: z.enum(ITEM_SOURCES),
