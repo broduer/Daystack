@@ -17,6 +17,7 @@ import {
 import { PageHeader } from "@/components/page-header";
 import { ItemCard } from "@/components/item-card";
 import { CategoryIcon } from "@/components/category-icon";
+import { FocusPlanner } from "@/components/focus-planner";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { useApp } from "@/components/app-provider";
@@ -52,6 +53,7 @@ export function TodayView() {
   );
 
   const stackCount = stack.now.length + stack.today.length + stack.week.length;
+  const hasActive = stackCount > 0 || stack.later.length > 0;
 
   const handleDemo = () => {
     const count = loadDemo();
@@ -107,6 +109,8 @@ export function TodayView() {
               label="due this month"
             />
           </div>
+
+          {hasActive ? <FocusPlanner items={items} now={now} /> : null}
 
           {stackCount === 0 ? (
             <div className="mt-8 animate-rise rounded-3xl border border-line bg-surface/80 p-6 text-center shadow-card sm:p-8">
