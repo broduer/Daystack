@@ -4,10 +4,20 @@ import {
   focusClearUndoStore,
 } from "../lib/focus-clear-undo";
 import {
+  cardCompleteUndoStore,
+  cardEditUndoStore,
+  cardSplitUndoStore,
+  createCardCompleteUndoRecord,
+  createCardEditUndoRecord,
+  createCardSplitUndoRecord,
   createDeletedItemUndoRecord,
+  createPantryAddUndoRecord,
+  createRepeatUndoRecord,
   createRestockUndoRecord,
   createShoppingRowUndoRecord,
   deletedItemUndoStore,
+  pantryAddUndoStore,
+  repeatUndoStore,
   restockUndoStore,
   shoppingRowUndoStore,
   type ShoppingRowUndoKind,
@@ -213,6 +223,87 @@ function seedAll(storage: ReturnType<typeof fakeStorage>) {
       NOW,
     ),
   );
+  cardEditUndoStore.persist(
+    storage,
+    createCardEditUndoRecord(
+      {
+        itemId: "milk",
+        previous: item(),
+        after: { ...item(), title: "Oat milk" },
+        historyEntryIds: [],
+      },
+      "Oat milk",
+      NOW,
+    ),
+  );
+  repeatUndoStore.persist(
+    storage,
+    createRepeatUndoRecord(
+      {
+        kind: "pause",
+        previous: { ...item(), repeatCycle: "weekly" },
+        after: {
+          ...item(),
+          repeatCycle: "weekly",
+          repeatPaused: true,
+          repeatPausedBy: "you",
+        },
+        historyEntryIds: [],
+      },
+      "Milk",
+      NOW,
+    ),
+  );
+  const completed = { ...item(), status: "done" as const, completedAt: NOW.toISOString() };
+  cardCompleteUndoStore.persist(
+    storage,
+    createCardCompleteUndoRecord(
+      {
+        completedItem: completed,
+        spawnedItem: null,
+        historyEntryId: null,
+        spawnedHistoryEntryId: null,
+      },
+      NOW,
+    ),
+  );
+  cardSplitUndoStore.persist(
+    storage,
+    createCardSplitUndoRecord(
+      {
+        originalId: "milk",
+        firstStepId: "first-1",
+        previousEffort: 5,
+        historyEntryId: null,
+        originalAfter: { ...item(), effortMins: 3 },
+        firstStep: {
+          ...item(),
+          id: "first-1",
+          title: "Start: Milk",
+          effortMins: 2,
+          firstStepOf: "milk",
+        },
+      },
+      NOW,
+    ),
+  );
+  pantryAddUndoStore.persist(
+    storage,
+    createPantryAddUndoRecord(
+      {
+        itemId: "milk",
+        rowBefore: null,
+        rowAfter: null,
+        quantityBefore: 1,
+        quantityAfter: 2,
+        expiresAtAfter: MILK_EXPIRY,
+        historyEntryId: "hist-add",
+        removedPurchases: [],
+      },
+      "Milk",
+      NOW,
+    ),
+  );
   persistStoredRestoreUndo(
     storage,
     createRestoreUndoRecord({ items: [], reset: emptyReset(NOW) }, SECTIONS, NOW),
@@ -236,6 +327,11 @@ describe("kept Undo recovery catalog", () => {
         "deletedItem",
         "restock",
         "shoppingRow",
+        "cardEdit",
+        "repeat",
+        "cardComplete",
+        "cardSplit",
+        "pantryAdd",
         "shoppingTrip",
       ].sort(),
     );
@@ -246,6 +342,15 @@ describe("kept Undo recovery catalog", () => {
     expect(byId.get("deletedItem")?.restores).toBe("Deleted Pantry item “Milk” and its stock");
     expect(byId.get("restock")?.restores).toBe("Restock purchase for “Milk” on the shopping list");
     expect(byId.get("shoppingRow")?.restores).toBe("Shopping row “Milk” removed by Got it");
+    expect(byId.get("cardEdit")?.restores).toBe("Card details for “Oat milk” from before the edit");
+    expect(byId.get("repeat")?.restores).toBe(
+      "Repeat schedule for “Milk” from before pausing the repeat",
+    );
+    expect(byId.get("cardComplete")?.restores).toBe("Completed card “Milk”");
+    expect(byId.get("cardSplit")?.restores).toBe("Card “Milk” and its 2-minute first step");
+    expect(byId.get("pantryAdd")?.restores).toBe(
+      "Pantry stock and shopping row for “Milk” from before Add to Pantry",
+    );
     expect(byId.get("restore")?.restores).toContain("before the last restore");
     expect(byId.get("shoppingTrip")?.restores).toBe(
       "Rows and stock from the last completed shopping trip",
@@ -335,6 +440,11 @@ describe("kept Undo recovery catalog", () => {
         KEPT_UNDO_KEYS.deletedItem,
         KEPT_UNDO_KEYS.restock,
         KEPT_UNDO_KEYS.shoppingRow,
+        KEPT_UNDO_KEYS.cardEdit,
+        KEPT_UNDO_KEYS.repeat,
+        KEPT_UNDO_KEYS.cardComplete,
+        KEPT_UNDO_KEYS.cardSplit,
+        KEPT_UNDO_KEYS.pantryAdd,
         KEPT_UNDO_KEYS.shoppingTrip,
       ].sort(),
     );

@@ -97,6 +97,8 @@ export function usePantryShopping(now: Date) {
     moveShoppingToNextWeek,
     undoKeptShoppingRowChange,
     getShoppingRowUndoToken,
+    undoKeptPantryAdd,
+    getPantryAddUndoToken,
     addShoppingItemToPantry,
     dismissShoppingOffer,
     completeShoppingTrip,
@@ -274,6 +276,23 @@ export function usePantryShopping(now: Date) {
     });
   };
 
+  const handleUndoPantryAdd = (title: string, expectedToken?: string) => {
+    if (!undoKeptPantryAdd(expectedToken)) {
+      toast({
+        title: "Could not undo Pantry add",
+        description:
+          "The 24-hour Undo copy has expired, a newer Pantry add replaced it, or the item or shopping row changed.",
+        tone: "danger",
+      });
+      return;
+    }
+    toast({
+      title: "Pantry add undone",
+      description: `“${title}” stock is back to before.`,
+      tone: "default",
+    });
+  };
+
   const handlePantryAdd = (entry: ShoppingItem) => {
     const added = addShoppingItemToPantry(entry);
     if (!added) {
@@ -284,12 +303,17 @@ export function usePantryShopping(now: Date) {
       });
       return;
     }
+    const undoToken = getPantryAddUndoToken() ?? undefined;
     const amount = quantityLabel({ quantity: added.quantityAdded, unit: added.unit });
     const after = quantityLabel({ quantity: added.quantityAfter, unit: added.unit });
     toast({
       title: `Added to Pantry · ${added.title}`,
       description: `+${amount} added (now ${after}).`,
       tone: "success",
+      action: {
+        label: "Undo",
+        onClick: () => handleUndoPantryAdd(added.title, undoToken),
+      },
     });
   };
 

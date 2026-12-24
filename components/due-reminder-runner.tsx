@@ -113,7 +113,8 @@ export function DueReminderRunner() {
     items,
     hydrated,
     completeItem,
-    undoComplete,
+    undoKeptCardComplete,
+    getCardCompleteUndoToken,
     snoozeDueReminder,
     reminderHistory,
     recordReminderEvents,
@@ -139,6 +140,7 @@ export function DueReminderRunner() {
       if (action === DUE_REMINDER_ACTION_DONE) {
         const result = completeItem(itemId);
         if (!result) return;
+        const undoToken = getCardCompleteUndoToken() ?? undefined;
         const dueAt = target ? dueReminderTime(target) : null;
         if (target && dueAt !== null) {
           recordReminderEvents([
@@ -161,13 +163,22 @@ export function DueReminderRunner() {
             tone: "success",
             action: {
               label: "Undo",
-              onClick: () =>
-                undoComplete(
-                  itemId,
-                  result.spawnedId,
-                  result.historyEntryId,
-                  result.spawnedHistoryEntryId,
-                ),
+              onClick: () => {
+                if (!undoKeptCardComplete(undoToken)) {
+                  toastRef.current({
+                    title: "Could not undo complete",
+                    description:
+                      "The 24-hour Undo copy has expired, a newer complete replaced it, or the card or its repeat changed.",
+                    tone: "danger",
+                  });
+                  return;
+                }
+                toastRef.current({
+                  title: "Complete undone",
+                  description: `“${result.title}” is back on your stack.`,
+                  tone: "success",
+                });
+              },
             },
           });
         }
@@ -202,7 +213,14 @@ export function DueReminderRunner() {
         });
       }
     },
-    [completeItem, undoComplete, snoozeDueReminder, items, recordReminderEvents],
+    [
+      completeItem,
+      undoKeptCardComplete,
+      getCardCompleteUndoToken,
+      snoozeDueReminder,
+      items,
+      recordReminderEvents,
+    ],
   );
   const applyActionRef = React.useRef(applyReminderAction);
   applyActionRef.current = applyReminderAction;

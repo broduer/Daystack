@@ -34,6 +34,7 @@ import {
   markShoppingNotFound,
   moveShoppingToNextWeek,
   normalizeShoppingState,
+  shoppingRowsEqual,
   undoShoppingChange,
   type ShoppingRowMemory,
   type ShoppingState,
@@ -101,6 +102,19 @@ export interface PantryAddResult {
   quantityBefore: number;
   quantityAfter: number;
   historyEntryId: string;
+}
+
+/** Everything needed to undo one Add to Pantry while the item and row still match. */
+export interface PantryAddUndoToken {
+  itemId: string;
+  rowBefore: ShoppingRowMemory | null;
+  rowAfter: ShoppingRowMemory | null;
+  quantityBefore: number;
+  quantityAfter: number;
+  expiresAtAfter: string | null;
+  historyEntryId: string;
+  /** Restock purchases dropped by the add, put back when stock returns. */
+  removedPurchases: RestockPurchase[];
 }
 
 export type PantryCardEditOutcome = CardEditOutcome & { historyEntryIds?: string[] };
@@ -560,11 +574,11 @@ export function quickRepeatPantryItem(
   action: QuickRepeatAction,
   now: Date,
   makeId: () => string,
-): { data: PantryDataState; result: QuickRepeatResult | null } {
+): { data: PantryDataState; result: QuickRepeatResult | null; historyEntryIds: string[] } {
   const target = data.items.find((item) => item.id === id);
-  if (!target) return { data, result: null };
+  if (!target) return { data, result: null, historyEntryIds: [] };
   const result = applyQuickRepeatAction(target, action, now);
-  if (!result.changed) return { data, result };
+  if (!result.changed) return { data, result, historyEntryIds: [] };
   const items = data.items.map((item) => (item.id === id ? result.item : item));
   const historyEntries =
     target.category === "Food"
@@ -578,6 +592,7 @@ export function quickRepeatPantryItem(
         historyEntries.length > 0 ? recordItemHistory(data.itemHistory, historyEntries) : data.itemHistory,
     },
     result,
+    historyEntryIds: historyEntries.map((entry) => entry.id),
   };
 }
 
@@ -748,21 +763,21 @@ export function addPantryShoppingItem(
   entry: ShoppingItem,
   now: Date,
   makeId: () => string,
-): { data: PantryDataState; result: PantryAddResult | null } {
+): { data: PantryDataState; result: PantryAddResult | null; undo: PantryAddUndoToken | null } {
   const target = shoppingTarget(data, entry);
-  if (!target) return { data, result: null };
+  if (!target) return { data, result: null, undo: null };
   const existing = data.shoppingState.rows[target.id];
   if (
     existing?.pantryAddedAt &&
     existing.quantity === target.quantity &&
     (existing.expiresAt ?? null) === (target.expiresAt ?? null)
   ) {
-    return { data, result: null };
+    return { data, result: null, undo: null };
   }
   const offer = buildPantryOffer(entry, data.items, now);
-  if (!offer) return { data, result: null };
+  if (!offer) return { data, result: null, undo: null };
   const after = addShoppingQuantityToItem(target, offer.quantity);
-  if (!after || after.quantity === target.quantity) return { data, result: null };
+  if (!after || after.quantity === target.quantity) return { data, result: null, undo: null };
   const items = data.items.map((item) => (item.id === target.id ? after : item));
   const historyEntry = buildPantryHistoryEntry(
     "stock-edit",
@@ -771,13 +786,22 @@ export function addPantryShoppingItem(
     now.toISOString(),
     makeId(),
   );
+  const restockState = pruneRestockState(data.restockState, items, now);
+  const nextData: PantryDataState = {
+    items,
+    restockState,
+    itemHistory: recordItemHistory(data.itemHistory, historyEntry),
+    shoppingState: keepShoppingGotAfterPantryAdd(data.shoppingState, target, after, now),
+  };
+  const rowBefore = data.shoppingState.rows[target.id] ?? null;
+  const rowAfter = nextData.shoppingState.rows[target.id] ?? null;
+  const removedPurchases = data.restockState.purchases.filter(
+    (purchase) =>
+      purchase.itemId === target.id &&
+      !restockState.purchases.some((kept) => kept.id === purchase.id),
+  );
   return {
-    data: {
-      items,
-      restockState: pruneRestockState(data.restockState, items, now),
-      itemHistory: recordItemHistory(data.itemHistory, historyEntry),
-      shoppingState: keepShoppingGotAfterPantryAdd(data.shoppingState, target, after, now),
-    },
+    data: nextData,
     result: {
       itemId: target.id,
       title: after.title,
@@ -787,6 +811,57 @@ export function addPantryShoppingItem(
       quantityAfter: after.quantity,
       historyEntryId: historyEntry.id,
     },
+    undo: {
+      itemId: target.id,
+      rowBefore,
+      rowAfter,
+      quantityBefore: target.quantity,
+      quantityAfter: after.quantity,
+      expiresAtAfter: after.expiresAt ?? null,
+      historyEntryId: historyEntry.id,
+      removedPurchases,
+    },
+  };
+}
+
+/**
+ * Undoes Add to Pantry while stock, expiry, and the shopping row still match
+ * the add. Puts stock back, restores the row mark, removes the stock history
+ * row, and brings back any restock purchase the add dropped.
+ */
+export function undoPantryShoppingAdd(
+  data: PantryDataState,
+  token: PantryAddUndoToken,
+  now: Date,
+): { data: PantryDataState; restored: boolean } {
+  const target = data.items.find((item) => item.id === token.itemId);
+  if (!target || target.category !== "Food" || !isItemActive(target, now)) {
+    return { data, restored: false };
+  }
+  if (target.quantity !== token.quantityAfter) return { data, restored: false };
+  if ((target.expiresAt ?? null) !== token.expiresAtAfter) return { data, restored: false };
+  const currentRow = data.shoppingState.rows[token.itemId] ?? null;
+  if (!shoppingRowsEqual(currentRow, token.rowAfter)) return { data, restored: false };
+  const items = data.items.map((item) =>
+    item.id === token.itemId ? { ...item, quantity: token.quantityBefore } : item,
+  );
+  let restockState = data.restockState;
+  for (const purchase of token.removedPurchases) {
+    if (purchase.itemId !== token.itemId) continue;
+    if (restockState.purchases.some((entry) => entry.id === purchase.id)) continue;
+    restockState = addRestockPurchase(restockState, purchase);
+  }
+  const rows = { ...data.shoppingState.rows };
+  if (token.rowBefore === null) delete rows[token.itemId];
+  else rows[token.itemId] = token.rowBefore;
+  return {
+    data: {
+      items,
+      restockState: pruneRestockState(restockState, items, now),
+      itemHistory: removeItemHistoryEntry(data.itemHistory, token.historyEntryId),
+      shoppingState: normalizeShoppingState({ rows }),
+    },
+    restored: true,
   };
 }
 

@@ -15,7 +15,8 @@ export function usePantryDataAccess({
   commit,
   getPantrySections,
   setPantrySections,
-}: Omit<PantryActionOptions, "keptUndo">): PantryDataAccess {
+  keptUndo,
+}: PantryActionOptions): PantryDataAccess {
   const readPantryData = React.useCallback(
     (): PantryDataState => ({
       items: stateRef.current.items,
@@ -33,8 +34,10 @@ export function usePantryDataAccess({
         itemHistory: next.itemHistory,
         shoppingState: next.shoppingState,
       });
+      // Every stock or status change drops kept copies that can no longer restore.
+      keptUndo?.pruneStale(next);
     },
-    [stateRef, commit, setPantrySections],
+    [stateRef, commit, setPantrySections, keptUndo],
   );
 
   return React.useMemo(

@@ -8,7 +8,7 @@ export interface PantryActionOptions {
   commit: (next: PersistedState) => void;
   getPantrySections: () => PantryStoredSections;
   setPantrySections: (sections: Partial<PantryStoredSections>) => void;
-  /** Records kept Undo copies for delete, restock, and shopping row changes. */
+  /** Records kept Undo copies and prunes stale ones after Pantry changes. */
   keptUndo?: PantryKeptUndoRecorder;
 }
 

@@ -56,6 +56,7 @@ export function usePantryCoreActions({
   setPantrySections,
   readPantryData,
   applyPantryData,
+  keptUndo,
 }: PantryActionDeps) {
   const addItems = React.useCallback(
     (drafts: ItemDraft[], source: ItemSource): Item[] => {
@@ -76,11 +77,19 @@ export function usePantryCoreActions({
   );
 
   const completeItem = React.useCallback(
-    (id: string): CompleteResult | null => {
+    (id: string, options?: { keepUndo?: boolean }): CompleteResult | null => {
       const now = new Date();
       const outcome = completePantryItem(readPantryData(), id, now, uid);
       if (!outcome.result) return null;
       applyPantryData(outcome.data);
+      if (options?.keepUndo !== false) {
+        keptUndo?.recordCardComplete({
+          completedItem: outcome.result.completedItem,
+          spawnedItem: outcome.result.spawnedItem,
+          historyEntryId: outcome.result.historyEntryId,
+          spawnedHistoryEntryId: outcome.result.spawnedHistoryEntryId,
+        });
+      }
       notifyConnectorEvent("item.completed", outcome.result.completedItem, now);
       return {
         title: outcome.result.title,
@@ -90,7 +99,7 @@ export function usePantryCoreActions({
         spawnedHistoryEntryId: outcome.result.spawnedHistoryEntryId,
       };
     },
-    [applyPantryData, readPantryData],
+    [applyPantryData, readPantryData, keptUndo],
   );
 
   const snoozeDueReminder = React.useCallback(
@@ -103,10 +112,11 @@ export function usePantryCoreActions({
       if (!updated) return null;
       const items = current.items.map((item) => (item.id === id ? updated : item));
       commit({ ...current, items });
+      keptUndo?.pruneStale(readPantryData());
       notifyConnectorEvent("item.snoozed", updated, now);
       return updated;
     },
-    [stateRef, commit],
+    [stateRef, commit, readPantryData, keptUndo],
   );
 
   const undoComplete = React.useCallback(
@@ -143,10 +153,11 @@ export function usePantryCoreActions({
           : item,
       );
       commit({ ...current, items });
+      keptUndo?.pruneStale(readPantryData());
       notifyConnectorEvent("item.snoozed", { ...target, status: "snoozed", snoozedUntil: until.toISOString() }, now);
       return until.toISOString();
     },
-    [stateRef, commit],
+    [stateRef, commit, readPantryData, keptUndo],
   );
 
   const wakeItem = React.useCallback(
@@ -158,8 +169,9 @@ export function usePantryCoreActions({
           : item,
       );
       commit({ ...current, items });
+      keptUndo?.pruneStale(readPantryData());
     },
-    [stateRef, commit],
+    [stateRef, commit, readPantryData, keptUndo],
   );
 
   const splitItem = React.useCallback(
@@ -167,9 +179,21 @@ export function usePantryCoreActions({
       const outcome = splitPantryItem(readPantryData(), id, new Date(), uid);
       if (!outcome.result) return null;
       applyPantryData(outcome.data);
+      const originalAfter = outcome.data.items.find((item) => item.id === id);
+      const firstStep = outcome.data.items.find((item) => item.id === outcome.result!.firstStepId);
+      if (originalAfter && firstStep) {
+        keptUndo?.recordCardSplit({
+          originalId: id,
+          firstStepId: outcome.result.firstStepId,
+          previousEffort: outcome.result.previousEffort,
+          historyEntryId: outcome.result.historyEntryId,
+          originalAfter,
+          firstStep,
+        });
+      }
       return outcome.result;
     },
-    [applyPantryData, readPantryData],
+    [applyPantryData, readPantryData, keptUndo],
   );
 
   const undoSplit = React.useCallback(
@@ -196,10 +220,21 @@ export function usePantryCoreActions({
     (id: string, input: CardEditInput): CardEditOutcome | null => {
       const outcome = updatePantryItem(readPantryData(), id, input, new Date(), uid);
       if (!outcome.outcome) return null;
-      if (outcome.outcome.ok) applyPantryData(outcome.data);
+      if (outcome.outcome.ok) {
+        applyPantryData(outcome.data);
+        keptUndo?.recordCardEdit(
+          {
+            itemId: id,
+            previous: outcome.outcome.previous,
+            after: outcome.outcome.item,
+            historyEntryIds: outcome.outcome.historyEntryIds ?? [],
+          },
+          outcome.outcome.item.title,
+        );
+      }
       return outcome.outcome;
     },
-    [applyPantryData, readPantryData],
+    [applyPantryData, readPantryData, keptUndo],
   );
 
   const restoreItem = React.useCallback(
@@ -211,32 +246,70 @@ export function usePantryCoreActions({
 
   const quickRepeatAction = React.useCallback(
     (id: string, action: QuickRepeatAction): QuickRepeatResult | null => {
-      const outcome = quickRepeatPantryItem(readPantryData(), id, action, new Date(), uid);
+      const before = readPantryData();
+      const previous = before.items.find((item) => item.id === id);
+      const outcome = quickRepeatPantryItem(before, id, action, new Date(), uid);
       if (!outcome.result) return null;
       applyPantryData(outcome.data);
+      if (previous && outcome.result.changed) {
+        const after = outcome.data.items.find((item) => item.id === id);
+        if (after) {
+          keptUndo?.recordRepeat(
+            { kind: action, previous, after, historyEntryIds: outcome.historyEntryIds },
+            previous.title,
+          );
+        }
+      }
       return outcome.result;
     },
-    [applyPantryData, readPantryData],
+    [applyPantryData, readPantryData, keptUndo],
   );
 
   const changeQuickRepeatCycle = React.useCallback(
     (id: string, cycle: RepeatCycle): (QuickRepeatCycleResult & { historyEntryIds: string[] }) | null => {
-      const outcome = changePantryQuickRepeatCycle(readPantryData(), id, cycle, new Date(), uid);
+      const before = readPantryData();
+      const previous = before.items.find((item) => item.id === id);
+      const outcome = changePantryQuickRepeatCycle(before, id, cycle, new Date(), uid);
       if (!outcome.result) return null;
       applyPantryData(outcome.data);
+      if (previous && outcome.result.changed) {
+        const after = outcome.data.items.find((item) => item.id === id);
+        if (after) {
+          keptUndo?.recordRepeat(
+            {
+              kind: "cycle",
+              previous,
+              after,
+              historyEntryIds: outcome.result.historyEntryIds,
+            },
+            previous.title,
+          );
+        }
+      }
       return outcome.result;
     },
-    [applyPantryData, readPantryData],
+    [applyPantryData, readPantryData, keptUndo],
   );
 
   const pauseQuickRepeatUntil = React.useCallback(
     (id: string, dateKey: string): QuickRepeatPauseResult | null => {
-      const outcome = pausePantryQuickRepeat(readPantryData(), id, dateKey, new Date());
+      const before = readPantryData();
+      const previous = before.items.find((item) => item.id === id);
+      const outcome = pausePantryQuickRepeat(before, id, dateKey, new Date());
       if (!outcome.result) return null;
       applyPantryData(outcome.data);
+      if (previous && outcome.result.changed) {
+        const after = outcome.data.items.find((item) => item.id === id);
+        if (after) {
+          keptUndo?.recordRepeat(
+            { kind: "pause-until", previous, after, historyEntryIds: [] },
+            previous.title,
+          );
+        }
+      }
       return outcome.result;
     },
-    [applyPantryData, readPantryData],
+    [applyPantryData, readPantryData, keptUndo],
   );
 
   const adjustQuantity = React.useCallback(

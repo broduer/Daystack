@@ -43,7 +43,8 @@ const REASON_TONE = {
 
 export function ItemCard({ entry, now, index = 0 }: { entry: ScoredItem; now: Date; index?: number }) {
   const { item, reason } = entry;
-  const { snoozeItem, wakeItem, splitItem, undoSplit, reminderHistory } = useApp();
+  const { snoozeItem, wakeItem, splitItem, undoKeptCardSplit, getCardSplitUndoToken, reminderHistory } =
+    useApp();
   const complete = useCompletion();
   const { toast } = useToast();
   const [leaving, setLeaving] = React.useState(false);
@@ -99,13 +100,29 @@ export function ItemCard({ entry, now, index = 0 }: { entry: ScoredItem; now: Da
     if (!canSplit) return;
     const result = splitItem(item.id);
     if (!result) return;
+    const undoToken = getCardSplitUndoToken() ?? undefined;
     toast({
       title: "Split into a 2-minute start",
       description: "A small “Start:” card is waiting at the top of Do Now. The rest stays on this card.",
       tone: "success",
       action: {
         label: "Undo",
-        onClick: () => undoSplit(item.id, result.firstStepId, result.previousEffort, result.historyEntryId),
+        onClick: () => {
+          if (!undoKeptCardSplit(undoToken)) {
+            toast({
+              title: "Could not undo split",
+              description:
+                "The 24-hour Undo copy has expired, a newer split replaced it, or the card or first step changed.",
+              tone: "danger",
+            });
+            return;
+          }
+          toast({
+            title: "Split undone",
+            description: `“${item.title}” is back as it was.`,
+            tone: "default",
+          });
+        },
       },
     });
   };

@@ -234,7 +234,9 @@ export function SearchView() {
         spawnedHistoryEntryId: string | null;
       }> = [];
       for (const id of plan.itemIds) {
-        const result = completeItem(id);
+        // Bulk close keeps its own multi-card toast Undo and must not overwrite
+        // the single-card kept copy with only the last closed card.
+        const result = completeItem(id, { keepUndo: false });
         if (result) {
           closed.push({
             id,

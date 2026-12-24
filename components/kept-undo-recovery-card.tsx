@@ -31,7 +31,8 @@ export function KeptUndoRecoveryList({
       {entries.length === 0 ? (
         <p className="mt-4 rounded-2xl border border-dashed border-line-strong bg-canvas/30 px-3.5 py-3 text-xs leading-relaxed text-faint">
           No kept Undo copies are active. Cleared logs, deleted items, restock changes, shopping
-          changes, and restore snapshots show here for 24 hours.
+          changes, card edits, repeat changes, completed cards, splits, Pantry adds, and restore
+          snapshots show here for 24 hours.
         </p>
       ) : (
         <ul className="mt-4 space-y-2" aria-label="Active kept Undo copies">
@@ -105,6 +106,15 @@ export function KeptUndoRecoveryCard() {
       window.clearInterval(timer);
     };
   }, [refresh]);
+
+  // Remove expired entries at their exact 24-hour boundary, not on the next tick.
+  React.useEffect(() => {
+    if (entries.length === 0) return;
+    const soonestExpiry = Math.min(...entries.map((entry) => entry.expiresAt));
+    const delay = Math.max(0, Math.min(soonestExpiry - Date.now() + 25, 2_147_483_647));
+    const timer = window.setTimeout(refresh, delay);
+    return () => window.clearTimeout(timer);
+  }, [entries, refresh]);
 
   const handleClear = React.useCallback(
     (id: KeptUndoRecoveryId) => {

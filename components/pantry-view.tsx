@@ -89,6 +89,8 @@ export function PantryView() {
     deletedItemUndo,
     undoKeptDeleteItem,
     getDeletedItemUndoToken,
+    pantryAddUndo,
+    undoKeptPantryAdd,
     restockUndo,
     undoKeptRestockChange,
     getRestockUndoToken,
@@ -180,6 +182,24 @@ export function PantryView() {
         : {
             title: "Could not undo shopping change",
             description: "The 24-hour Undo copy has expired, a newer row change replaced it, or the row changed.",
+            tone: "danger",
+          },
+    );
+  };
+
+  const handleUndoPantryAdd = () => {
+    const undone = undoKeptPantryAdd();
+    toast(
+      undone
+        ? {
+            title: "Pantry add undone",
+            description: `“${pantryAddUndo?.title ?? "Pantry item"}” stock is back to before.`,
+            tone: "success",
+          }
+        : {
+            title: "Could not undo Pantry add",
+            description:
+              "The 24-hour Undo copy has expired, a newer Pantry add replaced it, or the item or shopping row changed.",
             tone: "danger",
           },
     );
@@ -307,7 +327,7 @@ export function PantryView() {
         }
       />
 
-      {deletedItemUndo || restockUndo || shoppingRowUndo ? (
+      {deletedItemUndo || restockUndo || shoppingRowUndo || pantryAddUndo ? (
         <div className="mt-5 space-y-2">
           {deletedItemUndo ? (
             <KeptUndoNotice
@@ -328,6 +348,13 @@ export function PantryView() {
               message={`Shopping row change for “${shoppingRowUndo.title}” is kept for Undo for 24 hours.`}
               onUndo={handleUndoShoppingRow}
               actionLabel="Undo change"
+            />
+          ) : null}
+          {pantryAddUndo ? (
+            <KeptUndoNotice
+              message={`Add to Pantry for “${pantryAddUndo.title}” is kept for Undo for 24 hours.`}
+              onUndo={handleUndoPantryAdd}
+              actionLabel="Undo add"
             />
           ) : null}
         </div>

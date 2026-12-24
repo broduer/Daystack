@@ -147,12 +147,12 @@ describe("Recovery card in Settings", () => {
     try {
       const storage = getBrowserUndoStorage();
       if (!storage) throw new Error("missing browser storage");
-      // Two minutes left at mount time.
+      // Just under two minutes left at mount time, off the 15-second tick.
       deletedItemUndoStore.persist(
         storage,
         createDeletedItemUndoRecord(
           { item: item(), index: 0, historyEntryId: null, restockPurchases: [] },
-          new Date(base - (24 * HOUR - 2 * 60 * 1000)),
+          new Date(base - (24 * HOUR - 119 * 1000)),
         ),
       );
 
@@ -165,8 +165,14 @@ describe("Recovery card in Settings", () => {
       });
       expect(container.textContent).toContain("1m left");
 
+      // The exact-boundary timer removes the entry as soon as 24 hours pass,
+      // before the next 15-second refresh tick.
       await React.act(async () => {
-        vi.advanceTimersByTime(60_000);
+        vi.advanceTimersByTime(58_000);
+      });
+      expect(container.textContent).toContain("Deleted Pantry item");
+      await React.act(async () => {
+        vi.advanceTimersByTime(1_100);
       });
       expect(container.textContent).not.toContain("Deleted Pantry item");
       expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();

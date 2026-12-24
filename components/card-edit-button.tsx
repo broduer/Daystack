@@ -65,7 +65,7 @@ export function CardEditButton({ item, className }: { item: Item; className?: st
 
 /** Edit sheet shared by card surfaces and by deep links that open one card. */
 export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => void }) {
-  const { updateItem, restoreItem } = useApp();
+  const { updateItem, undoKeptCardEdit, getCardEditUndoToken } = useApp();
   const { toast } = useToast();
   const [input, setInput] = React.useState<CardEditInput>(() => cardEditInputFromItem(item));
   const [errors, setErrors] = React.useState<CardEditErrors>({});
@@ -146,6 +146,7 @@ export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => v
       return;
     }
     const saved = result.item;
+    const undoToken = getCardEditUndoToken() ?? undefined;
     onClose();
     toast({
       title: "Card saved",
@@ -154,7 +155,15 @@ export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => v
       action: {
         label: "Undo",
         onClick: () => {
-          restoreItem(result.previous, result.historyEntryIds);
+          if (!undoKeptCardEdit(undoToken)) {
+            toast({
+              title: "Could not undo edit",
+              description:
+                "The 24-hour Undo copy has expired, a newer edit replaced it, or the card changed.",
+              tone: "danger",
+            });
+            return;
+          }
           toast({
             title: "Edit undone",
             description: `“${saved.title}” is back as it was.`,

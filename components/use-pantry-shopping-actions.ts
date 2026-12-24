@@ -83,11 +83,12 @@ export function usePantryShoppingActions({
   const addShoppingItemToPantry = React.useCallback(
     (entry: ShoppingItem): PantryAddResult | null => {
       const outcome = addPantryShoppingItem(readPantryData(), entry, new Date(), uid);
-      if (!outcome.result) return null;
+      if (!outcome.result || !outcome.undo) return null;
       applyPantryData(outcome.data);
+      keptUndo?.recordPantryAdd(outcome.undo, entry.title);
       return outcome.result;
     },
-    [applyPantryData, readPantryData],
+    [applyPantryData, readPantryData, keptUndo],
   );
 
   const dismissShoppingOffer = React.useCallback(

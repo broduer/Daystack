@@ -3,7 +3,7 @@ import { keptUndoExpiresAt } from "./kept-undo";
 import { KEPT_UNDO_KEYS } from "./kept-undo-keys";
 import { createKeptUndoStore, type KeptUndoStore } from "./kept-undo-store";
 import { restockPurchaseSchema, type RestockPurchase } from "./pantry";
-import type { RestockCompleted } from "./pantry-actions";
+import type { PantryAddUndoToken, RestockCompleted } from "./pantry-actions";
 import {
   shoppingRowSchema,
   type ShoppingRowMemory,
@@ -229,9 +229,238 @@ export function createShoppingRowUndoRecord(
 /** Records kept action copies from Pantry domain hooks. */
 export type ShoppingRowUndoInput = Omit<ShoppingRowUndoPayload, "after">;
 
+/* ---------- Card edit ---------- */
+
+export const CARD_EDIT_UNDO_STORAGE_KEY = KEPT_UNDO_KEYS.cardEdit;
+
+export interface CardEditUndoPayload {
+  itemId: string;
+  previous: Item;
+  /** Snapshot right after the edit, so Undo refuses after a newer change. */
+  after: Item;
+  historyEntryIds: string[];
+}
+
+const cardEditPayloadSchema = z.object({
+  itemId: z.string().min(1),
+  previous: itemSchema,
+  after: itemSchema,
+  historyEntryIds: z.array(z.string().min(1)).max(100).default([]),
+});
+
+export const cardEditUndoStore = createActionUndoStore<CardEditUndoPayload>(
+  CARD_EDIT_UNDO_STORAGE_KEY,
+  (value) => {
+    const parsed = cardEditPayloadSchema.safeParse(value);
+    if (!parsed.success) return null;
+    if (parsed.data.previous.id !== parsed.data.itemId) return null;
+    if (parsed.data.after.id !== parsed.data.itemId) return null;
+    return {
+      itemId: parsed.data.itemId,
+      previous: parsed.data.previous as Item,
+      after: parsed.data.after as Item,
+      historyEntryIds: parsed.data.historyEntryIds,
+    };
+  },
+);
+
+export function createCardEditUndoRecord(
+  payload: CardEditUndoPayload,
+  title: string,
+  now: Date = new Date(),
+): KeptActionRecord<CardEditUndoPayload> {
+  return { savedAt: now.toISOString(), title, payload };
+}
+
+/* ---------- Repeat change ---------- */
+
+export const REPEAT_UNDO_STORAGE_KEY = KEPT_UNDO_KEYS.repeat;
+
+export type RepeatUndoKind = "pause" | "resume" | "skip" | "cycle" | "pause-until";
+
+export interface RepeatUndoPayload {
+  kind: RepeatUndoKind;
+  previous: Item;
+  /** Snapshot right after the repeat change, so Undo refuses after a newer change. */
+  after: Item;
+  historyEntryIds: string[];
+}
+
+const repeatPayloadSchema = z.object({
+  kind: z.enum(["pause", "resume", "skip", "cycle", "pause-until"]),
+  previous: itemSchema,
+  after: itemSchema,
+  historyEntryIds: z.array(z.string().min(1)).max(100).default([]),
+});
+
+export const repeatUndoStore = createActionUndoStore<RepeatUndoPayload>(
+  REPEAT_UNDO_STORAGE_KEY,
+  (value) => {
+    const parsed = repeatPayloadSchema.safeParse(value);
+    if (!parsed.success) return null;
+    if (parsed.data.previous.id !== parsed.data.after.id) return null;
+    return {
+      kind: parsed.data.kind,
+      previous: parsed.data.previous as Item,
+      after: parsed.data.after as Item,
+      historyEntryIds: parsed.data.historyEntryIds,
+    };
+  },
+);
+
+export function createRepeatUndoRecord(
+  payload: RepeatUndoPayload,
+  title: string,
+  now: Date = new Date(),
+): KeptActionRecord<RepeatUndoPayload> {
+  return { savedAt: now.toISOString(), title, payload };
+}
+
+/* ---------- Card complete ---------- */
+
+export const CARD_COMPLETE_UNDO_STORAGE_KEY = KEPT_UNDO_KEYS.cardComplete;
+
+export interface CardCompleteUndoPayload {
+  /** The completed card, exactly as it was saved. */
+  completedItem: Item;
+  /** The spawned repeat card, exactly as it was saved, or null. */
+  spawnedItem: Item | null;
+  historyEntryId: string | null;
+  spawnedHistoryEntryId: string | null;
+}
+
+const cardCompletePayloadSchema = z.object({
+  completedItem: itemSchema,
+  spawnedItem: itemSchema.nullable(),
+  historyEntryId: z.string().min(1).nullable(),
+  spawnedHistoryEntryId: z.string().min(1).nullable(),
+});
+
+export const cardCompleteUndoStore = createActionUndoStore<CardCompleteUndoPayload>(
+  CARD_COMPLETE_UNDO_STORAGE_KEY,
+  (value) => {
+    const parsed = cardCompletePayloadSchema.safeParse(value);
+    if (!parsed.success) return null;
+    if (parsed.data.spawnedItem && parsed.data.spawnedItem.id === parsed.data.completedItem.id) {
+      return null;
+    }
+    return {
+      completedItem: parsed.data.completedItem as Item,
+      spawnedItem: parsed.data.spawnedItem as Item | null,
+      historyEntryId: parsed.data.historyEntryId,
+      spawnedHistoryEntryId: parsed.data.spawnedHistoryEntryId,
+    };
+  },
+);
+
+export function createCardCompleteUndoRecord(
+  payload: CardCompleteUndoPayload,
+  now: Date = new Date(),
+): KeptActionRecord<CardCompleteUndoPayload> {
+  return { savedAt: now.toISOString(), title: payload.completedItem.title, payload };
+}
+
+/* ---------- Card split ---------- */
+
+export const CARD_SPLIT_UNDO_STORAGE_KEY = KEPT_UNDO_KEYS.cardSplit;
+
+export interface CardSplitUndoPayload {
+  originalId: string;
+  firstStepId: string;
+  previousEffort: number;
+  historyEntryId: string | null;
+  originalAfter: Item;
+  firstStep: Item;
+}
+
+const cardSplitPayloadSchema = z.object({
+  originalId: z.string().min(1),
+  firstStepId: z.string().min(1),
+  previousEffort: z.number().finite(),
+  historyEntryId: z.string().min(1).nullable(),
+  originalAfter: itemSchema,
+  firstStep: itemSchema,
+});
+
+export const cardSplitUndoStore = createActionUndoStore<CardSplitUndoPayload>(
+  CARD_SPLIT_UNDO_STORAGE_KEY,
+  (value) => {
+    const parsed = cardSplitPayloadSchema.safeParse(value);
+    if (!parsed.success) return null;
+    if (parsed.data.originalAfter.id !== parsed.data.originalId) return null;
+    if (parsed.data.firstStep.id !== parsed.data.firstStepId) return null;
+    if (parsed.data.firstStep.firstStepOf !== parsed.data.originalId) return null;
+    return {
+      originalId: parsed.data.originalId,
+      firstStepId: parsed.data.firstStepId,
+      previousEffort: parsed.data.previousEffort,
+      historyEntryId: parsed.data.historyEntryId,
+      originalAfter: parsed.data.originalAfter as Item,
+      firstStep: parsed.data.firstStep as Item,
+    };
+  },
+);
+
+export function createCardSplitUndoRecord(
+  payload: CardSplitUndoPayload,
+  now: Date = new Date(),
+): KeptActionRecord<CardSplitUndoPayload> {
+  return { savedAt: now.toISOString(), title: payload.originalAfter.title, payload };
+}
+
+/* ---------- Add to Pantry ---------- */
+
+export const PANTRY_ADD_UNDO_STORAGE_KEY = KEPT_UNDO_KEYS.pantryAdd;
+
+export type PantryAddUndoPayload = PantryAddUndoToken;
+
+const pantryAddPayloadSchema = z.object({
+  itemId: z.string().min(1),
+  rowBefore: shoppingRowSchema.nullable(),
+  rowAfter: shoppingRowSchema.nullable(),
+  quantityBefore: z.number().finite().min(0).max(999),
+  quantityAfter: z.number().finite().min(0).max(999),
+  expiresAtAfter: isoString.nullable(),
+  historyEntryId: z.string().min(1),
+  removedPurchases: z.array(restockPurchaseSchema).max(100).default([]),
+});
+
+export const pantryAddUndoStore = createActionUndoStore<PantryAddUndoPayload>(
+  PANTRY_ADD_UNDO_STORAGE_KEY,
+  (value) => {
+    const parsed = pantryAddPayloadSchema.safeParse(value);
+    if (!parsed.success) return null;
+    return {
+      itemId: parsed.data.itemId,
+      rowBefore: parsed.data.rowBefore as ShoppingRowMemory | null,
+      rowAfter: parsed.data.rowAfter as ShoppingRowMemory | null,
+      quantityBefore: parsed.data.quantityBefore,
+      quantityAfter: parsed.data.quantityAfter,
+      expiresAtAfter: parsed.data.expiresAtAfter,
+      historyEntryId: parsed.data.historyEntryId,
+      removedPurchases: parsed.data.removedPurchases as RestockPurchase[],
+    };
+  },
+);
+
+export function createPantryAddUndoRecord(
+  payload: PantryAddUndoPayload,
+  title: string,
+  now: Date = new Date(),
+): KeptActionRecord<PantryAddUndoPayload> {
+  return { savedAt: now.toISOString(), title, payload };
+}
+
 /** Records kept action copies from Pantry domain hooks. */
 export interface PantryKeptUndoRecorder {
   recordDeletedItem(payload: DeletedItemUndoPayload): boolean;
   recordRestock(payload: RestockUndoPayload, title: string): boolean;
   recordShoppingRow(payload: ShoppingRowUndoInput, title: string): boolean;
+  recordCardEdit(payload: CardEditUndoPayload, title: string): boolean;
+  recordRepeat(payload: RepeatUndoPayload, title: string): boolean;
+  recordCardComplete(payload: CardCompleteUndoPayload): boolean;
+  recordCardSplit(payload: CardSplitUndoPayload): boolean;
+  recordPantryAdd(payload: PantryAddUndoPayload, title: string): boolean;
+  /** Removes kept copies that can no longer restore against this Pantry state. */
+  pruneStale(data: import("./pantry-actions").PantryDataState): void;
 }

@@ -1,10 +1,20 @@
 import { KEPT_UNDO_KEYS, type KeptUndoKeyName } from "./kept-undo-keys";
 import { loadStoredFocusClearUndo, parseFocusClearUndo } from "./focus-clear-undo";
 import {
+  cardCompleteUndoStore,
+  cardEditUndoStore,
+  cardSplitUndoStore,
   deletedItemUndoStore,
+  pantryAddUndoStore,
+  repeatUndoStore,
   restockUndoStore,
   shoppingRowUndoStore,
+  type CardCompleteUndoPayload,
+  type CardEditUndoPayload,
+  type CardSplitUndoPayload,
   type KeptActionRecord,
+  type PantryAddUndoPayload,
+  type RepeatUndoPayload,
   type RestockUndoPayload,
   type ShoppingRowUndoPayload,
 } from "./kept-action-undo";
@@ -80,6 +90,31 @@ const RAW_KEPT_SLOTS: RawKeptSlot[] = [
     parse: (raw, now) => shoppingRowUndoStore.parse(raw, now),
   },
   {
+    field: "cardEdit",
+    key: KEPT_UNDO_KEYS.cardEdit,
+    parse: (raw, now) => cardEditUndoStore.parse(raw, now),
+  },
+  {
+    field: "repeat",
+    key: KEPT_UNDO_KEYS.repeat,
+    parse: (raw, now) => repeatUndoStore.parse(raw, now),
+  },
+  {
+    field: "cardComplete",
+    key: KEPT_UNDO_KEYS.cardComplete,
+    parse: (raw, now) => cardCompleteUndoStore.parse(raw, now),
+  },
+  {
+    field: "cardSplit",
+    key: KEPT_UNDO_KEYS.cardSplit,
+    parse: (raw, now) => cardSplitUndoStore.parse(raw, now),
+  },
+  {
+    field: "pantryAdd",
+    key: KEPT_UNDO_KEYS.pantryAdd,
+    parse: (raw, now) => pantryAddUndoStore.parse(raw, now),
+  },
+  {
     field: "shoppingTrip",
     key: SHOPPING_TRIP_SUMMARY_STORAGE_KEY,
     parse: (raw, now) => parseShoppingTripSummary(raw, now),
@@ -94,6 +129,11 @@ export function emptyKeptUndos(): RestoreUndoKeptUndos {
     deletedItem: null,
     restock: null,
     shoppingRow: null,
+    cardEdit: null,
+    repeat: null,
+    cardComplete: null,
+    cardSplit: null,
+    pantryAdd: null,
     shoppingTrip: null,
   };
 }
@@ -153,6 +193,43 @@ function shoppingRowRestores(
     case "move-next-week":
       return `Shopping row “${record.title}” moved to next week`;
   }
+}
+
+function repeatKindLabel(kind: RepeatUndoPayload["kind"]): string {
+  switch (kind) {
+    case "pause":
+      return "pausing the repeat";
+    case "resume":
+      return "resuming the repeat";
+    case "skip":
+      return "skipping to the next repeat";
+    case "cycle":
+      return "changing the repeat cycle";
+    case "pause-until":
+      return "pausing the repeat until a date";
+  }
+}
+
+function cardEditRestores(record: KeptActionRecord<CardEditUndoPayload>): string {
+  return `Card details for “${record.title}” from before the edit`;
+}
+
+function repeatRestores(record: KeptActionRecord<RepeatUndoPayload>): string {
+  return `Repeat schedule for “${record.title}” from before ${repeatKindLabel(record.payload.kind)}`;
+}
+
+function cardCompleteRestores(record: KeptActionRecord<CardCompleteUndoPayload>): string {
+  return record.payload.spawnedItem
+    ? `Completed card “${record.title}” and its repeat copy`
+    : `Completed card “${record.title}”`;
+}
+
+function cardSplitRestores(record: KeptActionRecord<CardSplitUndoPayload>): string {
+  return `Card “${record.title}” and its 2-minute first step`;
+}
+
+function pantryAddRestores(record: KeptActionRecord<PantryAddUndoPayload>): string {
+  return `Pantry stock and shopping row for “${record.title}” from before Add to Pantry`;
 }
 
 /**
@@ -246,6 +323,61 @@ export function loadKeptUndoRecoveryEntries(
       restores: shoppingRowRestores(shoppingRow),
       savedAt: shoppingRow.savedAt,
       expiresAt: shoppingRowUndoStore.expiresAt(shoppingRow),
+    });
+  }
+
+  const cardEdit = cardEditUndoStore.load(storage, now);
+  if (cardEdit) {
+    entries.push({
+      id: "cardEdit",
+      label: "Card edit",
+      restores: cardEditRestores(cardEdit),
+      savedAt: cardEdit.savedAt,
+      expiresAt: cardEditUndoStore.expiresAt(cardEdit),
+    });
+  }
+
+  const repeat = repeatUndoStore.load(storage, now);
+  if (repeat) {
+    entries.push({
+      id: "repeat",
+      label: "Repeat change",
+      restores: repeatRestores(repeat),
+      savedAt: repeat.savedAt,
+      expiresAt: repeatUndoStore.expiresAt(repeat),
+    });
+  }
+
+  const cardComplete = cardCompleteUndoStore.load(storage, now);
+  if (cardComplete) {
+    entries.push({
+      id: "cardComplete",
+      label: "Completed card",
+      restores: cardCompleteRestores(cardComplete),
+      savedAt: cardComplete.savedAt,
+      expiresAt: cardCompleteUndoStore.expiresAt(cardComplete),
+    });
+  }
+
+  const cardSplit = cardSplitUndoStore.load(storage, now);
+  if (cardSplit) {
+    entries.push({
+      id: "cardSplit",
+      label: "Split card",
+      restores: cardSplitRestores(cardSplit),
+      savedAt: cardSplit.savedAt,
+      expiresAt: cardSplitUndoStore.expiresAt(cardSplit),
+    });
+  }
+
+  const pantryAdd = pantryAddUndoStore.load(storage, now);
+  if (pantryAdd) {
+    entries.push({
+      id: "pantryAdd",
+      label: "Pantry add",
+      restores: pantryAddRestores(pantryAdd),
+      savedAt: pantryAdd.savedAt,
+      expiresAt: pantryAddUndoStore.expiresAt(pantryAdd),
     });
   }
 

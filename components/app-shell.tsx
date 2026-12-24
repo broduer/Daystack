@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { BackupControls } from "@/components/backup-controls";
 import { CardDeepLinkOpener } from "@/components/card-deep-link";
+import { KeptCardUndoNotices } from "@/components/kept-card-undo-notices";
 import { DueReminderRunner } from "@/components/due-reminder-runner";
 import { Logo, LogoMark } from "@/components/logo";
 import { Button } from "@/components/ui/button";
@@ -287,6 +288,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <main id="main-content" className="min-h-dvh pb-safe-nav lg:pl-[17.5rem] xl:pl-[18.5rem]">
         <div className="mx-auto w-full max-w-[74rem] px-4 pt-6 sm:px-6 lg:px-10 lg:pt-11">
+          {hydrated && !settingsActive ? <KeptCardUndoNotices /> : null}
           {hydrated ? (
             children
           ) : (

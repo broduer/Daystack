@@ -16,30 +16,40 @@ interface CompleteToastOptions {
  * any exit animation.
  */
 export function useCompletion() {
-  const { completeItem, undoComplete } = useApp();
+  const { completeItem, undoKeptCardComplete, getCardCompleteUndoToken } = useApp();
   const { toast } = useToast();
 
   return React.useCallback(
     (item: Item, options: CompleteToastOptions): CompleteResult | null => {
       const result = completeItem(item.id);
       if (!result) return null;
+      const undoToken = getCardCompleteUndoToken() ?? undefined;
       toast({
         title: `${options.title} · ${result.title}`,
         description: options.describe(result),
         tone: "success",
         action: {
           label: "Undo",
-          onClick: () =>
-            undoComplete(
-              item.id,
-              result.spawnedId,
-              result.historyEntryId,
-              result.spawnedHistoryEntryId,
-            ),
+          onClick: () => {
+            if (!undoKeptCardComplete(undoToken)) {
+              toast({
+                title: "Could not undo complete",
+                description:
+                  "The 24-hour Undo copy has expired, a newer complete replaced it, or the card or its repeat changed.",
+                tone: "danger",
+              });
+              return;
+            }
+            toast({
+              title: "Complete undone",
+              description: `“${result.title}” is back on your stack.`,
+              tone: "success",
+            });
+          },
         },
       });
       return result;
     },
-    [completeItem, undoComplete, toast],
+    [completeItem, undoKeptCardComplete, getCardCompleteUndoToken, toast],
   );
 }

@@ -93,7 +93,7 @@ interface AppContextValue {
   reset: ResetState;
   hydrated: boolean;
   addItems: (drafts: ItemDraft[], source: ItemSource) => Item[];
-  completeItem: (id: string) => CompleteResult | null;
+  completeItem: (id: string, options?: { keepUndo?: boolean }) => CompleteResult | null;
   undoComplete: (
     id: string,
     spawnedId: string | null,
@@ -192,6 +192,26 @@ interface AppContextValue {
   undoKeptShoppingRowChange: (expectedSavedAt?: string) => boolean;
   /** Saved time of the active shopping-row copy, for its own toast Undo. */
   getShoppingRowUndoToken: () => string | null;
+  /** The last card edit is kept for Undo for up to 24 hours. */
+  cardEditUndo: KeptActionUndoInfo | null;
+  undoKeptCardEdit: (expectedToken?: string) => boolean;
+  getCardEditUndoToken: () => string | null;
+  /** The last repeat change is kept for Undo for up to 24 hours. */
+  repeatUndo: KeptActionUndoInfo | null;
+  undoKeptRepeatChange: (expectedToken?: string) => boolean;
+  getRepeatUndoToken: () => string | null;
+  /** The last completed card is kept for Undo for up to 24 hours. */
+  cardCompleteUndo: KeptActionUndoInfo | null;
+  undoKeptCardComplete: (expectedToken?: string) => boolean;
+  getCardCompleteUndoToken: () => string | null;
+  /** The last split card is kept for Undo for up to 24 hours. */
+  cardSplitUndo: KeptActionUndoInfo | null;
+  undoKeptCardSplit: (expectedToken?: string) => boolean;
+  getCardSplitUndoToken: () => string | null;
+  /** The last Add to Pantry change is kept for Undo for up to 24 hours. */
+  pantryAddUndo: KeptActionUndoInfo | null;
+  undoKeptPantryAdd: (expectedToken?: string) => boolean;
+  getPantryAddUndoToken: () => string | null;
   adjustQuantity: (id: string, delta: number) => void;
   toggleResetStep: (stepId: string) => void;
   loadDemo: () => number;
@@ -284,12 +304,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     deletedItemUndo,
     restockUndo,
     shoppingRowUndo,
+    cardEditUndo,
+    repeatUndo,
+    cardCompleteUndo,
+    cardSplitUndo,
+    pantryAddUndo,
     undoKeptDeleteItem,
     undoKeptRestockChange,
     undoKeptShoppingRowChange,
+    undoKeptCardEdit,
+    undoKeptRepeatChange,
+    undoKeptCardComplete,
+    undoKeptCardSplit,
+    undoKeptPantryAdd,
     getDeletedItemUndoToken,
     getRestockUndoToken,
     getShoppingRowUndoToken,
+    getCardEditUndoToken,
+    getRepeatUndoToken,
+    getCardCompleteUndoToken,
+    getCardSplitUndoToken,
+    getPantryAddUndoToken,
     clearKeptPantryUndos,
   } = useKeptPantryUndos({
     stateRef,
@@ -356,6 +391,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     hydratePantry();
     setHydrated(true);
   }, [hydrateReviewLog, hydrateReminderHistory, hydratePantry]);
+
+  // Drop kept copies that can no longer restore after any card, stock, or status change.
+  React.useEffect(() => {
+    if (!hydrated) return;
+    pantryKeptUndoRecorder.pruneStale({
+      items: state.items,
+      restockState,
+      itemHistory,
+      shoppingState,
+    });
+  }, [
+    hydrated,
+    state.items,
+    restockState,
+    itemHistory,
+    shoppingState,
+    pantryKeptUndoRecorder,
+  ]);
 
   // Persist on every change after hydration.
   React.useEffect(() => {
@@ -560,6 +613,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       shoppingRowUndo,
       undoKeptShoppingRowChange,
       getShoppingRowUndoToken,
+      cardEditUndo,
+      undoKeptCardEdit,
+      getCardEditUndoToken,
+      repeatUndo,
+      undoKeptRepeatChange,
+      getRepeatUndoToken,
+      cardCompleteUndo,
+      undoKeptCardComplete,
+      getCardCompleteUndoToken,
+      cardSplitUndo,
+      undoKeptCardSplit,
+      getCardSplitUndoToken,
+      pantryAddUndo,
+      undoKeptPantryAdd,
+      getPantryAddUndoToken,
       moveReviewToToday,
       rescheduleReview,
       undoReviewMoves,
@@ -605,6 +673,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       shoppingRowUndo,
       undoKeptShoppingRowChange,
       getShoppingRowUndoToken,
+      cardEditUndo,
+      undoKeptCardEdit,
+      getCardEditUndoToken,
+      repeatUndo,
+      undoKeptRepeatChange,
+      getRepeatUndoToken,
+      cardCompleteUndo,
+      undoKeptCardComplete,
+      getCardCompleteUndoToken,
+      cardSplitUndo,
+      undoKeptCardSplit,
+      getCardSplitUndoToken,
+      pantryAddUndo,
+      undoKeptPantryAdd,
+      getPantryAddUndoToken,
       moveReviewToToday,
       rescheduleReview,
       undoReviewMoves,

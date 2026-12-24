@@ -186,6 +186,11 @@ describe("useRestoreUndo hook", () => {
       deletedItem: null,
       restock: null,
       shoppingRow: null,
+      cardEdit: null,
+      repeat: null,
+      cardComplete: null,
+      cardSplit: null,
+      pantryAdd: null,
       shoppingTrip: null,
     });
     // Node has no browser storage, so there is nothing to undo here.
