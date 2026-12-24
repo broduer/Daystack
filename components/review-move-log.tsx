@@ -6,7 +6,8 @@ import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { formatShortDate, formatTime, fromDateInputValue, parseIso } from "@/lib/dates";
-import type { KeptClearUndoInfo } from "@/lib/kept-undo";
+import { clearKeptUndoOutcomeToast } from "@/lib/kept-undo-catalog";
+import type { KeptClearUndoInfo, KeptUndoOutcome } from "@/lib/kept-undo";
 import type { ReviewMoveLogEntry } from "@/lib/review-log";
 
 /** Last twenty Week review moves with a clear action that asks first. */
@@ -19,7 +20,7 @@ export function ReviewMoveLog({
 }: {
   entries: ReviewMoveLogEntry[];
   onClear: (confirmed: boolean) => void;
-  onUndoClear: (expectedSavedAt?: string) => boolean;
+  onUndoClear: (expectedSavedAt?: string) => KeptUndoOutcome;
   /** Cleared time of the copy this clear made, so an older toast cannot undo a newer clear. */
   getUndoToken?: () => string | null;
   /** Last cleared log, kept for Undo for up to 24 hours. */
@@ -33,21 +34,9 @@ export function ReviewMoveLog({
     setConfirmOpen(false);
   };
 
-  const handleUndoClear = (expectedSavedAt?: string) => {
-    const restored = onUndoClear(expectedSavedAt);
-    toast(
-      restored
-        ? {
-            title: "Move log restored",
-            description: "The cleared moves are back. Newer moves stay too.",
-            tone: "success",
-          }
-        : {
-            title: "Could not undo clear",
-            description: "The 24-hour Undo copy has expired or a newer clear replaced it. The move log stays as it is.",
-            tone: "danger",
-          },
-    );
+  const handleUndoClear = (count: number, expectedSavedAt?: string) => {
+    const outcome = onUndoClear(expectedSavedAt);
+    toast(clearKeptUndoOutcomeToast("reviewLog", count, outcome));
   };
 
   const handleConfirm = () => {
@@ -62,7 +51,7 @@ export function ReviewMoveLog({
       duration: 7000,
       action: {
         label: "Undo",
-        onClick: () => handleUndoClear(undoToken),
+        onClick: () => handleUndoClear(count, undoToken),
       },
     });
   };

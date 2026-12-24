@@ -1,9 +1,11 @@
 "use client";
 
+import * as React from "react";
 import { KeptUndoNotice } from "@/components/kept-undo-notice";
 import { useApp } from "@/components/app-provider";
 import { Button } from "@/components/ui/button";
 import { useOptionalToast } from "@/components/ui/toast";
+import { formatKeptUndoTimeLeft } from "@/lib/kept-undo-catalog";
 import {
   keptUndoCopyToken,
   keptUndoOutcomeToast,
@@ -19,7 +21,12 @@ export function KeptUndoNotices() {
   const { keptUndoActiveCopies, undoKeptCopy, undoNewestKeptCopy } = useApp();
   const toastContext = useOptionalToast();
   const newest = keptUndoActiveCopies[0] ?? null;
-  const notices = keptUndoActiveCopies.filter((copy) => copy.copy.notice);
+  const [nowMs, setNowMs] = React.useState(() => Date.now());
+
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   if (!newest) return null;
 
@@ -56,12 +63,13 @@ export function KeptUndoNotices() {
           Undo newest copy
         </Button>
       </div>
-      {notices.map((copy) => (
+      {keptUndoActiveCopies.map((copy) => (
         <KeptUndoNotice
           key={copy.id}
-          message={copy.copy.notice!.message}
+          message={copy.copy.notice.message}
           onUndo={() => handleCopyUndo(copy)}
-          actionLabel={copy.copy.notice!.actionLabel}
+          actionLabel={copy.copy.notice.actionLabel}
+          timeLeft={formatKeptUndoTimeLeft(copy.expiresAt, nowMs)}
         />
       ))}
     </div>

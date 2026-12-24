@@ -32,7 +32,7 @@ import {
   serializeFocusLog,
   type FocusLogEntry,
 } from "@/lib/focus-log";
-import type { KeptClearUndoInfo } from "@/lib/kept-undo";
+import type { KeptClearUndoInfo, KeptUndoOutcome } from "@/lib/kept-undo";
 import {
   DEFAULT_FOCUS_GOAL_MINS,
   FOCUS_GOAL_STORAGE_KEY,
@@ -62,7 +62,7 @@ interface FocusContextValue {
   focusHistoryUndo: KeptClearUndoInfo | null;
   clearHistory: () => void;
   /** Brings back the last cleared history and keeps newer sessions. */
-  undoClearHistory: (expectedSavedAt?: string) => boolean;
+  undoClearHistory: (expectedSavedAt?: string) => KeptUndoOutcome;
   /** Cleared time of the active focus-history copy, for its own toast Undo. */
   getFocusHistoryUndoToken: () => string | null;
   startFocus: (itemId: string, minutes?: number) => void;
@@ -87,7 +87,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     hydrated: appHydrated,
     focusHistoryUndo,
     recordFocusHistoryClear,
-    undoClearFocusHistory,
+    undoKeptCopy,
     getFocusHistoryUndoToken,
   } = useApp();
   const { toast } = useToast();
@@ -314,8 +314,8 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
   }, [recordFocusHistoryClear, replaceHistory]);
 
   const undoClearHistory = React.useCallback(
-    (expectedSavedAt?: string) => undoClearFocusHistory(expectedSavedAt),
-    [undoClearFocusHistory],
+    (expectedSavedAt?: string) => undoKeptCopy("focusHistory", expectedSavedAt),
+    [undoKeptCopy],
   );
 
   const startFocus = React.useCallback(

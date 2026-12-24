@@ -31,6 +31,7 @@ import { FieldLabel, Input } from "@/components/ui/input";
 import { ConnectorHelpers } from "@/components/connector-helpers";
 import { useApp } from "@/components/app-provider";
 import { useFocus } from "@/components/focus-provider";
+import { clearKeptUndoOutcomeToast } from "@/lib/kept-undo-catalog";
 import { useCompletion } from "@/components/use-completion";
 import { useToast } from "@/components/ui/toast";
 import { useNow } from "@/components/hooks";
@@ -165,20 +166,8 @@ export function WeekView() {
 
   const handleUndoFocusClear = (countOverride?: number, expectedSavedAt?: string) => {
     const count = countOverride ?? focusHistoryUndo?.count ?? 0;
-    const restored = undoClearHistory(expectedSavedAt);
-    toast(
-      restored
-        ? {
-            title: "Focus history restored",
-            description: `${count === 1 ? "1 session is" : `${count} sessions are`} back. Newer sessions stay too.`,
-            tone: "success",
-          }
-        : {
-            title: "Could not undo clear",
-            description: "The 24-hour Undo copy has expired or a newer clear replaced it. Focus history stays as it is.",
-            tone: "danger",
-          },
-    );
+    const outcome = undoClearHistory(expectedSavedAt);
+    toast(clearKeptUndoOutcomeToast("focusHistory", count, outcome));
   };
 
   const handleClearHistory = () => {
@@ -673,7 +662,7 @@ export function WeekView() {
         open={confirmClear}
         onClose={() => setConfirmClear(false)}
         title="Clear focus history?"
-        description={`This removes ${focusHistory.length === 1 ? "1 finished focus session" : `${focusHistory.length} finished focus sessions`} from this device. Focus totals and the week chart start from zero. You can undo this for a few seconds after clearing.`}
+        description={`This removes ${focusHistory.length === 1 ? "1 finished focus session" : `${focusHistory.length} finished focus sessions`} from this device. Focus totals and the week chart start from zero. You can undo this for 24 hours after clearing.`}
         footer={
           <>
             <Button variant="ghost" onClick={() => setConfirmClear(false)}>

@@ -23,8 +23,8 @@ export interface KeptUndoNoticeCopy {
 export interface KeptUndoCopyMeta {
   /** Plain words for the action this copy undoes, e.g. “Card edit to “Milk””. */
   command: string;
-  /** Shared notice shown on every screen; omitted for restore and trip copies. */
-  notice?: KeptUndoNoticeCopy;
+  /** Shared notice shown on every screen for this copy. */
+  notice: KeptUndoNoticeCopy;
   success: { title: string; description: string; tone?: "default" | "success" };
   failureTitle: string;
   /** Why this copy can no longer restore because local data changed. */

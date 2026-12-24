@@ -48,7 +48,7 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
     reviewLog,
     reviewLogUndo,
     clearReviewLog,
-    undoClearReviewLog,
+    undoKeptCopy,
     getReviewLogUndoToken,
     undoKeptAction,
     getKeptActionToken,
@@ -452,7 +452,7 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
             entries={reviewLog}
             keptUndo={reviewLogUndo}
             onClear={clearReviewLog}
-            onUndoClear={undoClearReviewLog}
+            onUndoClear={(token) => undoKeptCopy("reviewLog", token)}
             getUndoToken={getReviewLogUndoToken}
           />
 

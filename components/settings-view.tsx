@@ -10,6 +10,7 @@ import { useApp } from "@/components/app-provider";
 import { useFocus } from "@/components/focus-provider";
 import { ReminderHistoryList } from "@/components/reminder-history-list";
 import { KeptUndoRecoveryCard } from "@/components/kept-undo-recovery-card";
+import { clearKeptUndoOutcomeToast } from "@/lib/kept-undo-catalog";
 import type { FocusNotificationPermission } from "@/lib/focus";
 import {
   getNativeReminderPermission,
@@ -23,7 +24,7 @@ export function SettingsView() {
     hydrated,
     reminderHistory,
     clearReminderHistory,
-    undoClearReminderHistory,
+    undoKeptCopy,
     getReminderHistoryUndoToken,
     restoreUndo,
     undoRestore,
@@ -76,22 +77,9 @@ export function SettingsView() {
               ? "Unavailable"
               : "On";
 
-  const handleUndoClearReminderHistory = (expectedSavedAt?: string) => {
-    const restored = undoClearReminderHistory(expectedSavedAt);
-    toast(
-      restored
-        ? {
-            title: "Reminder history restored",
-            description: "The cleared reminders are back. Newer ones stay too.",
-            tone: "success",
-          }
-        : {
-            title: "Could not undo clear",
-            description:
-              "The 24-hour Undo copy has expired or a newer clear replaced it. Reminder history stays as it is.",
-            tone: "danger",
-          },
-    );
+  const handleUndoClearReminderHistory = (count: number, expectedSavedAt?: string) => {
+    const outcome = undoKeptCopy("reminderHistory", expectedSavedAt);
+    toast(clearKeptUndoOutcomeToast("reminderHistory", count, outcome));
   };
 
   const handleUndoRestore = () => {
@@ -124,7 +112,7 @@ export function SettingsView() {
       duration: 7000,
       action: {
         label: "Undo",
-        onClick: () => handleUndoClearReminderHistory(undoToken),
+        onClick: () => handleUndoClearReminderHistory(count, undoToken),
       },
     });
   };

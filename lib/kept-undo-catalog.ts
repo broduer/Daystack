@@ -1,5 +1,9 @@
 import { KEPT_UNDO_KEYS, type KeptUndoKeyName } from "./kept-undo-keys";
-import { KEPT_UNDO_SLOTS } from "./kept-action-slots";
+import {
+  KEPT_UNDO_SLOTS,
+  keptUndoSlot,
+  type KeptClearSlotId,
+} from "./kept-action-slots";
 import {
   loadStoredRestoreUndo,
   restoreUndoSummary,
@@ -13,7 +17,13 @@ import {
   shoppingTripSummaryExpiresAt,
   type ShoppingTripSummaryRecord,
 } from "./shopping-trip";
-import type { KeptUndoCopyMeta, KeptUndoStorage } from "./kept-undo";
+import {
+  keptUndoOutcomeToast,
+  type KeptUndoCopyMeta,
+  type KeptUndoOutcome,
+  type KeptUndoStorage,
+  type KeptUndoToastOptions,
+} from "./kept-undo";
 
 export type KeptUndoRecoveryId = KeptUndoKeyName;
 
@@ -35,6 +45,10 @@ export function restoreKeptUndoCopyMeta(
   const cards = summary.cardCount === 1 ? "card" : "cards";
   return {
     command: `Restore backup (${summary.cardCount} ${cards})`,
+    notice: {
+      message: `Restore backup (${summary.cardCount} ${cards}) is kept for Undo for 24 hours.`,
+      actionLabel: "Undo restore",
+    },
     success: {
       title: "Restore undone",
       description:
@@ -54,6 +68,10 @@ export function shoppingTripKeptUndoCopyMeta(
   const rows = count === 1 ? "row" : "rows";
   return {
     command: `Shopping trip (${count} ${rows})`,
+    notice: {
+      message: `Shopping trip (${count} ${rows}) is kept for Undo for 24 hours.`,
+      actionLabel: "Undo trip",
+    },
     success: {
       title: "Shopping trip undone",
       description: "The trip rows and stock are back as they were.",
@@ -222,6 +240,27 @@ export function removeStoredKeptUndoCopy(
 }
 
 export { SHOPPING_TRIP_SUMMARY_STORAGE_KEY };
+
+/** Clear-log slot wording for a toast, independent of the current saved copy. */
+export function clearKeptUndoCopyMeta(
+  id: KeptClearSlotId,
+  count = 0,
+): KeptUndoCopyMeta {
+  const slot = keptUndoSlot(id);
+  return slot.copy({
+    clearedAt: new Date(0).toISOString(),
+    entries: Array.from({ length: count }, () => ({})),
+  });
+}
+
+/** One toast for a clear-log Undo click, using the same reason text as Recovery. */
+export function clearKeptUndoOutcomeToast(
+  id: KeptClearSlotId,
+  count: number,
+  outcome: KeptUndoOutcome,
+): KeptUndoToastOptions {
+  return keptUndoOutcomeToast(outcome, clearKeptUndoCopyMeta(id, count));
+}
 
 /** Clears all stored kept Undo copies, including the restore copy. */
 export function clearAllStoredKeptUndos(
