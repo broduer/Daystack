@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import {
   ALL_KEPT_UNDO_KINDS,
   buildKeptUndoScenario,
+  makeScenarioItem,
   type KeptUndoKind,
   type KeptUndoScenario,
 } from "../helpers/kept-undo-scenarios";
@@ -23,7 +24,12 @@ import {
   serializeReviewMoveLog,
   REVIEW_MOVE_LOG_STORAGE_KEY,
 } from "../../lib/review-log";
-import { emptyReset, serializePersisted, STORAGE_KEY } from "../../lib/storage";
+import {
+  emptyReset,
+  serializeBackup,
+  serializePersisted,
+  STORAGE_KEY,
+} from "../../lib/storage";
 import type { Item } from "../../lib/types";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -45,10 +51,12 @@ async function storedKey(page: Page, key: string): Promise<string | null> {
 
 async function seedRawStorage(page: Page, storage: Record<string, string>): Promise<void> {
   await page.addInitScript((entries) => {
+    if (window.localStorage.getItem("__daystack_raw_seeded") === "1") return;
     window.localStorage.clear();
     for (const [key, value] of Object.entries(entries)) {
       window.localStorage.setItem(key, value);
     }
+    window.localStorage.setItem("__daystack_raw_seeded", "1");
   }, storage);
 }
 
@@ -244,6 +252,90 @@ test("an expired shopping-trip notice is hidden on another screen and its copy i
   await expect(page.getByText("Shopping trip (1 row)")).toHaveCount(0);
   await expect(page.locator("[data-kept-undo-notice]")).toHaveCount(0);
   await expect.poll(() => storedKey(page, trip.copyKey)).toBeNull();
+});
+
+test("a real backup restore shows its notice on another screen and Undo restores from the notice", async ({
+  page,
+}) => {
+  const now = Date.now();
+  const current = makeScenarioItem(new Date(now), {
+    id: "current-card",
+    title: "Current card",
+    nextAction: "Stay here.",
+  });
+  const restored = makeScenarioItem(new Date(now), {
+    id: "restored-card",
+    title: "Restored card",
+    nextAction: "Back again.",
+  });
+  const backup = serializeBackup(
+    { items: [restored], reset: emptyReset(new Date(now)) },
+    new Date(now),
+  );
+  await seedRawStorage(page, {
+    [STORAGE_KEY]: serializePersisted({ items: [current], reset: emptyReset(new Date(now)) }),
+  });
+  await page.goto("/week");
+  await page.locator('#main-content input[type="file"]').setInputFiles({
+    name: "daystack-backup.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(backup, "utf8"),
+  });
+  const dialog = page.locator("dialog[open]").filter({ hasText: "Restore this backup?" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Restore backup", exact: true }).click();
+  await expect(page.getByText("Backup restored")).toBeVisible();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.restore)).not.toBeNull();
+
+  await page.goto("/pantry");
+  const notice = page.locator("[data-kept-undo-notice]");
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toContainText("Restore backup (1 card) is kept for Undo for 24 hours.");
+  await expect(notice.locator("[data-kept-undo-time-left]")).toHaveText(/\d+h( \d+m)? left/);
+  await notice.getByRole("button", { name: "Undo restore", exact: true }).click();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.restore)).toBeNull();
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByText("Restore undone")).toBeVisible();
+  const raw = await readStored(page, [STORAGE_KEY]);
+  const items = (JSON.parse(raw[STORAGE_KEY] ?? "{}") as { items?: Item[] }).items ?? [];
+  expect(items.map((item) => item.id)).toEqual(["current-card"]);
+});
+
+test("a real shopping trip shows its notice on another screen and Undo restores from the notice", async ({
+  page,
+}) => {
+  const now = Date.now();
+  const pasta = makeScenarioItem(new Date(now), {
+    id: "pasta",
+    title: "Pasta",
+    nextAction: "Cook it.",
+    category: "Food",
+    locationHint: "Cupboard",
+    quantity: 0,
+    unit: "box",
+    lowStockThreshold: 2,
+  });
+  await seedRawStorage(page, {
+    [STORAGE_KEY]: serializePersisted({ items: [pasta], reset: emptyReset(new Date(now)) }),
+  });
+  await page.goto("/pantry");
+  await page.getByRole("button", { name: "Start shopping trip" }).click();
+  await page.getByRole("checkbox", { name: "Tick Pasta as bought" }).click();
+  await page.getByRole("button", { name: "Add 1 ticked shopping row to Pantry" }).click();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.shoppingTrip)).not.toBeNull();
+
+  await page.goto("/week");
+  const notice = page.locator("[data-kept-undo-notice]");
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toContainText("Shopping trip (1 row) is kept for Undo for 24 hours.");
+  await expect(notice.locator("[data-kept-undo-time-left]")).toHaveText(/\d+h( \d+m)? left/);
+  await notice.getByRole("button", { name: "Undo trip", exact: true }).click();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.shoppingTrip)).toBeNull();
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByText("Shopping trip undone")).toBeVisible();
+  const raw = await readStored(page, [STORAGE_KEY]);
+  const items = (JSON.parse(raw[STORAGE_KEY] ?? "{}") as { items?: Item[] }).items ?? [];
+  expect(items.find((item) => item.id === "pasta")?.quantity).toBe(0);
 });
 
 test("Review move log toast Undo says why when its copy was replaced", async ({ page }) => {

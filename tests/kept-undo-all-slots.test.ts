@@ -22,6 +22,7 @@ import {
 import { parseReminderHistory } from "../lib/reminder-history";
 import { parseReviewMoveLog } from "../lib/review-log";
 import { STORAGE_KEY } from "../lib/storage";
+import { KEPT_UNDO_KEYS } from "../lib/kept-undo-keys";
 import type { Item } from "../lib/types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -156,6 +157,12 @@ afterEach(async () => {
   }
   document.body.innerHTML = "";
   window.localStorage.clear();
+});
+
+describe("kept Undo scenario coverage", () => {
+  it("covers every kept Undo storage key", () => {
+    expect([...ALL_KEPT_UNDO_KINDS].sort()).toEqual(Object.keys(KEPT_UNDO_KEYS).sort());
+  });
 });
 
 describe("every kept Undo slot kind in Recovery", () => {
