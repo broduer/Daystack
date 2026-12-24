@@ -7,9 +7,11 @@ import { describeItemHistoryEntry, type ItemHistoryEntry } from "@/lib/item-hist
 export function ItemHistoryList({
   entries,
   ariaLabel,
+  showItemTitle = false,
 }: {
   entries: ItemHistoryEntry[];
   ariaLabel: string;
+  showItemTitle?: boolean;
 }) {
   if (entries.length === 0) {
     return (
@@ -29,6 +31,11 @@ export function ItemHistoryList({
             className="flex items-start justify-between gap-3 rounded-2xl border border-line/70 bg-canvas/30 px-3 py-2.5"
           >
             <div className="min-w-0 flex-1">
+              {showItemTitle ? (
+                <p className="break-words text-[11px] font-bold uppercase tracking-[0.1em] text-faint">
+                  {entry.itemTitle}
+                </p>
+              ) : null}
               <p className="break-words text-sm font-semibold text-ink/90">
                 {summary.title} · {summary.quantityChange}
               </p>

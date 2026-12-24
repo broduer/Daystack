@@ -39,7 +39,7 @@ export interface CardEditErrors {
 }
 
 export type CardEditOutcome =
-  | { ok: true; item: Item; previous: Item }
+  | { ok: true; item: Item; previous: Item; historyEntryIds?: string[] }
   | { ok: false; errors: CardEditErrors };
 
 /** Builds the edit form values from a saved card. */

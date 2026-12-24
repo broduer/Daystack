@@ -14,6 +14,12 @@ interface PendingRestore {
   name: string;
   focusCount: number | null;
   searchCount: number | null;
+  historyCount: number | null;
+}
+
+function joinAnd(parts: string[]): string {
+  if (parts.length <= 1) return parts.join("");
+  return `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
 }
 
 function pendingSummary(pending: PendingRestore): string {
@@ -24,9 +30,24 @@ function pendingSummary(pending: PendingRestore): string {
   if (pending.searchCount !== null) {
     extras.push(`${pending.searchCount} saved ${pending.searchCount === 1 ? "search" : "searches"}`);
   }
+  if (pending.historyCount !== null) {
+    extras.push(`${pending.historyCount} item history ${pending.historyCount === 1 ? "entry" : "entries"}`);
+  }
   return extras.length > 0
-    ? `${cardCount(pending.count)}, ${extras.join(", and ")}`
+    ? `${cardCount(pending.count)}, ${joinAnd(extras)}`
     : cardCount(pending.count);
+}
+
+function restoreExtrasText(pending: PendingRestore): { restored: string[]; kept: string[] } {
+  const restored: string[] = [];
+  const kept: string[] = [];
+  if (pending.focusCount !== null) restored.push("focus history");
+  else kept.push("focus history");
+  if (pending.searchCount !== null) restored.push("saved searches");
+  else kept.push("saved searches");
+  if (pending.historyCount !== null) restored.push("item history");
+  else kept.push("item history");
+  return { restored, kept };
 }
 
 function cardCount(count: number): string {
@@ -105,6 +126,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       name: file.name,
       focusCount: parsed.focusHistory === null ? null : parsed.focusHistory.length,
       searchCount: parsed.savedSearches === null ? null : parsed.savedSearches.length,
+      historyCount: parsed.itemHistory === null ? null : parsed.itemHistory.length,
     });
   };
 
@@ -121,10 +143,14 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       });
       return;
     }
-    const extrasRestored = restoring.focusCount !== null || restoring.searchCount !== null;
+    const extras = restoreExtrasText(restoring);
+    const keptText =
+      extras.kept.length > 0
+        ? ` This file has no ${joinAnd(extras.kept)}, so the local ${extras.kept.length === 1 ? "copy stays" : "copies stay"} as ${extras.kept.length === 1 ? "it is" : "they are"}.`
+        : "";
     toast({
       title: "Backup restored",
-      description: `${cardCount(count)} ${count === 1 ? "is" : "are"} back on this device.${extrasRestored ? " Focus history and saved searches are restored too." : " This older file has no focus history or saved searches, so those stay as they are."}`,
+      description: `${cardCount(count)} ${count === 1 ? "is" : "are"} back on this device.${extras.restored.length > 0 ? ` ${joinAnd(extras.restored).replace(/^./, (letter) => letter.toUpperCase())} restored too.` : ""}${keptText}`,
       tone: "success",
     });
   };
@@ -141,14 +167,15 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     />
   );
 
+  const pendingExtras = pending ? restoreExtrasText(pending) : null;
   const restoreDialog = (
     <Modal
       open={pending !== null}
       onClose={() => setPending(null)}
       title="Restore this backup?"
       description={
-        pending
-          ? `${pending.name} has ${pendingSummary(pending)}. Restoring replaces the cards and Sunday Reset checklist${pending.focusCount !== null ? ", focus history" : ""}${pending.searchCount !== null ? ", and saved searches" : ""} on this device.${pending.focusCount === null && pending.searchCount === null ? " This older file has no focus history or saved searches, so those stay as they are." : ""} This cannot be undone.`
+        pending && pendingExtras
+          ? `${pending.name} has ${pendingSummary(pending)}. Restoring replaces the cards and Sunday Reset checklist on this device${pendingExtras.restored.length > 0 ? `, and restores ${joinAnd(pendingExtras.restored)}` : ""}.${pendingExtras.kept.length > 0 ? ` This file has no ${joinAnd(pendingExtras.kept)}, so the local ${pendingExtras.kept.length === 1 ? "copy stays" : "copies stay"} as ${pendingExtras.kept.length === 1 ? "it is" : "they are"}.` : ""} This cannot be undone.`
           : ""
       }
       footer={
@@ -207,8 +234,8 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
           </span>
         </div>
         <p className="mt-2 text-xs leading-relaxed text-faint">
-          Saved only in this browser. The backup holds cards, the Sunday Reset checklist, focus history, and saved
-          searches. Download a JSON copy to keep your stack safe or move it later.
+          Saved only in this browser. The backup holds cards, the Sunday Reset checklist, focus history, saved
+          searches, and item history. Download a JSON copy to keep your stack safe or move it later.
         </p>
         <div className="mt-3.5 grid grid-cols-2 gap-2">
           <Button

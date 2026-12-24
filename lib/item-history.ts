@@ -6,7 +6,16 @@ import type { Item } from "./types";
 export const ITEM_HISTORY_STORAGE_KEY = "daystack:item-history:v1";
 export const ITEM_HISTORY_LIMIT = 100;
 
-export type ItemHistoryKind = "restock";
+export const ITEM_HISTORY_KINDS = [
+  "restock",
+  "stock-edit",
+  "used",
+  "expiry-change",
+  "added",
+  "deleted",
+] as const;
+export type ItemHistoryKind = (typeof ITEM_HISTORY_KINDS)[number];
+export type PantryHistoryKind = Exclude<ItemHistoryKind, "restock">;
 
 export interface ItemHistoryEntry {
   id: string;
@@ -15,6 +24,7 @@ export interface ItemHistoryEntry {
   /** ISO timestamp when the change happened. */
   changedAt: string;
   kind: ItemHistoryKind;
+  /** Positive stock added by a Restock or an add; zero for other changes. */
   quantityAdded: number;
   quantityBefore: number;
   quantityAfter: number;
@@ -35,23 +45,35 @@ const isoString = z.string().refine((value) => !Number.isNaN(new Date(value).get
   message: "Invalid date",
 });
 
-const itemHistoryEntrySchema = z.object({
-  id: z.string().min(1).max(120),
-  itemId: z.string().min(1),
-  itemTitle: z.string().min(1).max(200),
-  changedAt: isoString,
-  kind: z.literal("restock"),
-  quantityAdded: z.number().finite().positive().max(999),
-  quantityBefore: z.number().finite().min(0).max(999),
-  quantityAfter: z.number().finite().min(0).max(999),
-  unit: z.string().max(24).nullable(),
-  expiryBefore: isoString.nullable(),
-  expiryAfter: isoString.nullable(),
-});
+export const itemHistoryEntrySchema = z
+  .object({
+    id: z.string().min(1).max(120),
+    itemId: z.string().min(1),
+    itemTitle: z.string().min(1).max(200),
+    changedAt: isoString,
+    kind: z.enum(ITEM_HISTORY_KINDS),
+    quantityAdded: z.number().finite().min(0).max(999),
+    quantityBefore: z.number().finite().min(0).max(999),
+    quantityAfter: z.number().finite().min(0).max(999),
+    unit: z.string().max(24).nullable(),
+    expiryBefore: isoString.nullable(),
+    expiryAfter: isoString.nullable(),
+  })
+  .superRefine((entry, context) => {
+    if (entry.kind === "restock" && entry.quantityAdded <= 0) {
+      context.addIssue({
+        code: "custom",
+        path: ["quantityAdded"],
+        message: "A restock must add stock.",
+      });
+    }
+  });
+
+export const itemHistoryEntriesSchema = z.array(itemHistoryEntrySchema).max(500);
 
 const itemHistoryFileSchema = z.object({
   version: z.literal(1),
-  entries: z.array(itemHistoryEntrySchema).max(500),
+  entries: itemHistoryEntriesSchema,
 });
 
 /** Newest first, unique ids, capped at the last hundred changes. */
@@ -94,6 +116,71 @@ export function buildRestockHistoryEntry(
   };
 }
 
+/**
+ * Builds one history row for a Pantry stock change. An add has no before item;
+ * a delete has no after item. Used and deleted items count as zero stock after
+ * the change. Used keeps the item's expiry; deleted clears it.
+ */
+export function buildPantryHistoryEntry(
+  kind: PantryHistoryKind,
+  before: Item | null,
+  after: Item | null,
+  changedAt: string,
+  id: string,
+): ItemHistoryEntry {
+  const base = after ?? before;
+  if (!base) throw new Error("Item history needs an item before or after the change.");
+  const quantityBefore = kind === "added" ? 0 : (before?.quantity ?? 0);
+  const quantityAfter = kind === "used" || kind === "deleted" ? 0 : (after?.quantity ?? 0);
+  const expiryBefore = kind === "added" ? null : (before?.expiresAt ?? null);
+  const expiryAfter = kind === "deleted" ? null : ((after ?? before)?.expiresAt ?? null);
+  return {
+    id,
+    itemId: base.id,
+    itemTitle: base.title,
+    changedAt,
+    kind,
+    quantityAdded: kind === "added" ? quantityAfter : 0,
+    quantityBefore,
+    quantityAfter,
+    unit: base.unit ?? null,
+    expiryBefore,
+    expiryAfter,
+  };
+}
+
+/**
+ * Builds the history rows caused by one card edit. Expiry changes and stock
+ * edits are logged separately when both happen together. Moving a Food item
+ * out of Pantry counts as a delete; moving one into Pantry counts as an add.
+ */
+export function buildItemHistoryEntriesForEdit(
+  before: Item,
+  after: Item,
+  changedAt: string,
+  makeId: () => string,
+): ItemHistoryEntry[] {
+  const entries: ItemHistoryEntry[] = [];
+  const beforeFood = before.category === "Food";
+  const afterFood = after.category === "Food";
+  if (beforeFood && !afterFood) {
+    entries.push(buildPantryHistoryEntry("deleted", before, null, changedAt, makeId()));
+    return entries;
+  }
+  if (!beforeFood && afterFood) {
+    entries.push(buildPantryHistoryEntry("added", null, after, changedAt, makeId()));
+    return entries;
+  }
+  if (!beforeFood) return entries;
+  if (after.quantity !== before.quantity) {
+    entries.push(buildPantryHistoryEntry("stock-edit", before, after, changedAt, makeId()));
+  }
+  if ((before.expiresAt ?? null) !== (after.expiresAt ?? null)) {
+    entries.push(buildPantryHistoryEntry("expiry-change", before, after, changedAt, makeId()));
+  }
+  return entries;
+}
+
 /** Adds one or more history rows at the top and keeps the last hundred changes. */
 export function recordItemHistory(
   current: ItemHistoryEntry[],
@@ -113,6 +200,14 @@ export function removeItemHistoryEntry(
   return next.length === current.length ? current : next;
 }
 
+/** A backup with item history replaces the local log; an older backup keeps it. */
+export function resolveImportedItemHistory(
+  imported: ItemHistoryEntry[] | null,
+  local: ItemHistoryEntry[],
+): ItemHistoryEntry[] {
+  return imported === null ? local : normalizeItemHistory(imported);
+}
+
 export function parseItemHistory(raw: string | null): ItemHistoryEntry[] {
   if (!raw) return [];
   try {
@@ -128,6 +223,15 @@ export function serializeItemHistory(entries: ItemHistoryEntry[]): string {
   return JSON.stringify({ version: 1, entries: normalizeItemHistory(entries) });
 }
 
+const HISTORY_TITLES: Record<ItemHistoryKind, string> = {
+  restock: "Restocked",
+  "stock-edit": "Stock edited",
+  used: "Used",
+  "expiry-change": "Expiry changed",
+  added: "Added",
+  deleted: "Deleted",
+};
+
 /** Plain text parts for the item history row: what changed in stock and expiry. */
 export function describeItemHistoryEntry(entry: ItemHistoryEntry): ItemHistoryDescription {
   const added = quantityLabel({ quantity: entry.quantityAdded, unit: entry.unit });
@@ -135,11 +239,23 @@ export function describeItemHistoryEntry(entry: ItemHistoryEntry): ItemHistoryDe
   const after = quantityLabel({ quantity: entry.quantityAfter, unit: entry.unit });
   const beforeExpiry = parseIso(entry.expiryBefore);
   const afterExpiry = parseIso(entry.expiryAfter);
+  let quantityChange: string;
+  if (entry.kind === "restock" || entry.kind === "added") {
+    quantityChange = `+${added} (${before} → ${after})`;
+  } else if (entry.kind === "expiry-change") {
+    quantityChange = `${before} in stock`;
+  } else {
+    quantityChange = `${before} → ${after}`;
+  }
+  const beforeExpiryText = beforeExpiry ? formatShortDate(beforeExpiry) : "none";
+  const afterExpiryText = afterExpiry ? formatShortDate(afterExpiry) : "none";
+  const expiryChange =
+    beforeExpiryText === afterExpiryText
+      ? `Expiry ${afterExpiryText}`
+      : `Expiry ${beforeExpiryText} → ${afterExpiryText}`;
   return {
-    title: "Restocked",
-    quantityChange: `+${added} (${before} → ${after})`,
-    expiryChange: `Expiry ${beforeExpiry ? formatShortDate(beforeExpiry) : "none"} → ${
-      afterExpiry ? formatShortDate(afterExpiry) : "none"
-    }`,
+    title: HISTORY_TITLES[entry.kind],
+    quantityChange,
+    expiryChange,
   };
 }
