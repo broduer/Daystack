@@ -23,6 +23,7 @@ import { BackupControls } from "@/components/backup-controls";
 import { CalendarExportButton } from "@/components/calendar-export-button";
 import { CardEditButton } from "@/components/card-edit-button";
 import { WeekReviewPanel } from "@/components/week-review-panel";
+import { FocusHeatmap } from "@/components/focus-heatmap";
 import { CalendarReminderCard } from "@/components/calendar-settings";
 import { Modal } from "@/components/ui/modal";
 import { FieldLabel, Input } from "@/components/ui/input";
@@ -473,6 +474,8 @@ export function WeekView() {
                 ))}
               </ul>
             </div>
+
+            <FocusHeatmap entries={focusHistory} now={now} />
 
             <form
               onSubmit={handleSaveGoal}
