@@ -49,7 +49,7 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
     reviewLogUndo,
     clearReviewLog,
     undoKeptCopy,
-    getReviewLogUndoToken,
+    getKeptUndoCopyToken,
     undoKeptAction,
     getKeptActionToken,
   } = useApp();
@@ -453,7 +453,7 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
             keptUndo={reviewLogUndo}
             onClear={clearReviewLog}
             onUndoClear={(token) => undoKeptCopy("reviewLog", token)}
-            getUndoToken={getReviewLogUndoToken}
+            getUndoToken={() => getKeptUndoCopyToken("reviewLog")}
           />
 
           <div aria-labelledby="review-done-heading">

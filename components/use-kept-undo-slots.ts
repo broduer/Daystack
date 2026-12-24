@@ -330,7 +330,7 @@ export function useKeptUndoSlots({
         try {
           raw = storage.getItem(slot.key);
         } catch {
-          raw = null;
+          return { undone: false, reason: "unavailable" };
         }
         if (raw === null) {
           serializedRef.current[id] = null;

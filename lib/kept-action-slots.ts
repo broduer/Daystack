@@ -128,6 +128,8 @@ export interface KeptClearSlotSpec {
   recovery: (record: unknown) => { label: string; restores: string };
   /** Copy wording shared by Recovery, notices, and the newest-copy command. */
   copy: (record: unknown) => KeptUndoCopyMeta;
+  /** Copy wording for a count before or after a saved record exists. */
+  copyForCount: (count: number) => KeptUndoCopyMeta;
 }
 
 export type KeptUndoSlotSpec = KeptActionSlotSpec | KeptClearSlotSpec;
@@ -177,7 +179,7 @@ function defineClearSlot<TEntry>(spec: {
   buildRecord: (entries: TEntry[], now: Date) => KeptClearUndoRecord<TEntry>;
   apply: (access: KeptUndoClearAccess, record: KeptClearUndoRecord<TEntry>) => boolean;
   recovery: (record: KeptClearUndoRecord<TEntry>) => { label: string; restores: string };
-  copy: (record: KeptClearUndoRecord<TEntry>) => KeptUndoCopyMeta;
+  copyForCount: (count: number) => KeptUndoCopyMeta;
 }): KeptClearSlotSpec {
   return {
     kind: "clear",
@@ -189,8 +191,17 @@ function defineClearSlot<TEntry>(spec: {
     apply: (access, record) =>
       spec.apply(access, record as KeptClearUndoRecord<TEntry>),
     recovery: (record) => spec.recovery(record as KeptClearUndoRecord<TEntry>),
-    copy: (record) => spec.copy(record as KeptClearUndoRecord<TEntry>),
+    copy: (record) =>
+      spec.copyForCount((record as KeptClearUndoRecord<TEntry>).entries.length),
+    copyForCount: (count) => spec.copyForCount(count),
   };
+}
+
+/** True when every cleared entry survived the live log merge, so nothing was dropped. */
+function restoredAllCleared<T extends { id: string }>(restored: T[], cleared: T[]): boolean {
+  if (cleared.length === 0) return true;
+  const ids = new Set(restored.map((entry) => entry.id));
+  return cleared.every((entry) => ids.has(entry.id));
 }
 
 function restockRestores(record: KeptActionRecord<RestockUndoPayload>): string {
@@ -256,9 +267,9 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
     buildRecord: createReviewClearUndoRecord,
     apply: (access, record) => {
       if (!access.getReviewEntries || !access.setReviewEntries) return false;
-      access.setReviewEntries(
-        restoreReviewMoveLog(access.getReviewEntries(), record.entries),
-      );
+      const restored = restoreReviewMoveLog(access.getReviewEntries(), record.entries);
+      if (!restoredAllCleared(restored, record.entries)) return false;
+      access.setReviewEntries(restored);
       return true;
     },
     recovery: (record) => {
@@ -268,8 +279,7 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
         restores: `${count} cleared ${count === 1 ? "move" : "moves"} in the Week review move log`,
       };
     },
-    copy: (record) => {
-      const count = record.entries.length;
+    copyForCount: (count) => {
       const moves = count === 1 ? "move" : "moves";
       return {
         command: `Clear review move log (${count} ${moves})`,
@@ -293,9 +303,9 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
     buildRecord: createReminderClearUndoRecord,
     apply: (access, record) => {
       if (!access.getReminderEntries || !access.setReminderEntries) return false;
-      access.setReminderEntries(
-        restoreReminderHistory(access.getReminderEntries(), record.entries),
-      );
+      const restored = restoreReminderHistory(access.getReminderEntries(), record.entries);
+      if (!restoredAllCleared(restored, record.entries)) return false;
+      access.setReminderEntries(restored);
       return true;
     },
     recovery: (record) => {
@@ -305,8 +315,7 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
         restores: `${count} cleared ${count === 1 ? "reminder" : "reminders"} in reminder history`,
       };
     },
-    copy: (record) => {
-      const count = record.entries.length;
+    copyForCount: (count) => {
       const reminders = count === 1 ? "reminder" : "reminders";
       return {
         command: `Clear reminder history (${count} ${reminders})`,
@@ -330,7 +339,9 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
     buildRecord: createFocusClearUndoRecord,
     apply: (access, record) => {
       if (!access.getFocusEntries || !access.setFocusEntries) return false;
-      access.setFocusEntries(restoreFocusHistory(access.getFocusEntries(), record.entries));
+      const restored = restoreFocusHistory(access.getFocusEntries(), record.entries);
+      if (!restoredAllCleared(restored, record.entries)) return false;
+      access.setFocusEntries(restored);
       return true;
     },
     recovery: (record) => {
@@ -340,8 +351,7 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
         restores: `${count} cleared focus ${count === 1 ? "session" : "sessions"}`,
       };
     },
-    copy: (record) => {
-      const count = record.entries.length;
+    copyForCount: (count) => {
       const sessions = count === 1 ? "session" : "sessions";
       return {
         command: `Clear focus history (${count} ${sessions})`,

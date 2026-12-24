@@ -171,27 +171,15 @@ interface AppContextValue {
   /** The last cleared move log is kept for Undo for up to 24 hours. */
   reviewLogUndo: KeptClearUndoInfo | null;
   clearReviewLog: (confirmed?: boolean) => void;
-  /** Restores the last cleared log and keeps moves made after the clear. */
-  undoClearReviewLog: (expectedSavedAt?: string) => boolean;
-  /** Cleared time of the active review-log copy, for its own toast Undo. */
-  getReviewLogUndoToken: () => string | null;
   reminderHistory: ReminderHistoryEntry[];
   /** The last cleared reminder history is kept for Undo for up to 24 hours. */
   reminderHistoryUndo: KeptClearUndoInfo | null;
   recordReminderEvents: (events: ReminderHistoryEvent[]) => void;
   clearReminderHistory: (confirmed?: boolean) => void;
-  /** Restores the last cleared reminder history and keeps newer reminders. */
-  undoClearReminderHistory: (expectedSavedAt?: string) => boolean;
-  /** Cleared time of the active reminder-history copy, for its own toast Undo. */
-  getReminderHistoryUndoToken: () => string | null;
   /** The last cleared focus history is kept for Undo for up to 24 hours. */
   focusHistoryUndo: KeptClearUndoInfo | null;
   /** Saves a kept copy when the focus history is cleared. */
   recordFocusHistoryClear: (entries: FocusLogEntry[]) => boolean;
-  /** Restores the last cleared focus history and keeps newer sessions. */
-  undoClearFocusHistory: (expectedSavedAt?: string) => boolean;
-  /** Cleared time of the active focus-history copy, for its own toast Undo. */
-  getFocusHistoryUndoToken: () => string | null;
   restockState: RestockState;
   itemHistory: ItemHistoryEntry[];
   shoppingState: ShoppingState;
@@ -332,14 +320,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     reminderHistoryUndo,
     focusHistoryUndo,
     clearReviewLog,
-    undoClearReviewLog,
-    getReviewLogUndoToken,
     clearReminderHistory,
-    undoClearReminderHistory,
-    getReminderHistoryUndoToken,
     recordFocusHistoryClear,
-    undoClearFocusHistory,
-    getFocusHistoryUndoToken,
     clearKeptUndos: clearKeptClearUndos,
   } = useKeptClearUndoApi(keptUndoSlots, clearUndoAccess);
   const {
@@ -820,18 +802,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       reviewLog,
       reviewLogUndo,
       clearReviewLog,
-      undoClearReviewLog,
-      getReviewLogUndoToken,
       reminderHistory,
       reminderHistoryUndo,
       recordReminderEvents,
       clearReminderHistory,
-      undoClearReminderHistory,
-      getReminderHistoryUndoToken,
       focusHistoryUndo,
       recordFocusHistoryClear,
-      undoClearFocusHistory,
-      getFocusHistoryUndoToken,
       restockState,
       itemHistory,
       shoppingState,
@@ -865,18 +841,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       reviewLog,
       reviewLogUndo,
       clearReviewLog,
-      undoClearReviewLog,
-      getReviewLogUndoToken,
       reminderHistory,
       reminderHistoryUndo,
       recordReminderEvents,
       clearReminderHistory,
-      undoClearReminderHistory,
-      getReminderHistoryUndoToken,
       focusHistoryUndo,
       recordFocusHistoryClear,
-      undoClearFocusHistory,
-      getFocusHistoryUndoToken,
       restockState,
       itemHistory,
       shoppingState,

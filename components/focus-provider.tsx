@@ -32,7 +32,7 @@ import {
   serializeFocusLog,
   type FocusLogEntry,
 } from "@/lib/focus-log";
-import type { KeptClearUndoInfo, KeptUndoOutcome } from "@/lib/kept-undo";
+import type { KeptClearUndoInfo } from "@/lib/kept-undo";
 import {
   DEFAULT_FOCUS_GOAL_MINS,
   FOCUS_GOAL_STORAGE_KEY,
@@ -61,10 +61,6 @@ interface FocusContextValue {
   /** The last cleared focus history is kept for Undo for up to 24 hours. */
   focusHistoryUndo: KeptClearUndoInfo | null;
   clearHistory: () => void;
-  /** Brings back the last cleared history and keeps newer sessions. */
-  undoClearHistory: (expectedSavedAt?: string) => KeptUndoOutcome;
-  /** Cleared time of the active focus-history copy, for its own toast Undo. */
-  getFocusHistoryUndoToken: () => string | null;
   startFocus: (itemId: string, minutes?: number) => void;
   pauseOrResume: () => void;
   restartTimer: () => void;
@@ -87,8 +83,6 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     hydrated: appHydrated,
     focusHistoryUndo,
     recordFocusHistoryClear,
-    undoKeptCopy,
-    getFocusHistoryUndoToken,
   } = useApp();
   const { toast } = useToast();
   const [state, setState] = React.useState<FocusState>(defaultFocusState);
@@ -313,11 +307,6 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     replaceHistory(clearFocusHistory(snapshot, true));
   }, [recordFocusHistoryClear, replaceHistory]);
 
-  const undoClearHistory = React.useCallback(
-    (expectedSavedAt?: string) => undoKeptCopy("focusHistory", expectedSavedAt),
-    [undoKeptCopy],
-  );
-
   const startFocus = React.useCallback(
     (itemId: string, overrideMinutes?: number) => {
       const current = stateRef.current;
@@ -499,8 +488,6 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
       setMinutes,
       setGoalMinutes,
       clearHistory,
-      undoClearHistory,
-      getFocusHistoryUndoToken,
       startFocus,
       pauseOrResume,
       restartTimer,
@@ -521,8 +508,6 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
       setMinutes,
       setGoalMinutes,
       clearHistory,
-      undoClearHistory,
-      getFocusHistoryUndoToken,
       startFocus,
       pauseOrResume,
       restartTimer,

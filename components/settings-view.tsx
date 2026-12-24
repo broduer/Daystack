@@ -25,7 +25,7 @@ export function SettingsView() {
     reminderHistory,
     clearReminderHistory,
     undoKeptCopy,
-    getReminderHistoryUndoToken,
+    getKeptUndoCopyToken,
     restoreUndo,
     undoRestore,
   } = useApp();
@@ -103,7 +103,7 @@ export function SettingsView() {
   const handleConfirm = () => {
     const count = reminderHistory.length;
     clearReminderHistory(true);
-    const undoToken = getReminderHistoryUndoToken() ?? undefined;
+    const undoToken = getKeptUndoCopyToken("reminderHistory") ?? undefined;
     setConfirmOpen(false);
     toast({
       title: "Reminder history cleared",

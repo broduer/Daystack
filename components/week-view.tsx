@@ -81,15 +81,13 @@ function weekRangeLabel(days: WeekDay[]): string {
 
 export function WeekView() {
   const router = useRouter();
-  const { items, reset, hydrated, toggleResetStep, loadDemo } = useApp();
+  const { items, reset, hydrated, toggleResetStep, loadDemo, undoKeptCopy, getKeptUndoCopyToken } = useApp();
   const {
     history: focusHistory,
     focusHistoryUndo,
     goalMinutes,
     setGoalMinutes,
     clearHistory,
-    undoClearHistory,
-    getFocusHistoryUndoToken,
   } = useFocus();
   const complete = useCompletion();
   const { toast } = useToast();
@@ -166,14 +164,14 @@ export function WeekView() {
 
   const handleUndoFocusClear = (countOverride?: number, expectedSavedAt?: string) => {
     const count = countOverride ?? focusHistoryUndo?.count ?? 0;
-    const outcome = undoClearHistory(expectedSavedAt);
+    const outcome = undoKeptCopy("focusHistory", expectedSavedAt);
     toast(clearKeptUndoOutcomeToast("focusHistory", count, outcome));
   };
 
   const handleClearHistory = () => {
     const clearedCount = focusHistory.length;
     clearHistory();
-    const undoToken = getFocusHistoryUndoToken() ?? undefined;
+    const undoToken = getKeptUndoCopyToken("focusHistory") ?? undefined;
     setConfirmClear(false);
     toast({
       title: "Focus history cleared",

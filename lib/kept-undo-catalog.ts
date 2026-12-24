@@ -247,10 +247,8 @@ export function clearKeptUndoCopyMeta(
   count = 0,
 ): KeptUndoCopyMeta {
   const slot = keptUndoSlot(id);
-  return slot.copy({
-    clearedAt: new Date(0).toISOString(),
-    entries: Array.from({ length: count }, () => ({})),
-  });
+  if (slot.kind !== "clear") throw new Error(`clear slot expected for ${id}`);
+  return slot.copyForCount(count);
 }
 
 /** One toast for a clear-log Undo click, using the same reason text as Recovery. */

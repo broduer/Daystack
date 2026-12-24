@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useKeptUndoSlots, type KeptUndoSlotsApi } from "@/components/use-kept-undo-slots";
+import type { KeptUndoSlotsApi } from "@/components/use-kept-undo-slots";
 import { keptUndoSlot, type KeptSlotRecord } from "@/lib/kept-action-slots";
 import type { KeptClearUndoRecord } from "@/lib/kept-clear-undo";
 import type { FocusLogEntry } from "@/lib/focus-log";
@@ -92,45 +92,14 @@ export function useKeptClearUndoApi(
   const reminderHistoryUndo = clearInfo(slots.getRecord("reminderHistory"));
   const focusHistoryUndo = clearInfo(slots.getRecord("focusHistory"));
 
-  const getReviewLogUndoToken = React.useCallback(
-    () => slots.token("reviewLog"),
-    [slots.token],
-  );
-  const getReminderHistoryUndoToken = React.useCallback(
-    () => slots.token("reminderHistory"),
-    [slots.token],
-  );
-  const getFocusHistoryUndoToken = React.useCallback(
-    () => slots.token("focusHistory"),
-    [slots.token],
-  );
-  const undoClearReviewLog = React.useCallback(
-    (expectedSavedAt?: string) => slots.undo("reviewLog", expectedSavedAt),
-    [slots.undo],
-  );
-  const undoClearReminderHistory = React.useCallback(
-    (expectedSavedAt?: string) => slots.undo("reminderHistory", expectedSavedAt),
-    [slots.undo],
-  );
-  const undoClearFocusHistory = React.useCallback(
-    (expectedSavedAt?: string) => slots.undo("focusHistory", expectedSavedAt),
-    [slots.undo],
-  );
-
   return React.useMemo(
     () => ({
       reviewLogUndo,
       reminderHistoryUndo,
       focusHistoryUndo,
       clearReviewLog,
-      undoClearReviewLog,
-      getReviewLogUndoToken,
       clearReminderHistory,
-      undoClearReminderHistory,
-      getReminderHistoryUndoToken,
       recordFocusHistoryClear,
-      undoClearFocusHistory,
-      getFocusHistoryUndoToken,
       clearKeptUndos,
     }),
     [
@@ -138,24 +107,9 @@ export function useKeptClearUndoApi(
       reminderHistoryUndo,
       focusHistoryUndo,
       clearReviewLog,
-      undoClearReviewLog,
-      getReviewLogUndoToken,
       clearReminderHistory,
-      undoClearReminderHistory,
-      getReminderHistoryUndoToken,
       recordFocusHistoryClear,
-      undoClearFocusHistory,
-      getFocusHistoryUndoToken,
       clearKeptUndos,
     ],
   );
-}
-
-/**
- * Standalone clear-log kept Undo wrapper. AppProvider uses one shared
- * useKeptUndoSlots call and this adapter so the whole app has one owner.
- */
-export function useKeptClearUndos(options: UseKeptClearUndosOptions) {
-  const slots = useKeptUndoSlots({ clearAccess: options });
-  return useKeptClearUndoApi(slots, options);
 }
