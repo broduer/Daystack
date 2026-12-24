@@ -28,7 +28,9 @@ import { useCompletion } from "@/components/use-completion";
 import { useToast } from "@/components/ui/toast";
 import { useNow } from "@/components/hooks";
 import {
+  RESTOCK_LATER_DAYS,
   buildMealIdeas,
+  buildRestockCards,
   buildShoppingList,
   expiredItems,
   expiryInfo,
@@ -41,6 +43,7 @@ import {
   stockedPantryItems,
   useSoonItems,
   type ExpiryState,
+  type RestockCard as RestockCardModel,
   type ShoppingItem,
 } from "@/lib/pantry";
 import {
@@ -90,7 +93,17 @@ async function copyToClipboard(value: string): Promise<boolean> {
 
 export function PantryView() {
   const router = useRouter();
-  const { items, hydrated, adjustQuantity, addItems, loadDemo } = useApp();
+  const {
+    items,
+    hydrated,
+    adjustQuantity,
+    addItems,
+    loadDemo,
+    restockState,
+    buyRestock,
+    laterRestock,
+    removeRestockPurchase,
+  } = useApp();
   const complete = useCompletion();
   const { toast } = useToast();
   const now = useNow();
@@ -103,7 +116,14 @@ export function PantryView() {
   const soon = React.useMemo(() => useSoonItems(items, now), [items, now]);
   const expired = React.useMemo(() => expiredItems(items, now), [items, now]);
   const low = React.useMemo(() => lowStockItems(items, now), [items, now]);
-  const shopping = React.useMemo(() => buildShoppingList(items, now), [items, now]);
+  const restockCards = React.useMemo(
+    () => buildRestockCards(items, now, restockState),
+    [items, now, restockState],
+  );
+  const shopping = React.useMemo(
+    () => buildShoppingList(items, now, restockState),
+    [items, now, restockState],
+  );
   const ideas = React.useMemo(() => buildMealIdeas(items, now), [items, now]);
   const idea = ideas.length > 0 ? ideas[ideaIndex % ideas.length] : null;
 
@@ -145,6 +165,40 @@ export function PantryView() {
   const handleDemo = () => {
     const count = loadDemo();
     toast({ title: "Demo mode loaded", description: `${count} cards are ready, including a stocked pantry.`, tone: "success" });
+  };
+
+  const handleRestockBuy = (card: RestockCardModel, newExpiry: string) => {
+    const purchase = buyRestock(card.itemId, newExpiry);
+    if (!purchase) return;
+    const expiry = fromDateInputValue(purchase.newExpiry);
+    toast({
+      title: "Added to shopping list",
+      description: `${purchase.title} ×${purchase.quantity}${purchase.unit ? ` ${purchase.unit}` : ""} is on the list.${
+        expiry ? ` New expiry ${formatShortDate(expiry)}.` : ""
+      }`,
+      tone: "success",
+      action: { label: "Undo", onClick: () => removeRestockPurchase(purchase.id) },
+    });
+  };
+
+  const handleRestockGotIt = (entry: ShoppingItem) => {
+    if (!entry.purchaseId) return;
+    removeRestockPurchase(entry.purchaseId);
+    toast({
+      title: "Restock row removed",
+      description: `“${entry.title}” is off the list. Its restock card returns if it is still low or expiring.`,
+      tone: "default",
+    });
+  };
+
+  const handleRestockLater = (card: RestockCardModel) => {
+    const until = laterRestock(card.itemId);
+    if (!until) return;
+    toast({
+      title: `Hidden for ${RESTOCK_LATER_DAYS} days`,
+      description: `“${card.title}” comes back as a restock card on ${formatShortDate(new Date(until))}.`,
+      tone: "default",
+    });
   };
 
   if (!hydrated) return null;
@@ -196,6 +250,28 @@ export function PantryView() {
 
           <div className="mt-7 grid gap-6 xl:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] xl:items-start xl:gap-7">
             <div className="min-w-0 space-y-8">
+              {restockCards.length > 0 ? (
+                <section aria-labelledby="restock-title">
+                  <SectionTitle
+                    id="restock-title"
+                    title="Restock cards"
+                    count={restockCards.length}
+                    hint={`Low or expiring items. Buy adds the item to your shopping list. Later hides the card for ${RESTOCK_LATER_DAYS} days.`}
+                  />
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {restockCards.map((card) => (
+                      <RestockCardView
+                        key={card.itemId}
+                        card={card}
+                        today={toDateInputValue(now)}
+                        onBuy={(expiry) => handleRestockBuy(card, expiry)}
+                        onLater={() => handleRestockLater(card)}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+
               <section aria-labelledby="use-soon-title">
                 <SectionTitle
                   id="use-soon-title"
@@ -346,7 +422,8 @@ export function PantryView() {
                   </div>
                 </div>
                 <p className="mt-2 text-sm leading-relaxed text-muted">
-                  Built from low stock and food expiring within two days. It updates the moment quantities change.
+                  Built from bought restock cards, low stock, and food expiring within two days. It updates the moment
+                  quantities or cards change.
                 </p>
 
                 {shopping.length === 0 ? (
@@ -360,7 +437,7 @@ export function PantryView() {
                     </p>
                   </div>
                 ) : (
-                  <ShoppingGroups shopping={shopping} />
+                  <ShoppingGroups shopping={shopping} onRemoveRestock={handleRestockGotIt} />
                 )}
 
                 <Button
@@ -415,6 +492,87 @@ export function PantryView() {
         }}
       />
     </div>
+  );
+}
+
+function RestockCardView({
+  card,
+  today,
+  onBuy,
+  onLater,
+}: {
+  card: RestockCardModel;
+  today: string;
+  onBuy: (newExpiry: string) => void;
+  onLater: () => void;
+}) {
+  const [expiry, setExpiry] = React.useState(card.suggestedExpiry);
+  const parsed = fromDateInputValue(expiry);
+  const invalid = !parsed || expiry < today;
+  return (
+    <article className="rounded-3xl border border-accent/20 bg-accent/[0.05] p-4 shadow-card">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-[10.5px] font-bold uppercase tracking-[0.17em] text-accent">Restock</p>
+          <h3 className="mt-1 break-words text-[15px] font-bold leading-snug text-ink">{card.title}</h3>
+        </div>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        {card.reasons.map((reason) => (
+          <Badge
+            key={reason}
+            tone={reason === "Out of stock" || reason.startsWith("Expired") ? "danger" : "warn"}
+            size="sm"
+          >
+            {reason}
+          </Badge>
+        ))}
+      </div>
+      <p className="mt-2.5 text-xs text-muted">
+        Suggested amount:{" "}
+        <span className="font-semibold text-ink">
+          {quantityLabel({ quantity: card.suggestedQuantity, unit: card.unit })}
+        </span>
+      </p>
+      <div className="mt-3">
+        <FieldLabel htmlFor={`restock-expiry-${card.itemId}`}>New expiry date</FieldLabel>
+        <Input
+          id={`restock-expiry-${card.itemId}`}
+          type="date"
+          min={today}
+          value={expiry}
+          onChange={(event) => setExpiry(event.target.value)}
+          className="h-10 rounded-xl py-0 text-sm"
+        />
+        {invalid ? (
+          <p role="alert" className="mt-1 text-[11px] font-semibold text-danger">
+            Pick today or a later date.
+          </p>
+        ) : null}
+      </div>
+      <div className="mt-3 flex items-center gap-2">
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => onBuy(expiry)}
+          disabled={invalid}
+          className="h-10 flex-1 border-accent/25 bg-accent/[0.09] px-3 text-xs text-accent hover:border-accent/40 hover:bg-accent/[0.14]"
+          aria-label={`Buy ${card.title} and add it to the shopping list`}
+        >
+          <ShoppingCart className="h-3.5 w-3.5" strokeWidth={2} />
+          Buy
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onLater}
+          className="h-10 px-3.5 text-xs"
+          aria-label={`Hide ${card.title} restock card for ${RESTOCK_LATER_DAYS} days`}
+        >
+          Later
+        </Button>
+      </div>
+    </article>
   );
 }
 
@@ -565,11 +723,28 @@ export function PantryRow({
   );
 }
 
-function ShoppingGroups({ shopping }: { shopping: ShoppingItem[] }) {
+function ShoppingGroups({
+  shopping,
+  onRemoveRestock,
+}: {
+  shopping: ShoppingItem[];
+  onRemoveRestock?: (entry: ShoppingItem) => void;
+}) {
+  const restock = shopping.filter((entry) => entry.group === "restock");
   const low = shopping.filter((entry) => entry.group === "low");
   const useFirst = shopping.filter((entry) => entry.group === "use-first");
   return (
     <div className="mt-4 space-y-3">
+      {restock.length > 0 ? (
+        <div className="overflow-hidden rounded-2xl border border-line bg-canvas/45">
+          <p className="border-b border-line/70 px-3.5 py-2 text-[10.5px] font-bold uppercase tracking-[0.16em] text-faint">
+            Restock
+          </p>
+          {restock.map((entry) => (
+            <ShoppingRow key={entry.key} entry={entry} onRemoveRestock={onRemoveRestock} />
+          ))}
+        </div>
+      ) : null}
       {low.length > 0 ? (
         <div className="overflow-hidden rounded-2xl border border-line bg-canvas/45">
           <p className="border-b border-line/70 px-3.5 py-2 text-[10.5px] font-bold uppercase tracking-[0.16em] text-faint">
@@ -594,13 +769,19 @@ function ShoppingGroups({ shopping }: { shopping: ShoppingItem[] }) {
   );
 }
 
-function ShoppingRow({ entry }: { entry: ShoppingItem }) {
+function ShoppingRow({
+  entry,
+  onRemoveRestock,
+}: {
+  entry: ShoppingItem;
+  onRemoveRestock?: (entry: ShoppingItem) => void;
+}) {
   return (
     <div className="flex items-center gap-3 border-b border-line/60 px-3.5 py-3 last:border-b-0">
       <span
         className={cn(
           "h-2 w-2 shrink-0 rounded-full",
-          entry.group === "low" ? "bg-accent" : "bg-warn",
+          entry.group === "use-first" ? "bg-warn" : "bg-accent",
         )}
         aria-hidden="true"
       />
@@ -614,6 +795,16 @@ function ShoppingRow({ entry }: { entry: ShoppingItem }) {
         </p>
         <p className="mt-0.5 text-[11px] leading-snug text-faint">{entry.reasons.join(" · ")}</p>
       </div>
+      {entry.group === "restock" && onRemoveRestock ? (
+        <button
+          type="button"
+          onClick={() => onRemoveRestock(entry)}
+          aria-label={`Remove ${entry.title} from shopping list`}
+          className="flex min-h-11 shrink-0 items-center rounded-full border border-line px-3 text-[11px] font-bold text-muted transition hover:border-line-strong hover:text-ink"
+        >
+          Got it
+        </button>
+      ) : null}
     </div>
   );
 }
