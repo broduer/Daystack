@@ -13,6 +13,7 @@ import {
   MAX_EDIT_TITLE_LENGTH,
   MIN_EDIT_EFFORT_MINS,
   cardEditInputFromItem,
+  pauseUntilInputError,
   previewCardRepeat,
   validateCardEditInput,
   type CardEditErrors,
@@ -24,7 +25,7 @@ import {
   REPEAT_LABELS,
   type Item,
 } from "@/lib/types";
-import { formatShortDate, fromDateInputValue } from "@/lib/dates";
+import { formatShortDate, fromDateInputValue, toDateInputValue } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 
 function repeatDateLabel(key: string): string {
@@ -70,7 +71,12 @@ export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => v
   const [errors, setErrors] = React.useState<CardEditErrors>({});
   const idPrefix = `card-edit-${React.useId().replace(/:/g, "")}`;
   const formId = `${idPrefix}-form`;
-  const repeatPreview = previewCardRepeat(item, input, new Date());
+  const now = new Date();
+  const todayKey = toDateInputValue(now);
+  const repeatPreview = previewCardRepeat(item, input, now);
+  const livePauseUntilError =
+    input.repeatCycle !== "none" ? pauseUntilInputError(input.repeatPausedUntil, now) : null;
+  const pauseUntilError = livePauseUntilError ?? errors.repeatPausedUntil;
   const closeSheet = onClose;
 
   const setField = <K extends keyof CardEditInput>(key: K, value: CardEditInput[K]) => {
@@ -83,17 +89,30 @@ export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => v
       ...current,
       repeatCycle: value,
       repeatPaused: value === "none" ? false : current.repeatPaused,
+      repeatPausedUntil: value === "none" ? "" : current.repeatPausedUntil ?? "",
       skipNext: value === "none" ? false : current.skipNext,
     }));
-    setErrors((current) => ({ ...current, repeatCycle: undefined }));
+    setErrors((current) => ({ ...current, repeatCycle: undefined, repeatPausedUntil: undefined }));
   };
 
   const togglePause = (paused: boolean) => {
     setInput((current) => ({
       ...current,
       repeatPaused: paused,
+      repeatPausedUntil: paused ? current.repeatPausedUntil ?? "" : "",
       skipNext: paused ? false : current.skipNext,
     }));
+    setErrors((current) => ({ ...current, repeatPausedUntil: undefined }));
+  };
+
+  const handlePauseUntilChange = (value: string) => {
+    setInput((current) => ({
+      ...current,
+      repeatPausedUntil: value,
+      repeatPaused: value.trim() ? true : (current.repeatPausedUntil ?? "").trim() ? false : current.repeatPaused,
+      skipNext: value.trim() ? false : current.skipNext,
+    }));
+    setErrors((current) => ({ ...current, repeatPausedUntil: undefined }));
   };
 
   const toggleSkip = () => {
@@ -112,8 +131,9 @@ export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => v
     const dateErrors: CardEditErrors = {};
     if (badDate("date")) dateErrors.dueDate = "Use a valid due date like 2026-12-31.";
     if (badDate("expiry")) dateErrors.expiryDate = "Use a valid expiry date like 2026-12-31.";
+    if (badDate("pause-until")) dateErrors.repeatPausedUntil = "Use a valid pause date like 2026-12-31.";
     if (Object.keys(dateErrors).length > 0) {
-      setErrors({ ...validateCardEditInput(input), ...dateErrors });
+      setErrors({ ...validateCardEditInput(input, new Date()), ...dateErrors });
       return;
     }
     const result = updateItem(item.id, input);
@@ -156,7 +176,7 @@ export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => v
               <Button variant="ghost" onClick={closeSheet}>
                 Cancel
               </Button>
-              <Button type="submit" form={formId} variant="primary">
+              <Button type="submit" form={formId} variant="primary" disabled={Boolean(livePauseUntilError)}>
                 Save changes
               </Button>
             </>
@@ -316,12 +336,40 @@ export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => v
                     {repeatPreview.paused ? "Paused" : "Active"}
                   </span>
                 </div>
-                <p className="mt-2 text-xs font-semibold text-ink" aria-live="polite">
-                  {repeatPreview.paused
-                    ? "Repeat paused. Completing this card will not make the next one."
-                    : repeatPreview.nextDateKey
-                      ? `Next date: ${repeatDateLabel(repeatPreview.nextDateKey)}`
-                      : "Next date: after you finish this card."}
+                <div className="mt-3">
+                  <label htmlFor={`${idPrefix}-pause-until`} className="block text-xs font-bold text-ink">
+                    Pause until
+                  </label>
+                  <Input
+                    id={`${idPrefix}-pause-until`}
+                    type="date"
+                    min={todayKey}
+                    value={input.repeatPausedUntil ?? ""}
+                    onChange={(event) => handlePauseUntilChange(event.target.value)}
+                    className="mt-1.5 h-11 w-full rounded-2xl py-0 text-sm"
+                    aria-invalid={Boolean(pauseUntilError)}
+                    aria-describedby={`${idPrefix}-pause-until-help${pauseUntilError ? ` ${idPrefix}-pause-until-error` : ""}`}
+                  />
+                  <p id={`${idPrefix}-pause-until-help`} className="mt-1.5 text-[11px] leading-relaxed text-faint">
+                    Optional. Pick a date to pause through that day. Leave blank for no pause-until.
+                  </p>
+                  <FieldError id={`${idPrefix}-pause-until-error`} message={pauseUntilError} />
+                </div>
+                <p
+                  className={cn("mt-2 text-xs font-semibold", pauseUntilError ? "text-danger" : "text-ink")}
+                  aria-live="polite"
+                >
+                  {pauseUntilError
+                    ? "Next date hidden until the pause date is fixed."
+                    : repeatPreview.paused
+                      ? repeatPreview.pausedUntil &&
+                        fromDateInputValue(repeatPreview.pausedUntil) &&
+                        repeatPreview.nextDateKey
+                        ? `Paused until ${repeatDateLabel(repeatPreview.pausedUntil)} · Next date: ${repeatDateLabel(repeatPreview.nextDateKey)}`
+                        : "Repeat paused. Completing this card will not make the next one."
+                      : repeatPreview.nextDateKey
+                        ? `Next date: ${repeatDateLabel(repeatPreview.nextDateKey)}`
+                        : "Next date: after you finish this card."}
                 </p>
                 {repeatPreview.skipDateKey ? (
                   <p className="mt-1 text-[11px] leading-relaxed text-muted">
@@ -351,7 +399,7 @@ export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => v
                   </Button>
                 </div>
                 <p className="mt-2 text-[10px] leading-relaxed text-faint">
-                  Pause and skip next are saved with Save changes.
+                  Pause, pause-until, and skip next are saved with Save changes.
                 </p>
               </div>
             ) : null}

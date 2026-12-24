@@ -19,6 +19,8 @@ export interface CardEditInput {
   repeatCycle: string;
   /** Draft pause state for a repeating card; saved with the edit. */
   repeatPaused?: boolean;
+  /** Draft pause-until date (yyyy-mm-dd); pauses through that local day when saved. */
+  repeatPausedUntil?: string;
   /** Draft skip-next state; moves the due or expiry date one repeat forward when saved. */
   skipNext?: boolean;
 }
@@ -33,6 +35,7 @@ export interface CardEditErrors {
   effortMins?: string;
   expiryDate?: string;
   repeatCycle?: string;
+  repeatPausedUntil?: string;
 }
 
 export type CardEditOutcome =
@@ -54,6 +57,10 @@ export function cardEditInputFromItem(item: Item): CardEditInput {
     expiryDate: expires ? toDateInputValue(expires) : "",
     repeatCycle: item.repeatCycle,
     repeatPaused: Boolean(item.repeatPaused),
+    repeatPausedUntil:
+      item.repeatPaused && item.repeatPausedUntil && fromDateInputValue(item.repeatPausedUntil)
+        ? item.repeatPausedUntil
+        : "",
     skipNext: false,
   };
 }
@@ -68,6 +75,8 @@ export interface RepeatPreview {
   skipDateKey: string | null;
   /** Next repeat date after the saved schedule, or null while paused. */
   nextDateKey: string | null;
+  /** Pause-until date key saved with the draft, or null for active/plain pause. */
+  pausedUntil: string | null;
 }
 
 interface ResolvedEditSchedule {
@@ -75,6 +84,7 @@ interface ResolvedEditSchedule {
   expiry: Date | null;
   repeatCycle: RepeatCycle;
   paused: boolean;
+  pausedUntil: string | null;
   skipDate: Date | null;
 }
 
@@ -99,7 +109,12 @@ function resolveEditSchedule(item: Item, input: CardEditInput, now: Date): Resol
     }
   }
 
-  const paused = repeatCycle !== "none" && input.repeatPaused === true;
+  const pauseUntilRaw = repeatCycle !== "none" ? (input.repeatPausedUntil ?? "").trim() : "";
+  const pauseUntilDate = pauseUntilRaw ? fromDateInputValue(pauseUntilRaw) : null;
+  const paused =
+    repeatCycle !== "none" &&
+    (input.repeatPaused === true || (input.repeatPaused !== false && Boolean(pauseUntilDate)));
+  const pausedUntil = paused && pauseUntilDate && pauseUntilRaw ? pauseUntilRaw : null;
   let skipDate: Date | null = null;
   if (repeatCycle !== "none" && !paused && input.skipNext === true) {
     const skipped = skipNextRepeatDates(
@@ -117,7 +132,7 @@ function resolveEditSchedule(item: Item, input: CardEditInput, now: Date): Resol
     }
   }
 
-  return { dueDate, expiry, repeatCycle, paused, skipDate };
+  return { dueDate, expiry, repeatCycle, paused, pausedUntil, skipDate };
 }
 
 export function previewCardRepeat(
@@ -129,14 +144,16 @@ export function previewCardRepeat(
   const schedule = resolveEditSchedule(item, input, now);
   const toKey = (date: Date | null): string | null => (date ? toDateInputValue(date) : null);
   let nextDateKey: string | null = null;
-  if (!schedule.paused) {
+  const pauseUntilDate = schedule.pausedUntil ? fromDateInputValue(schedule.pausedUntil) : null;
+  if (!schedule.paused || pauseUntilDate) {
+    const anchor = pauseUntilDate && pauseUntilDate.getTime() > now.getTime() ? pauseUntilDate : now;
     const next = nextRepeatDates(
       {
         dueAt: schedule.dueDate ? schedule.dueDate.toISOString() : null,
         expiresAt: schedule.expiry ? schedule.expiry.toISOString() : null,
         repeatCycle: schedule.repeatCycle,
       },
-      now,
+      anchor,
     );
     const nextDate = next?.dueAt ?? next?.expiresAt ?? null;
     if (nextDate) nextDateKey = toDateInputValue(new Date(nextDate));
@@ -148,7 +165,17 @@ export function previewCardRepeat(
     expiryDateKey: toKey(schedule.expiry),
     skipDateKey: toKey(schedule.skipDate),
     nextDateKey,
+    pausedUntil: schedule.pausedUntil,
   };
+}
+
+/** Immediate validation message for a pause-until date input, or null when usable. */
+export function pauseUntilInputError(value: string | null | undefined, now: Date = new Date()): string | null {
+  const raw = (value ?? "").trim();
+  if (!raw) return null;
+  if (!fromDateInputValue(raw)) return "Use a valid pause date like 2026-12-31.";
+  if (raw < toDateInputValue(now)) return "Pick today or a later date.";
+  return null;
 }
 
 function cleanTitle(value: string): string {
@@ -190,7 +217,7 @@ function parseEffortInput(value: string): { effort: number | null; error?: strin
   return { effort: numeric };
 }
 
-export function validateCardEditInput(input: CardEditInput): CardEditErrors {
+export function validateCardEditInput(input: CardEditInput, now: Date = new Date()): CardEditErrors {
   const errors: CardEditErrors = {};
   const title = cleanTitle(input.title);
   if (!title) {
@@ -239,6 +266,11 @@ export function validateCardEditInput(input: CardEditInput): CardEditErrors {
     errors.repeatCycle = "Choose a repeat cycle.";
   }
 
+  const pauseUntilError = pauseUntilInputError(input.repeatPausedUntil, now);
+  if (isRepeatCycle(input.repeatCycle) && input.repeatCycle !== "none" && pauseUntilError) {
+    errors.repeatPausedUntil = pauseUntilError;
+  }
+
   return errors;
 }
 
@@ -250,13 +282,13 @@ export function validateCardEditInput(input: CardEditInput): CardEditErrors {
  * occurrence from today.
  */
 export function applyCardEdit(item: Item, input: CardEditInput, now: Date = new Date()): CardEditOutcome {
-  const errors = validateCardEditInput(input);
+  const errors = validateCardEditInput(input, now);
   if (Object.keys(errors).length > 0) return { ok: false, errors };
 
   const amount = parseAmountInput(input.amount).amount;
   const effort = parseEffortInput(input.effortMins).effort;
   const schedule = resolveEditSchedule(item, input, now);
-  const { dueDate, expiry, repeatCycle, paused: repeatPaused } = schedule;
+  const { dueDate, expiry, repeatCycle, paused: repeatPaused, pausedUntil } = schedule;
   const dueTime = dueDate ? normalizeDueTime(input.dueTime) : null;
   const nextAction = cleanNextAction(input.nextAction);
   const updated: Item = {
@@ -277,8 +309,8 @@ export function applyCardEdit(item: Item, input: CardEditInput, now: Date = new 
     delete updated.repeatPausedUntil;
   } else {
     updated.repeatPausedBy = item.repeatPausedBy?.trim() || LOCAL_REPEAT_ACTOR;
-    if (item.repeatPaused && item.repeatPausedUntil && fromDateInputValue(item.repeatPausedUntil)) {
-      updated.repeatPausedUntil = item.repeatPausedUntil;
+    if (pausedUntil && fromDateInputValue(pausedUntil)) {
+      updated.repeatPausedUntil = pausedUntil;
     } else {
       delete updated.repeatPausedUntil;
     }

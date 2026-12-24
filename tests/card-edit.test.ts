@@ -1,7 +1,13 @@
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { AppProvider } from "@/components/app-provider";
+import { CardEditDialog } from "@/components/card-edit-button";
+import { ToastProvider } from "@/components/ui/toast";
 import {
   applyCardEdit,
   cardEditInputFromItem,
+  pauseUntilInputError,
   previewCardRepeat,
   undoCardEdit,
   validateCardEditInput,
@@ -397,6 +403,7 @@ describe("saved card edits", () => {
       expiryDateKey: null,
       skipDateKey: null,
       nextDateKey: "2026-12-31",
+      pausedUntil: null,
     });
 
     const changedCycle = previewCardRepeat(item, inputFor(item, { repeatCycle: "monthly" }), NOW);
@@ -485,6 +492,138 @@ describe("saved card edits", () => {
     expect(turnedOff.item.repeatPausedUntil).toBeUndefined();
     const undone = undoCardEdit(renamed.item, renamed.previous);
     expect(undone.repeatPausedUntil).toBe("2026-12-31");
+  });
+
+  it("shows the pause-until date picker and next-date preview in the edit sheet", () => {
+    const item = makeItem({
+      repeatCycle: "weekly",
+      dueAt: fromDateInputValue("2026-12-24")?.toISOString() ?? null,
+    });
+    const renderDialog = (entry: Item) =>
+      renderToStaticMarkup(
+        React.createElement(
+          AppProvider,
+          null,
+          React.createElement(
+            ToastProvider,
+            null,
+            React.createElement(CardEditDialog, { item: entry, onClose: () => undefined }),
+          ),
+        ),
+      );
+
+    const activeMarkup = renderDialog(item);
+    expect(activeMarkup).toContain("Pause until");
+    expect(activeMarkup).toContain('type="date"');
+    expect(activeMarkup).toContain("Leave blank for no pause-until.");
+    expect(activeMarkup).toContain("Next date:");
+    expect(activeMarkup).toContain("Pause repeat");
+    expect(activeMarkup).toMatch(/<input[^>]*type="date"[^>]*min="\d{4}-\d{2}-\d{2}"/);
+
+    const pausedMarkup = renderDialog({
+      ...item,
+      repeatPaused: true,
+      repeatPausedBy: "you",
+      repeatPausedUntil: "2027-01-15",
+    });
+    expect(pausedMarkup).toContain('value="2027-01-15"');
+    expect(pausedMarkup).toContain("Paused until Jan 15");
+    expect(pausedMarkup).toContain("Next date:");
+    expect(pausedMarkup).toContain("Resume repeat");
+    expect(pausedMarkup).not.toContain("Repeat paused. Completing this card will not make the next one.");
+
+    const pastMarkup = renderDialog({
+      ...item,
+      repeatPaused: true,
+      repeatPausedBy: "you",
+      repeatPausedUntil: "2020-01-01",
+    });
+    expect(pastMarkup).toContain("Pick today or a later date.");
+    expect(pastMarkup).toContain('aria-invalid="true"');
+    expect(pastMarkup).toContain("Next date hidden until the pause date is fixed.");
+    expect(pastMarkup).not.toContain("Paused until Jan 1");
+  });
+
+  it("saves a pause-until date and previews the next date after the pause ends", () => {
+    const item = makeItem({
+      repeatCycle: "weekly",
+      dueAt: fromDateInputValue("2026-12-24")?.toISOString() ?? null,
+    });
+    const draft = inputFor(item, { repeatPaused: true, repeatPausedUntil: "2026-12-31" });
+    const preview = previewCardRepeat(item, draft, NOW);
+    expect(preview).toMatchObject({
+      paused: true,
+      pausedUntil: "2026-12-31",
+      dueDateKey: "2026-12-24",
+      nextDateKey: "2027-01-07",
+    });
+    const saved = expectEdited(applyCardEdit(item, draft, NOW));
+    expect(saved.item.repeatPaused).toBe(true);
+    expect(saved.item.repeatPausedBy).toBe("you");
+    expect(saved.item.repeatPausedUntil).toBe("2026-12-31");
+    expect(saved.item.dueAt).toBe(item.dueAt);
+    expect(saved.item.repeatCycle).toBe("weekly");
+    expect(shouldSpawnRepeat(saved.item)).toBe(true);
+    expect(cardEditInputFromItem(saved.item).repeatPausedUntil).toBe("2026-12-31");
+    expect(cardEditInputFromItem(saved.item).repeatPaused).toBe(true);
+
+    const undone = undoCardEdit(saved.item, saved.previous);
+    expect(undone.repeatPaused).toBeUndefined();
+    expect(undone.repeatPausedUntil).toBeUndefined();
+    expect(undone.dueAt).toBe(item.dueAt);
+
+    const cleared = expectEdited(
+      applyCardEdit(saved.item, inputFor(saved.item, { repeatPaused: false, repeatPausedUntil: "" }), NOW),
+    );
+    expect(cleared.item.repeatPaused).toBe(false);
+    expect(cleared.item.repeatPausedUntil).toBeUndefined();
+    expect(shouldSpawnRepeat(cleared.item)).toBe(true);
+
+    const expiryOnly = makeItem({
+      repeatCycle: "weekly",
+      dueAt: null,
+      dueTime: null,
+      expiresAt: fromDateInputValue("2026-12-26")?.toISOString() ?? null,
+    });
+    const expiryPreview = previewCardRepeat(
+      expiryOnly,
+      inputFor(expiryOnly, { repeatPaused: true, repeatPausedUntil: "2026-12-31" }),
+      NOW,
+    );
+    expect(expiryPreview?.nextDateKey).toBe("2027-01-07");
+  });
+
+  it("rejects a bad or past pause-until date", () => {
+    const item = makeItem({
+      repeatCycle: "weekly",
+      dueAt: fromDateInputValue("2026-12-24")?.toISOString() ?? null,
+    });
+    for (const bad of ["2026-02-31", "2026-13-01", "next week", "2026-2-3"]) {
+      const outcome = applyCardEdit(item, inputFor(item, { repeatPaused: true, repeatPausedUntil: bad }), NOW);
+      expect(outcome.ok).toBe(false);
+      if (!outcome.ok) expect(outcome.errors.repeatPausedUntil).toContain("valid pause date");
+    }
+    const past = applyCardEdit(
+      item,
+      inputFor(item, { repeatPaused: true, repeatPausedUntil: "2026-12-19" }),
+      NOW,
+    );
+    expect(past.ok).toBe(false);
+    if (!past.ok) expect(past.errors.repeatPausedUntil).toContain("later date");
+    expect(past.ok ? null : past.errors.repeatPausedUntil).toBeTruthy();
+    expect(validateCardEditInput(inputFor(item, { repeatPausedUntil: "2026-12-19" }), NOW).repeatPausedUntil).toContain(
+      "later date",
+    );
+    expect(pauseUntilInputError("2026-12-19", NOW)).toContain("later date");
+    expect(pauseUntilInputError("2026-02-31", NOW)).toContain("valid pause date");
+    expect(pauseUntilInputError("2026-12-20", NOW)).toBeNull();
+    expect(pauseUntilInputError("", NOW)).toBeNull();
+
+    const today = expectEdited(
+      applyCardEdit(item, inputFor(item, { repeatPaused: true, repeatPausedUntil: "2026-12-20" }), NOW),
+    );
+    expect(today.item.repeatPausedUntil).toBe("2026-12-20");
+    expect(today.item.repeatPaused).toBe(true);
   });
 
   it("keeps completion, snooze, and quantity changes made after an edit when undoing", () => {
