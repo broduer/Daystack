@@ -4,12 +4,10 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
   Check,
-  ChefHat,
   Clock3,
   Info,
   Minus,
   Plus,
-  RefreshCw,
   ShoppingCart,
   Sparkles,
   Trash2,
@@ -21,10 +19,15 @@ import { Button } from "@/components/ui/button";
 import { CalendarExportButton } from "@/components/calendar-export-button";
 import { CardEditButton } from "@/components/card-edit-button";
 import { RepeatQuickMenu, RepeatSummaryLine } from "@/components/repeat-quick-menu";
-import { Modal } from "@/components/ui/modal";
-import { FieldLabel, Input } from "@/components/ui/input";
 import { PantryHistoryPanel, PantryRowHistory } from "@/components/pantry-history-panel";
 import { PantryShoppingPanel } from "@/components/pantry-shopping-panel";
+import { PantryRestockCards } from "@/components/pantry-restock-cards";
+import { PantryMealIdeas } from "@/components/pantry-meal-ideas";
+import {
+  AddPantryDialog,
+  DeletePantryItemDialog,
+  EditRestockDialog,
+} from "@/components/pantry-dialogs";
 import { usePantryHistory } from "@/components/use-pantry-history";
 import { usePantryShopping } from "@/components/use-pantry-shopping";
 import { useApp } from "@/components/app-provider";
@@ -33,7 +36,6 @@ import { useToast } from "@/components/ui/toast";
 import { useNow } from "@/components/hooks";
 import {
   RESTOCK_LATER_DAYS,
-  buildMealIdeas,
   buildRestockCards,
   expiredItems,
   expiryInfo,
@@ -51,14 +53,12 @@ import {
 } from "@/lib/pantry";
 import type { ItemHistoryEntry } from "@/lib/item-history";
 import {
-  addDays,
-  formatMinutes,
   formatShortDate,
   fromDateInputValue,
   parseIso,
   toDateInputValue,
 } from "@/lib/dates";
-import type { Item, ItemDraft } from "@/lib/types";
+import type { Item } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const EXPIRY_TONE: Record<ExpiryState, "danger" | "warn" | "accent" | "mint" | "neutral"> = {
@@ -94,7 +94,6 @@ export function PantryView() {
   const [addOpen, setAddOpen] = React.useState(false);
   const [deletingItem, setDeletingItem] = React.useState<Item | null>(null);
   const [editingRestock, setEditingRestock] = React.useState<RestockPurchase | null>(null);
-  const [ideaIndex, setIdeaIndex] = React.useState(0);
   const history = usePantryHistory(itemHistory);
   const shoppingPanel = usePantryShopping(now);
 
@@ -107,13 +106,6 @@ export function PantryView() {
     () => buildRestockCards(items, now, restockState),
     [items, now, restockState],
   );
-  const ideas = React.useMemo(() => buildMealIdeas(items, now), [items, now]);
-  const idea = ideas.length > 0 ? ideas[ideaIndex % ideas.length] : null;
-
-  React.useEffect(() => {
-    if (ideaIndex >= ideas.length) setIdeaIndex(0);
-  }, [ideaIndex, ideas.length]);
-
   const handleDone = (item: Item) => {
     const wasExpired = expiryInfo(item, now).state === "expired";
     complete(item, {
@@ -288,27 +280,12 @@ export function PantryView() {
 
           <div className="mt-7 grid gap-6 xl:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] xl:items-start xl:gap-7">
             <div className="min-w-0 space-y-8">
-              {restockCards.length > 0 ? (
-                <section aria-labelledby="restock-title">
-                  <SectionTitle
-                    id="restock-title"
-                    title="Restock cards"
-                    count={restockCards.length}
-                    hint={`Low or expiring items. Buy adds the item to your shopping list. Later hides the card for ${RESTOCK_LATER_DAYS} days.`}
-                  />
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {restockCards.map((card) => (
-                      <RestockCardView
-                        key={card.itemId}
-                        card={card}
-                        today={toDateInputValue(now)}
-                        onBuy={(expiry) => handleRestockBuy(card, expiry)}
-                        onLater={() => handleRestockLater(card)}
-                      />
-                    ))}
-                  </div>
-                </section>
-              ) : null}
+              <PantryRestockCards
+                cards={restockCards}
+                today={toDateInputValue(now)}
+                onBuy={handleRestockBuy}
+                onLater={handleRestockLater}
+              />
 
               <section aria-labelledby="use-soon-title">
                 <SectionTitle
@@ -354,64 +331,7 @@ export function PantryView() {
                 )}
               </section>
 
-              <section aria-labelledby="cook-title">
-                <SectionTitle
-                  id="cook-title"
-                  title="Cook tonight"
-                  hint="A simple idea built only from food that needs finishing."
-                />
-                {idea ? (
-                  <div className="relative overflow-hidden rounded-3xl border border-accent/20 bg-accent/[0.06] p-5 shadow-card sm:p-6">
-                    <div
-                      className="pointer-events-none absolute -right-12 -top-16 h-44 w-44 rounded-full bg-accent/10 blur-3xl"
-                      aria-hidden="true"
-                    />
-                    <div className="relative">
-                      <div className="flex items-start justify-between gap-3">
-                        <span className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.18em] text-accent">
-                          <ChefHat className="h-4 w-4" strokeWidth={1.9} />
-                          Meal idea
-                        </span>
-                        {ideas.length > 1 ? (
-                          <button
-                            type="button"
-                            onClick={() => setIdeaIndex((previous) => (previous + 1) % ideas.length)}
-                            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-accent/25 bg-canvas/30 px-3 text-[11px] font-bold text-accent transition hover:bg-canvas/50 active:scale-95"
-                          >
-                            <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} />
-                            Another idea
-                          </button>
-                        ) : null}
-                      </div>
-                      <h3 className="mt-3 text-balance font-display text-[1.7rem] font-semibold leading-[1.08] tracking-[-0.02em] text-ink sm:text-[2rem]">
-                        {idea.title}
-                      </h3>
-                      <p className="mt-2.5 max-w-lg text-pretty text-sm leading-relaxed text-ink/75">{idea.description}</p>
-                      <div className="mt-4 flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-canvas/40 px-2.5 py-1 text-[11px] font-semibold text-ink">
-                          <Clock3 className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
-                          About {formatMinutes(idea.minutes)}
-                        </span>
-                        {idea.uses.map((name) => (
-                          <span
-                            key={name}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-accent/20 bg-accent/[0.08] px-2.5 py-1 text-[11px] font-semibold text-accent"
-                          >
-                            {name}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="rounded-3xl border border-line bg-surface/60 p-5">
-                    <p className="text-sm font-semibold text-ink">Nothing needs rescuing tonight.</p>
-                    <p className="mt-1 text-sm leading-relaxed text-muted">
-                      When something is within three days of expiring, a simple meal idea will appear here.
-                    </p>
-                  </div>
-                )}
-              </section>
+              <PantryMealIdeas items={items} now={now} />
 
               <section aria-labelledby="all-items-title">
                 <SectionTitle
@@ -459,21 +379,10 @@ export function PantryView() {
       <PantryHistoryPanel entries={history.all} />
 
       {deletingItem ? (
-        <Modal
-          open
+        <DeletePantryItemDialog
+          item={deletingItem}
           onClose={() => setDeletingItem(null)}
-          title={`Delete ${deletingItem.title}?`}
-          description={`This removes “${deletingItem.title}” and its stock (${quantityLabel(deletingItem)}) from Pantry. Its item history stays.`}
-          footer={
-            <>
-              <Button variant="ghost" onClick={() => setDeletingItem(null)}>
-                Cancel
-              </Button>
-              <Button variant="danger" onClick={handleDeleteConfirm}>
-                Delete item
-              </Button>
-            </>
-          }
+          onConfirm={handleDeleteConfirm}
         />
       ) : null}
 
@@ -503,87 +412,6 @@ export function PantryView() {
         }}
       />
     </div>
-  );
-}
-
-function RestockCardView({
-  card,
-  today,
-  onBuy,
-  onLater,
-}: {
-  card: RestockCardModel;
-  today: string;
-  onBuy: (newExpiry: string) => void;
-  onLater: () => void;
-}) {
-  const [expiry, setExpiry] = React.useState(card.suggestedExpiry);
-  const parsed = fromDateInputValue(expiry);
-  const invalid = !parsed || expiry < today;
-  return (
-    <article className="rounded-3xl border border-accent/20 bg-accent/[0.05] p-4 shadow-card">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-[10.5px] font-bold uppercase tracking-[0.17em] text-accent">Restock</p>
-          <h3 className="mt-1 break-words text-[15px] font-bold leading-snug text-ink">{card.title}</h3>
-        </div>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        {card.reasons.map((reason) => (
-          <Badge
-            key={reason}
-            tone={reason === "Out of stock" || reason.startsWith("Expired") ? "danger" : "warn"}
-            size="sm"
-          >
-            {reason}
-          </Badge>
-        ))}
-      </div>
-      <p className="mt-2.5 text-xs text-muted">
-        Suggested amount:{" "}
-        <span className="font-semibold text-ink">
-          {quantityLabel({ quantity: card.suggestedQuantity, unit: card.unit })}
-        </span>
-      </p>
-      <div className="mt-3">
-        <FieldLabel htmlFor={`restock-expiry-${card.itemId}`}>New expiry date</FieldLabel>
-        <Input
-          id={`restock-expiry-${card.itemId}`}
-          type="date"
-          min={today}
-          value={expiry}
-          onChange={(event) => setExpiry(event.target.value)}
-          className="h-10 rounded-xl py-0 text-sm"
-        />
-        {invalid ? (
-          <p role="alert" className="mt-1 text-[11px] font-semibold text-danger">
-            Pick today or a later date.
-          </p>
-        ) : null}
-      </div>
-      <div className="mt-3 flex items-center gap-2">
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => onBuy(expiry)}
-          disabled={invalid}
-          className="h-10 flex-1 border-accent/25 bg-accent/[0.09] px-3 text-xs text-accent hover:border-accent/40 hover:bg-accent/[0.14]"
-          aria-label={`Buy ${card.title} and add it to the shopping list`}
-        >
-          <ShoppingCart className="h-3.5 w-3.5" strokeWidth={2} />
-          Buy
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onLater}
-          className="h-10 px-3.5 text-xs"
-          aria-label={`Hide ${card.title} restock card for ${RESTOCK_LATER_DAYS} days`}
-        >
-          Later
-        </Button>
-      </div>
-    </article>
   );
 }
 
@@ -750,299 +578,6 @@ export function PantryRow({
       </div>
       <PantryRowHistory title={item.title} entries={history} />
     </div>
-  );
-}
-
-function EditRestockDialog({
-  purchase,
-  today,
-  onClose,
-  onSave,
-}: {
-  purchase: RestockPurchase;
-  today: string;
-  onClose: () => void;
-  onSave: (quantity: number, newExpiry: string) => boolean;
-}) {
-  const [quantity, setQuantity] = React.useState(String(purchase.quantity));
-  const [expiry, setExpiry] = React.useState(purchase.newExpiry);
-  const [error, setError] = React.useState<string | null>(null);
-
-  const handleSubmit = (event: React.FormEvent) => {
-    event.preventDefault();
-    const parsedQuantity = Number(quantity);
-    if (!Number.isFinite(parsedQuantity) || parsedQuantity <= 0 || parsedQuantity > 999) {
-      setError("Amount must be more than 0 and at most 999.");
-      return;
-    }
-    const parsedExpiry = fromDateInputValue(expiry);
-    if (!parsedExpiry || expiry < today) {
-      setError("Pick today or a later date.");
-      return;
-    }
-    if (!onSave(Math.round(parsedQuantity * 100) / 100, expiry)) {
-      setError("This Restock row could not be saved. Check it and try again.");
-    }
-  };
-
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title="Edit restock row"
-      description={`Change how much of “${purchase.title}” to add to stock or pick a new expiry date before you complete it.`}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" form="edit-restock-form" variant="primary">
-            Save row
-          </Button>
-        </>
-      }
-    >
-      <form id="edit-restock-form" onSubmit={handleSubmit} className="space-y-3.5">
-        <div>
-          <FieldLabel htmlFor="restock-row-qty">
-            Amount to add{purchase.unit ? ` (${purchase.unit})` : ""}
-          </FieldLabel>
-          <Input
-            id="restock-row-qty"
-            type="number"
-            inputMode="decimal"
-            min={0.01}
-            max={999}
-            step="0.01"
-            value={quantity}
-            onChange={(event) => {
-              setQuantity(event.target.value);
-              setError(null);
-            }}
-            autoFocus
-          />
-        </div>
-        <div>
-          <FieldLabel htmlFor="restock-row-expiry">New expiry date</FieldLabel>
-          <Input
-            id="restock-row-expiry"
-            type="date"
-            min={today}
-            value={expiry}
-            onChange={(event) => {
-              setExpiry(event.target.value);
-              setError(null);
-            }}
-          />
-        </div>
-        {error ? (
-          <p
-            role="alert"
-            className="rounded-xl border border-danger/25 bg-danger/10 px-3 py-2 text-xs font-semibold text-danger"
-          >
-            {error}
-          </p>
-        ) : null}
-      </form>
-    </Modal>
-  );
-}
-
-function AddPantryDialog({
-  open,
-  onClose,
-  onSubmit,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onSubmit: (draft: ItemDraft) => void;
-}) {
-  const [title, setTitle] = React.useState("");
-  const [quantity, setQuantity] = React.useState("1");
-  const [unit, setUnit] = React.useState("");
-  const [expiry, setExpiry] = React.useState("");
-  const [threshold, setThreshold] = React.useState("1");
-  const [value, setValue] = React.useState("");
-  const [error, setError] = React.useState<string | null>(null);
-
-  const reset = () => {
-    setTitle("");
-    setQuantity("1");
-    setUnit("");
-    setExpiry("");
-    setThreshold("1");
-    setValue("");
-    setError(null);
-  };
-
-  const close = () => {
-    reset();
-    onClose();
-  };
-
-  const handleSubmit = (event: React.FormEvent) => {
-    event.preventDefault();
-    const cleanTitle = title.replace(/\s+/g, " ").trim();
-    if (!cleanTitle) {
-      setError("Give this item a name.");
-      return;
-    }
-    const parsedQty = Number(quantity);
-    const parsedThreshold = Number(threshold);
-    const parsedValue = value.trim() === "" ? null : Number(value);
-    if (!Number.isFinite(parsedQty) || parsedQty < 0) {
-      setError("Quantity must be zero or more.");
-      return;
-    }
-    if (!Number.isFinite(parsedThreshold) || parsedThreshold < 0) {
-      setError("Low stock level must be zero or more.");
-      return;
-    }
-    if (parsedValue !== null && (!Number.isFinite(parsedValue) || parsedValue < 0)) {
-      setError("Estimated value must be a positive number or left blank.");
-      return;
-    }
-    const expiryDate = expiry ? fromDateInputValue(expiry) : null;
-    const cleanUnit = unit.trim() ? unit.trim().slice(0, 24) : null;
-    const nextAction = expiryDate
-      ? `Use ${cleanTitle.toLowerCase()} before ${formatShortDate(expiryDate)}`
-      : `Add ${cleanTitle.toLowerCase()} to a meal this week`;
-    const draft: ItemDraft = {
-      title: cleanTitle.slice(0, 80),
-      category: "Food",
-      nextAction,
-      dueAt: null,
-      expiresAt: expiryDate ? expiryDate.toISOString() : null,
-      amount: parsedValue,
-      effortMins: 10,
-      locationHint: "Pantry",
-      repeatCycle: "none",
-      quantity: Math.min(999, parsedQty),
-      confidence: 1,
-      unit: cleanUnit,
-      lowStockThreshold: Math.min(99, parsedThreshold),
-      estimatedValue: parsedValue,
-    };
-    reset();
-    onSubmit(draft);
-  };
-
-  return (
-    <Modal
-      open={open}
-      onClose={close}
-      title="Add a pantry item"
-      description="Keep it simple. An expiry date and a low-stock level are enough to make the pantry useful."
-      footer={
-        <>
-          <Button variant="ghost" onClick={close}>
-            Cancel
-          </Button>
-          <Button type="submit" form="add-pantry-form" variant="primary">
-            <Plus className="h-4 w-4" strokeWidth={2.3} />
-            Add to pantry
-          </Button>
-        </>
-      }
-    >
-      <form id="add-pantry-form" onSubmit={handleSubmit} className="space-y-3.5">
-        <div>
-          <FieldLabel htmlFor="pantry-name">Item name</FieldLabel>
-          <Input
-            id="pantry-name"
-            value={title}
-            onChange={(event) => {
-              setTitle(event.target.value);
-              setError(null);
-            }}
-            placeholder="e.g. Greek yogurt"
-            maxLength={80}
-            autoFocus
-            required
-          />
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="min-w-0">
-            <FieldLabel htmlFor="pantry-qty">Quantity</FieldLabel>
-            <Input
-              id="pantry-qty"
-              type="number"
-              inputMode="decimal"
-              min={0}
-              max={999}
-              step="0.1"
-              value={quantity}
-              onChange={(event) => {
-                setQuantity(event.target.value);
-                setError(null);
-              }}
-            />
-          </div>
-          <div className="min-w-0">
-            <FieldLabel htmlFor="pantry-unit">Unit (optional)</FieldLabel>
-            <Input
-              id="pantry-unit"
-              value={unit}
-              onChange={(event) => setUnit(event.target.value)}
-              placeholder="L, pack, eggs"
-              maxLength={24}
-            />
-          </div>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="min-w-0">
-            <FieldLabel htmlFor="pantry-expiry">Expires (optional)</FieldLabel>
-            <Input
-              id="pantry-expiry"
-              type="date"
-              value={expiry}
-              min={toDateInputValue(addDays(new Date(), -365))}
-              onChange={(event) => setExpiry(event.target.value)}
-            />
-          </div>
-          <div className="min-w-0">
-            <FieldLabel htmlFor="pantry-low">Low stock at</FieldLabel>
-            <Input
-              id="pantry-low"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={99}
-              step="1"
-              value={threshold}
-              onChange={(event) => {
-                setThreshold(event.target.value);
-                setError(null);
-              }}
-            />
-          </div>
-        </div>
-        <div>
-          <FieldLabel htmlFor="pantry-value">Estimated value in USD (optional)</FieldLabel>
-          <Input
-            id="pantry-value"
-            type="number"
-            inputMode="decimal"
-            min={0}
-            step="0.01"
-            value={value}
-            onChange={(event) => {
-              setValue(event.target.value);
-              setError(null);
-            }}
-            placeholder="e.g. 4.50"
-          />
-          <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
-            Used to estimate money saved when you use this item before it expires.
-          </p>
-        </div>
-        {error ? (
-          <p role="alert" className="rounded-xl border border-danger/25 bg-danger/10 px-3 py-2 text-xs font-semibold text-danger">
-            {error}
-          </p>
-        ) : null}
-      </form>
-    </Modal>
   );
 }
 
