@@ -1,12 +1,25 @@
 import { describe, expect, it } from "vitest";
 import {
   defaultSearchFilters,
+  hasActiveSearchFilters,
+  searchFiltersFromQuery,
+  searchFiltersToQuery,
   searchItems,
   searchPrimaryDate,
   searchStatusCounts,
   searchStatusOf,
   type SearchFilters,
 } from "../lib/search";
+import {
+  SAVED_SEARCHES_STORAGE_KEY,
+  deleteSavedSearch,
+  makeSavedSearch,
+  parseSavedSearches,
+  savedSearchFilters,
+  serializeSavedSearches,
+  upsertSavedSearch,
+} from "../lib/saved-searches";
+import { pickItemsByIds, planBulkAction } from "../lib/bulk";
 import { addDays, endOfDay } from "../lib/dates";
 import type { Item, ItemStatus } from "../lib/types";
 
@@ -220,5 +233,95 @@ describe("search screen filters", () => {
     expect(results.map((item) => item.id)).toEqual(["rent"]);
     expect(results[0].status).toBe("done");
     expect(results[0].completedAt).toBe(new Date(2026, 5, 11, 14).toISOString());
+  });
+});
+
+describe("shared search URLs", () => {
+  it("puts active filters in the URL query and reads them back", () => {
+    const full = filters({
+      query: "electric bill",
+      status: "active",
+      category: "Money",
+      fromDate: "2026-06-01",
+      toDate: "2026-06-30",
+      minAmount: 4,
+      maxAmount: 150,
+    });
+    const query = searchFiltersToQuery(full);
+    expect(query).toContain("q=electric+bill");
+    expect(query).toContain("status=active");
+    expect(query).toContain("category=Money");
+    expect(query).toContain("from=2026-06-01");
+    expect(query).toContain("to=2026-06-30");
+    expect(query).toContain("min=4");
+    expect(query).toContain("max=150");
+    expect(query).not.toContain("draft");
+
+    expect(searchFiltersFromQuery(query)).toEqual(full);
+    expect(searchFiltersFromQuery(`?${query}`)).toEqual(full);
+    expect(searchItems(sampleItems(), searchFiltersFromQuery(query), now).map((item) => item.id)).toEqual([
+      "electric",
+    ]);
+
+    // Default filters make an empty query; invalid values fall back safely.
+    expect(searchFiltersToQuery(defaultSearchFilters())).toBe("");
+    expect(hasActiveSearchFilters(defaultSearchFilters())).toBe(false);
+    expect(hasActiveSearchFilters(full)).toBe(true);
+    expect(searchFiltersFromQuery("status=nope&category=Nope&from=bad&min=abc")).toEqual(defaultSearchFilters());
+  });
+});
+
+describe("saved searches", () => {
+  it("saves a named search, reloads it from storage, and applies the same filters", () => {
+    expect(SAVED_SEARCHES_STORAGE_KEY).toBe("daystack:saved-searches:v1");
+    const activeMoney = filters({ status: "active", category: "Money", minAmount: 100 });
+    const saved = makeSavedSearch("  Big money  ", activeMoney, now, "saved-1");
+    expect(saved.name).toBe("Big money");
+    expect(saved.query).toBe(searchFiltersToQuery(activeMoney));
+
+    const raw = serializeSavedSearches([saved]);
+    const reloaded = parseSavedSearches(raw);
+    expect(reloaded).toHaveLength(1);
+    expect(reloaded[0]).toMatchObject({ id: "saved-1", name: "Big money", query: saved.query });
+    expect(savedSearchFilters(reloaded[0])).toEqual(activeMoney);
+    expect(searchItems(sampleItems(), savedSearchFilters(reloaded[0]), now).map((item) => item.id)).toEqual([
+      "electric",
+    ]);
+
+    expect(parseSavedSearches(null)).toEqual([]);
+    expect(parseSavedSearches("broken")).toEqual([]);
+  });
+
+  it("replaces a saved search with the same name and deletes by id", () => {
+    const first = makeSavedSearch("Bills", defaultSearchFilters(), now, "saved-1");
+    const better = makeSavedSearch("bills", filters({ category: "Money" }), now, "saved-2");
+    let list = upsertSavedSearch([first], better);
+    expect(list).toHaveLength(1);
+    expect(list[0].id).toBe("saved-2");
+    expect(list[0].query).toBe("category=Money");
+    const other = makeSavedSearch("Food", filters({ category: "Food" }), now, "saved-3");
+    list = upsertSavedSearch(list, other);
+    expect(list.map((item) => item.name)).toEqual(["Food", "bills"]);
+    expect(deleteSavedSearch(list, "saved-3").map((item) => item.name)).toEqual(["bills"]);
+  });
+});
+
+describe("bulk actions", () => {
+  it("picks only the chosen cards and skips done or undated cards where needed", () => {
+    const items = sampleItems();
+    expect(pickItemsByIds(items, ["milk", "rent", "missing"]).map((item) => item.id)).toEqual(["milk", "rent"]);
+
+    const closePlan = planBulkAction("close", items, ["electric", "rent", "milk"]);
+    expect(closePlan.action).toBe("close");
+    expect(closePlan.itemIds).toEqual(["electric", "milk"]);
+    expect(planBulkAction("close", items, ["rent"]).itemIds).toEqual([]);
+
+    const snoozePlan = planBulkAction("snooze", items, ["plants", "dentist", "spinach"]);
+    expect(snoozePlan.itemIds).toEqual(["dentist", "plants"]);
+
+    // Export keeps only picked cards that have a due or expiry date.
+    const exportPlan = planBulkAction("export", items, ["electric", "milk", "dentist", "plants"]);
+    expect(exportPlan.exportItems.map((item) => item.id)).toEqual(["electric", "milk", "plants"]);
+    expect(exportPlan.itemIds).toEqual(["electric", "milk", "plants"]);
   });
 });

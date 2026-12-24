@@ -2,13 +2,17 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  Bookmark,
   CalendarDays,
+  Check,
   CheckCircle2,
   Clock3,
   MapPin,
   Search,
   SlidersHorizontal,
+  Trash2,
   X,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
@@ -16,10 +20,15 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FieldLabel, Input, Select } from "@/components/ui/input";
 import { CategoryIcon } from "@/components/category-icon";
+import { CalendarExportButton } from "@/components/calendar-export-button";
+import { useToast } from "@/components/ui/toast";
 import { useApp } from "@/components/app-provider";
 import { useNow } from "@/components/hooks";
 import {
   defaultSearchFilters,
+  hasActiveSearchFilters,
+  searchFiltersFromQuery,
+  searchFiltersToQuery,
   searchItems,
   searchPrimaryDate,
   searchStatusCounts,
@@ -28,7 +37,18 @@ import {
   type SearchFilters,
   type SearchStatusFilter,
 } from "@/lib/search";
-import { dueLabel, expiryLabel, formatMoney, formatShortDate, parseIso } from "@/lib/dates";
+import {
+  SAVED_SEARCHES_STORAGE_KEY,
+  deleteSavedSearch,
+  makeSavedSearch,
+  parseSavedSearches,
+  savedSearchFilters,
+  serializeSavedSearches,
+  upsertSavedSearch,
+  type SavedSearch,
+} from "@/lib/saved-searches";
+import { planBulkAction } from "@/lib/bulk";
+import { dueLabel, expiryLabel, formatDueTime, formatMoney, formatShortDate, parseIso } from "@/lib/dates";
 import { CATEGORIES, type Category, type Item } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -52,15 +72,29 @@ function parseAmount(value: string): number | null {
 }
 
 export function SearchView() {
-  const { items, hydrated } = useApp();
+  const { items, hydrated, completeItem, undoComplete, snoozeItem, wakeItem } = useApp();
+  const { toast } = useToast();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const now = useNow();
-  const [query, setQuery] = React.useState("");
-  const [status, setStatus] = React.useState<SearchStatusFilter>("all");
-  const [category, setCategory] = React.useState<Category | "all">("all");
-  const [fromDate, setFromDate] = React.useState("");
-  const [toDate, setToDate] = React.useState("");
-  const [minAmount, setMinAmount] = React.useState("");
-  const [maxAmount, setMaxAmount] = React.useState("");
+  const initialFilters = React.useMemo(() => searchFiltersFromQuery(searchParams.toString()), []);
+  const [query, setQuery] = React.useState(initialFilters.query);
+  const [status, setStatus] = React.useState<SearchStatusFilter>(initialFilters.status);
+  const [category, setCategory] = React.useState<Category | "all">(initialFilters.category);
+  const [fromDate, setFromDate] = React.useState(initialFilters.fromDate ?? "");
+  const [toDate, setToDate] = React.useState(initialFilters.toDate ?? "");
+  const [minAmount, setMinAmount] = React.useState(
+    initialFilters.minAmount !== null ? String(initialFilters.minAmount) : "",
+  );
+  const [maxAmount, setMaxAmount] = React.useState(
+    initialFilters.maxAmount !== null ? String(initialFilters.maxAmount) : "",
+  );
+  const [savedSearches, setSavedSearches] = React.useState<SavedSearch[]>([]);
+  const [savedHydrated, setSavedHydrated] = React.useState(false);
+  const [saveName, setSaveName] = React.useState("");
+  const [selecting, setSelecting] = React.useState(false);
+  const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set());
 
   const counts = React.useMemo(() => searchStatusCounts(items, now), [items, now]);
   const filters = React.useMemo<SearchFilters>(
@@ -75,20 +109,142 @@ export function SearchView() {
     }),
     [query, status, category, fromDate, toDate, minAmount, maxAmount],
   );
+  const queryString = searchFiltersToQuery(filters);
   const results = React.useMemo(() => searchItems(items, filters, now), [items, filters, now]);
-  const filtersActive = Boolean(
-    query.trim() || status !== "all" || category !== "all" || fromDate || toDate || minAmount || maxAmount,
+  const filtersActive = hasActiveSearchFilters(filters);
+  const selectedCount = React.useMemo(
+    () => results.filter((item) => selectedIds.has(item.id)).length,
+    [results, selectedIds],
+  );
+  const exportSelection = React.useMemo(
+    () => planBulkAction("export", items, selectedIds).exportItems,
+    [items, selectedIds],
   );
 
-  const clearFilters = () => {
-    const defaults = defaultSearchFilters();
-    setQuery(defaults.query);
-    setStatus(defaults.status);
-    setCategory(defaults.category);
-    setFromDate("");
-    setToDate("");
-    setMinAmount("");
-    setMaxAmount("");
+  const applyFilters = (next: SearchFilters) => {
+    setQuery(next.query);
+    setStatus(next.status);
+    setCategory(next.category);
+    setFromDate(next.fromDate ?? "");
+    setToDate(next.toDate ?? "");
+    setMinAmount(next.minAmount !== null ? String(next.minAmount) : "");
+    setMaxAmount(next.maxAmount !== null ? String(next.maxAmount) : "");
+  };
+
+  const clearFilters = () => applyFilters(defaultSearchFilters());
+
+  // Load and persist saved searches on this device.
+  React.useEffect(() => {
+    try {
+      setSavedSearches(parseSavedSearches(window.localStorage.getItem(SAVED_SEARCHES_STORAGE_KEY)));
+    } catch {
+      setSavedSearches([]);
+    }
+    setSavedHydrated(true);
+  }, []);
+
+  React.useEffect(() => {
+    if (!savedHydrated) return;
+    try {
+      window.localStorage.setItem(SAVED_SEARCHES_STORAGE_KEY, serializeSavedSearches(savedSearches));
+    } catch (error) {
+      console.warn("[daystack] Could not save saved searches.", error);
+    }
+  }, [savedSearches, savedHydrated]);
+
+  // Keep the URL in step with the filters so a search can be shared and reloaded.
+  React.useEffect(() => {
+    if (!hydrated) return;
+    const current = searchParams.toString();
+    if (searchFiltersToQuery(searchFiltersFromQuery(current)) === queryString) return;
+    router.replace(queryString ? `${pathname}?${queryString}` : pathname, { scroll: false });
+  }, [hydrated, queryString, pathname, router, searchParams]);
+
+  // Apply filters when the URL changes from outside, such as back/forward or a shared link.
+  React.useEffect(() => {
+    const fromUrl = searchFiltersFromQuery(searchParams.toString());
+    if (searchFiltersToQuery(fromUrl) === queryString) return;
+    applyFilters(fromUrl);
+    // Only react to URL changes here; filter edits are handled above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
+  const handleSaveSearch = (event: React.FormEvent) => {
+    event.preventDefault();
+    const clean = saveName.replace(/\s+/g, " ").trim();
+    if (!clean) return;
+    const saved = makeSavedSearch(clean, filters);
+    setSavedSearches((current) => upsertSavedSearch(current, saved));
+    setSaveName("");
+    toast({
+      title: "Search saved",
+      description: `“${saved.name}” is ready under Saved searches.`,
+      tone: "success",
+    });
+  };
+
+  const handleDeleteSaved = (id: string) => {
+    setSavedSearches((current) => deleteSavedSearch(current, id));
+  };
+
+  const toggleSelecting = () => {
+    setSelecting((value) => !value);
+    setSelectedIds(new Set());
+  };
+
+  const toggleSelected = (id: string) => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleBulk = (action: "close" | "snooze") => {
+    const plan = planBulkAction(action, items, selectedIds);
+    if (plan.itemIds.length === 0) {
+      toast({
+        title: "Nothing to update",
+        description: "Pick at least one open or snoozed card first.",
+        tone: "default",
+      });
+      return;
+    }
+    if (action === "close") {
+      const closed: Array<{ id: string; spawnedId: string | null }> = [];
+      for (const id of plan.itemIds) {
+        const result = completeItem(id);
+        if (result) closed.push({ id, spawnedId: result.spawnedId });
+      }
+      if (closed.length === 0) return;
+      setSelectedIds(new Set());
+      toast({
+        title: `Closed ${closed.length} ${closed.length === 1 ? "card" : "cards"}`,
+        description: "They moved to Done and left the active stack.",
+        tone: "success",
+        action: {
+          label: "Undo",
+          onClick: () => closed.forEach((entry) => undoComplete(entry.id, entry.spawnedId)),
+        },
+      });
+      return;
+    }
+    const snoozed: string[] = [];
+    for (const id of plan.itemIds) {
+      if (snoozeItem(id)) snoozed.push(id);
+    }
+    if (snoozed.length === 0) return;
+    setSelectedIds(new Set());
+    toast({
+      title: `Snoozed ${snoozed.length} ${snoozed.length === 1 ? "card" : "cards"}`,
+      description: "They come back tomorrow at 8:00 AM.",
+      tone: "default",
+      action: {
+        label: "Undo",
+        onClick: () => snoozed.forEach((id) => wakeItem(id)),
+      },
+    });
   };
 
   if (!hydrated) return null;
@@ -125,6 +281,69 @@ export function SearchView() {
             className="h-12 rounded-2xl pl-11 text-[15px]"
           />
         </div>
+
+        <form onSubmit={handleSaveSearch} className="mt-3 flex flex-wrap items-center gap-2">
+          <Input
+            value={saveName}
+            onChange={(event) => setSaveName(event.target.value)}
+            placeholder="Name this search"
+            aria-label="Saved search name"
+            maxLength={40}
+            className="h-10 max-w-[220px] flex-1 rounded-2xl text-sm"
+          />
+          <Button
+            type="submit"
+            variant="secondary"
+            size="sm"
+            disabled={!saveName.trim() || !filtersActive}
+            className="h-10 px-3.5 text-xs"
+          >
+            <Bookmark className="h-3.5 w-3.5" strokeWidth={2} />
+            Save search
+          </Button>
+          <span className="text-[11px] text-faint">
+            {filtersActive ? "The filters go in the URL too, so a link opens the same search." : "Set a filter first, then save it."}
+          </span>
+        </form>
+
+        {savedSearches.length > 0 ? (
+          <div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Saved searches">
+            <span className="text-[11px] font-bold uppercase tracking-[0.15em] text-faint">Saved</span>
+            {savedSearches.map((saved) => {
+              const savedFilters = savedSearchFilters(saved);
+              const active = searchFiltersToQuery(savedFilters) === queryString;
+              return (
+                <span
+                  key={saved.id}
+                  className={cn(
+                    "inline-flex items-center overflow-hidden rounded-full border",
+                    active
+                      ? "border-accent/50 bg-accent/[0.12] text-accent"
+                      : "border-line bg-canvas/45 text-muted",
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => applyFilters(savedFilters)}
+                    className="h-9 max-w-[180px] truncate px-3 text-xs font-semibold transition hover:text-ink"
+                    title={`Apply saved search ${saved.name}`}
+                  >
+                    {saved.name}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteSaved(saved.id)}
+                    aria-label={`Delete saved search ${saved.name}`}
+                    title="Delete saved search"
+                    className="flex h-9 w-8 items-center justify-center text-faint transition hover:bg-danger/10 hover:text-danger"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.9} />
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+        ) : null}
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
           <div role="group" aria-label="Card status" className="flex flex-wrap gap-1.5">
@@ -233,17 +452,75 @@ export function SearchView() {
       </section>
 
       <section aria-labelledby="search-results-title" className="mt-8">
-        <div className="mb-3.5">
-          <h2
-            id="search-results-title"
-            className="font-display text-[1.75rem] font-semibold leading-none tracking-[-0.025em] text-ink"
-          >
-            Results
-          </h2>
-          <p className="mt-2 text-xs text-faint sm:text-[13px]" aria-live="polite">
-            {results.length} {results.length === 1 ? "card" : "cards"} matched. Most recent first.
-          </p>
+        <div className="mb-3.5 flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0">
+            <h2
+              id="search-results-title"
+              className="font-display text-[1.75rem] font-semibold leading-none tracking-[-0.025em] text-ink"
+            >
+              Results
+            </h2>
+            <p className="mt-2 text-xs text-faint sm:text-[13px]" aria-live="polite">
+              {results.length} {results.length === 1 ? "card" : "cards"} matched. Most recent first.
+            </p>
+          </div>
+          {results.length > 0 ? (
+            <Button
+              type="button"
+              variant={selecting ? "primary" : "secondary"}
+              size="sm"
+              onClick={toggleSelecting}
+              aria-pressed={selecting}
+              className="h-10 shrink-0 px-4 text-xs"
+            >
+              {selecting ? "Done selecting" : "Select cards"}
+            </Button>
+          ) : null}
         </div>
+
+        {selecting && results.length > 0 ? (
+          <div
+            role="toolbar"
+            aria-label="Bulk actions"
+            className="sticky bottom-24 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-3xl border border-accent/30 bg-surface/95 p-3 shadow-card backdrop-blur"
+          >
+            <span className="px-1 text-xs font-bold text-ink">
+              {selectedCount} {selectedCount === 1 ? "card" : "cards"} picked
+            </span>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={selectedCount === 0}
+              onClick={() => handleBulk("close")}
+              className="h-10 px-3.5 text-xs"
+            >
+              Close
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={selectedCount === 0}
+              onClick={() => handleBulk("snooze")}
+              className="h-10 px-3.5 text-xs"
+            >
+              Snooze
+            </Button>
+            <CalendarExportButton
+              items={[]}
+              scope={{ kind: "cards", items: exportSelection }}
+              now={now}
+              label={`Export .ics${exportSelection.length > 0 ? ` (${exportSelection.length})` : ""}`}
+              ariaLabel="Export picked cards as a calendar file"
+              title="Download .ics for picked cards with dates"
+              variant="secondary"
+              size="sm"
+              className="h-10 px-3.5 text-xs"
+            />
+            <Button variant="ghost" size="sm" onClick={toggleSelecting} className="ml-auto h-10 px-3 text-xs">
+              Cancel
+            </Button>
+          </div>
+        ) : null}
 
         {items.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-line-strong bg-surface/40 px-5 py-10 text-center">
@@ -278,7 +555,14 @@ export function SearchView() {
         ) : (
           <ul className="space-y-3">
             {results.map((item) => (
-              <SearchResultCard key={item.id} item={item} now={now} />
+              <SearchResultCard
+                key={item.id}
+                item={item}
+                now={now}
+                selectable={selecting}
+                selected={selectedIds.has(item.id)}
+                onToggle={() => toggleSelected(item.id)}
+              />
             ))}
           </ul>
         )}
@@ -287,7 +571,19 @@ export function SearchView() {
   );
 }
 
-function SearchResultCard({ item, now }: { item: Item; now: Date }) {
+function SearchResultCard({
+  item,
+  now,
+  selectable = false,
+  selected = false,
+  onToggle,
+}: {
+  item: Item;
+  now: Date;
+  selectable?: boolean;
+  selected?: boolean;
+  onToggle?: () => void;
+}) {
   const status = searchStatusOf(item, now);
   const badge = STATUS_BADGE[status];
   const due = parseIso(item.dueAt);
@@ -295,6 +591,7 @@ function SearchResultCard({ item, now }: { item: Item; now: Date }) {
   const completed = parseIso(item.completedAt);
   const snoozedUntil = parseIso(item.snoozedUntil);
   const primary = searchPrimaryDate(item);
+  const dueTimeText = due ? formatDueTime(item.dueTime) : null;
 
   let dateText: string | null = null;
   if (status === "done") {
@@ -302,7 +599,7 @@ function SearchResultCard({ item, now }: { item: Item; now: Date }) {
   } else if (status === "snoozed") {
     dateText = snoozedUntil ? `Wakes ${formatShortDate(snoozedUntil)}` : null;
   } else if (due) {
-    dateText = dueLabel(due, now);
+    dateText = `${dueLabel(due, now)}${dueTimeText ? ` · ${dueTimeText}` : ""}`;
   } else if (expires) {
     dateText = expiryLabel(expires, now);
   } else if (primary) {
@@ -313,8 +610,30 @@ function SearchResultCard({ item, now }: { item: Item; now: Date }) {
 
   return (
     <li>
-      <article className="rounded-3xl border border-line bg-surface/85 p-4 shadow-card transition hover:border-line-strong sm:p-5">
+      <article
+        className={cn(
+          "rounded-3xl border bg-surface/85 p-4 shadow-card transition hover:border-line-strong sm:p-5",
+          selected ? "border-accent/50 bg-accent/[0.05]" : "border-line",
+        )}
+      >
         <div className="flex items-start gap-3 sm:gap-4">
+          {selectable ? (
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={selected}
+              aria-label={`Select ${item.title}`}
+              onClick={onToggle}
+              className={cn(
+                "mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition",
+                selected
+                  ? "border-accent bg-accent text-accent-ink"
+                  : "border-line-strong bg-canvas/60 text-transparent hover:border-accent/50",
+              )}
+            >
+              <Check className="h-4 w-4" strokeWidth={2.6} />
+            </button>
+          ) : null}
           <CategoryIcon category={item.category} className="mt-0.5 h-10 w-10 sm:h-11 sm:w-11" />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">

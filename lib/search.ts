@@ -1,4 +1,4 @@
-import type { Category, Item } from "./types";
+import { CATEGORIES, type Category, type Item } from "./types";
 import { formatMoney, parseIso, toDateInputValue } from "./dates";
 import { isItemActive } from "./stack";
 
@@ -131,4 +131,57 @@ export function searchItems(items: Item[], filters: SearchFilters, now: Date): I
       if (titleDiff !== 0) return titleDiff;
       return a.id.localeCompare(b.id);
     });
+}
+
+/** Turns filters into a shareable query string. Default values are left out. */
+export function searchFiltersToQuery(filters: SearchFilters): string {
+  const params = new URLSearchParams();
+  const query = filters.query.trim();
+  if (query) params.set("q", query);
+  if (filters.status !== "all") params.set("status", filters.status);
+  if (filters.category !== "all") params.set("category", filters.category);
+  const fromDate = normalizeDateFilter(filters.fromDate);
+  if (fromDate) params.set("from", fromDate);
+  const toDate = normalizeDateFilter(filters.toDate);
+  if (toDate) params.set("to", toDate);
+  const minAmount =
+    typeof filters.minAmount === "number" && Number.isFinite(filters.minAmount) ? filters.minAmount : null;
+  if (minAmount !== null) params.set("min", String(minAmount));
+  const maxAmount =
+    typeof filters.maxAmount === "number" && Number.isFinite(filters.maxAmount) ? filters.maxAmount : null;
+  if (maxAmount !== null) params.set("max", String(maxAmount));
+  return params.toString();
+}
+
+/** Reads filters from a query string or URLSearchParams. Unknown or invalid values fall back to defaults. */
+export function searchFiltersFromQuery(input: string | URLSearchParams): SearchFilters {
+  const raw = typeof input === "string" ? input.replace(/^\?/, "") : input.toString();
+  const params = new URLSearchParams(raw);
+  const defaults = defaultSearchFilters();
+  const statusRaw = params.get("status");
+  const status: SearchStatusFilter =
+    statusRaw === "active" || statusRaw === "done" || statusRaw === "snoozed" ? statusRaw : defaults.status;
+  const categoryRaw = params.get("category");
+  const category: Category | "all" =
+    categoryRaw && (CATEGORIES as readonly string[]).includes(categoryRaw) ? (categoryRaw as Category) : "all";
+  const parseBound = (key: string): number | null => {
+    const value = params.get(key);
+    if (value === null || value.trim() === "") return null;
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? numeric : null;
+  };
+  return {
+    query: params.get("q") ?? "",
+    status,
+    category,
+    fromDate: normalizeDateFilter(params.get("from")),
+    toDate: normalizeDateFilter(params.get("to")),
+    minAmount: parseBound("min"),
+    maxAmount: parseBound("max"),
+  };
+}
+
+/** True when at least one filter differs from the defaults. */
+export function hasActiveSearchFilters(filters: SearchFilters): boolean {
+  return searchFiltersToQuery(filters) !== "";
 }

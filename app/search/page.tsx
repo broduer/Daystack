@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { SearchView } from "@/components/search-view";
 
@@ -7,5 +8,9 @@ export const metadata: Metadata = {
 };
 
 export default function SearchPage() {
-  return <SearchView />;
+  return (
+    <Suspense fallback={null}>
+      <SearchView />
+    </Suspense>
+  );
 }
