@@ -9,7 +9,9 @@ const KEPT_KEYS = {
   cardComplete: "daystack:card-complete-undo:v1",
   cardSplit: "daystack:card-split-undo:v1",
   pantryAdd: "daystack:pantry-add-undo:v1",
+  restock: "daystack:restock-undo:v1",
   bulkCards: "daystack:bulk-card-undo:v1",
+  reviewBulkMove: "daystack:review-bulk-move-undo:v1",
 };
 
 function makeItem(overrides: SeedItem = {}): SeedItem {
@@ -79,6 +81,70 @@ async function waitForTitles(page: Page, titles: string[]) {
   for (const title of titles) {
     await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
   }
+}
+
+async function pickSearchBulk(page: Page, titles: string[], action: "Close" | "Snooze") {
+  const selectButton = page.getByRole("button", { name: "Select cards" });
+  if (await selectButton.isVisible().catch(() => false)) {
+    await selectButton.click();
+  }
+  for (const title of titles) {
+    await page.getByRole("checkbox", { name: `Select ${title}` }).click();
+  }
+  await page
+    .getByRole("toolbar", { name: "Bulk actions" })
+    .getByRole("button", { name: action, exact: true })
+    .click();
+}
+
+async function storedBulk(page: Page, key: string): Promise<{
+  title: string;
+  kind: string;
+  count: number;
+  ids: string[];
+} | null> {
+  return page.evaluate((storageKey) => {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      title: string;
+      payload: {
+        kind: string;
+        entries: Array<{
+          id?: string;
+          after?: { id: string };
+          completedItem?: { id: string };
+        }>;
+      };
+    };
+    return {
+      title: parsed.title,
+      kind: parsed.payload.kind,
+      count: parsed.payload.entries.length,
+      ids: parsed.payload.entries.map(
+        (entry) => entry.id ?? entry.after?.id ?? entry.completedItem?.id ?? "",
+      ),
+    };
+  }, key);
+}
+
+async function storedItems(page: Page): Promise<
+  Array<{ id: string; title: string; status: string; dueAt: string | null }>
+> {
+  return page.evaluate((storageKey) => {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return [];
+    return (
+      JSON.parse(raw) as {
+        items: Array<{ id: string; title: string; status: string; dueAt: string | null }>;
+      }
+    ).items.map((item) => ({
+      id: item.id,
+      title: item.title,
+      status: item.status,
+      dueAt: item.dueAt,
+    }));
+  }, STORAGE_KEY);
 }
 
 test("kept Undo for card edit and repeat changes survives reload at 390px", async ({ page }) => {
@@ -522,4 +588,304 @@ test("a change in another tab prunes card and stock kept copies in this tab thro
   await expect(tabA.getByLabel("Quantity: 4 boxes")).toBeVisible();
   await expect(tabA.getByText("Add to Pantry for “Pasta”")).toHaveCount(0);
   await expect.poll(() => storedKey(tabA, KEPT_KEYS.pantryAdd)).toBeNull();
+});
+
+test("partial bulk prune shrinks the snooze count in storage and the notice after one card is edited by hand", async ({
+  page,
+}) => {
+  expect(page.viewportSize()).toEqual({ width: 390, height: 844 });
+  await seed(page, [
+    makeItem({ id: "bulk-a", title: "Bulk A" }),
+    makeItem({ id: "bulk-b", title: "Bulk B" }),
+    makeItem({ id: "bulk-c", title: "Bulk C" }),
+  ]);
+  await page.goto("/search");
+  await waitForTitles(page, ["Bulk A", "Bulk B", "Bulk C"]);
+
+  await pickSearchBulk(page, ["Bulk A", "Bulk B"], "Snooze");
+  await expect(page.getByText("Bulk change (2 snoozed cards) is kept for Undo for 24 hours.")).toBeVisible();
+  expect(await storedBulk(page, KEPT_KEYS.bulkCards)).toEqual({
+    title: "2 snoozed cards",
+    kind: "snooze",
+    count: 2,
+    ids: ["bulk-a", "bulk-b"],
+  });
+
+  // Edit the snoozed Bulk A by hand through its Search result card.
+  await page.getByRole("button", { name: "Edit Bulk A" }).click();
+  await page.getByLabel("Title").fill("Bulk A edited");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("heading", { name: "Bulk A edited", exact: true })).toBeVisible();
+
+  // The copy keeps only Bulk B and its stored and visible count shrink to one.
+  await expect(page.getByText("Bulk change (1 snoozed card) is kept for Undo for 24 hours.")).toBeVisible();
+  await expect(page.getByText("Bulk change (2 snoozed cards)")).toHaveCount(0);
+  expect(await storedBulk(page, KEPT_KEYS.bulkCards)).toEqual({
+    title: "1 snoozed card",
+    kind: "snooze",
+    count: 1,
+    ids: ["bulk-b"],
+  });
+  expect(
+    (await storedItems(page))
+      .map((item) => `${item.id}:${item.status}:${item.title}`)
+      .sort(),
+  ).toEqual([
+    "bulk-a:snoozed:Bulk A edited",
+    "bulk-b:snoozed:Bulk B",
+    "bulk-c:open:Bulk C",
+  ]);
+});
+
+test("bulk Undo after one closed card is edited by hand restores only the untouched card", async ({
+  page,
+}) => {
+  await seed(page, [
+    makeItem({ id: "bulk-a", title: "Bulk A" }),
+    makeItem({ id: "bulk-b", title: "Bulk B" }),
+    makeItem({ id: "bulk-c", title: "Bulk C" }),
+  ]);
+  await page.goto("/search");
+  await waitForTitles(page, ["Bulk A", "Bulk B", "Bulk C"]);
+
+  await pickSearchBulk(page, ["Bulk A", "Bulk B"], "Close");
+  await expect(page.getByText("Bulk change (2 closed cards) is kept for Undo for 24 hours.")).toBeVisible();
+  expect(await storedBulk(page, KEPT_KEYS.bulkCards)).toEqual({
+    title: "2 closed cards",
+    kind: "close",
+    count: 2,
+    ids: ["bulk-a", "bulk-b"],
+  });
+
+  // Change the closed Bulk A by hand; the copy now holds only Bulk B.
+  await page.getByRole("button", { name: "Edit Bulk A" }).click();
+  await page.getByLabel("Title").fill("Bulk A edited");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("heading", { name: "Bulk A edited", exact: true })).toBeVisible();
+  await expect(page.getByText("Bulk change (1 closed card) is kept for Undo for 24 hours.")).toBeVisible();
+  expect(await storedBulk(page, KEPT_KEYS.bulkCards)).toEqual({
+    title: "1 closed card",
+    kind: "close",
+    count: 1,
+    ids: ["bulk-b"],
+  });
+
+  // Undo restores Bulk B only. The hand-edited Bulk A stays closed with its new title.
+  await page.getByRole("button", { name: "Undo bulk change" }).click();
+  await expect(page.getByText("Bulk change undone")).toBeVisible();
+  await expect(page.getByText("Bulk change (1 closed card)")).toHaveCount(0);
+  expect(await storedKey(page, KEPT_KEYS.bulkCards)).toBeNull();
+  await expect
+    .poll(async () =>
+      (await storedItems(page))
+        .map((item) => `${item.id}:${item.status}:${item.title}`)
+        .sort(),
+    )
+    .toEqual([
+      "bulk-a:done:Bulk A edited",
+      "bulk-b:open:Bulk B",
+      "bulk-c:open:Bulk C",
+    ]);
+});
+
+test("Week review bulk move keeps one Undo copy for the toast, reload, Recovery, and expiry", async ({
+  page,
+}) => {
+  expect(page.viewportSize()).toEqual({ width: 390, height: 844 });
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  const oldA = new Date(now - 2 * day).toISOString();
+  const oldB = new Date(now - 3 * day).toISOString();
+  const oldC = new Date(now - 4 * day).toISOString();
+  await seed(page, [
+    makeItem({ id: "over-a", title: "Overdue A", dueAt: oldA }),
+    makeItem({ id: "over-b", title: "Overdue B", dueAt: oldB }),
+    makeItem({ id: "over-c", title: "Overdue C", dueAt: oldC }),
+  ]);
+  await page.goto("/week");
+  await expect(page.getByRole("checkbox", { name: "Select Overdue A" })).toBeVisible();
+
+  const moveDates = async () => {
+    const items = await storedItems(page);
+    return Object.fromEntries(items.map((item) => [item.id, item.dueAt]));
+  };
+  const storedReviewCopy = () =>
+    page.evaluate((storageKey) => {
+      const raw = window.localStorage.getItem(storageKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as {
+        title: string;
+        payload: { entries: Array<{ id: string }> };
+      };
+      return {
+        title: parsed.title,
+        count: parsed.payload.entries.length,
+        ids: parsed.payload.entries.map((entry) => entry.id),
+      };
+    }, KEPT_KEYS.reviewBulkMove);
+  const pickOverduePair = async () => {
+    await page.getByRole("checkbox", { name: "Select Overdue A" }).click();
+    await page.getByRole("checkbox", { name: "Select Overdue B" }).click();
+    await page.getByRole("button", { name: "Move selected to today" }).click();
+    await expect(
+      page.getByText("Bulk change (2 moved cards) is kept for Undo for 24 hours."),
+    ).toBeVisible();
+  };
+
+  // Bulk move two overdue cards and Undo from the toast.
+  await pickOverduePair();
+  const movedToast = page.getByRole("status").filter({ hasText: "2 cards moved to today" });
+  await expect(movedToast).toBeVisible();
+  expect(await storedReviewCopy()).toEqual({
+    title: "2 moved cards",
+    count: 2,
+    ids: ["over-a", "over-b"],
+  });
+  let dates = await moveDates();
+  expect(dates["over-a"]).not.toBe(oldA);
+  expect(dates["over-b"]).not.toBe(oldB);
+  expect(dates["over-c"]).toBe(oldC);
+
+  await movedToast.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByText("Bulk change undone")).toBeVisible();
+  expect(await storedKey(page, KEPT_KEYS.reviewBulkMove)).toBeNull();
+  await expect(page.getByText("Bulk change (2 moved cards)")).toHaveCount(0);
+  await expect.poll(async () => {
+    const current = await moveDates();
+    return `${current["over-a"]}|${current["over-b"]}|${current["over-c"]}`;
+  }).toBe(`${oldA}|${oldB}|${oldC}`);
+
+  // Bulk move again, reload, and Undo from Recovery in Settings.
+  await pickOverduePair();
+  await page.reload();
+  await expect(
+    page.getByText("Bulk change (2 moved cards) is kept for Undo for 24 hours."),
+  ).toBeVisible();
+  expect(await storedReviewCopy()).toEqual({
+    title: "2 moved cards",
+    count: 2,
+    ids: ["over-a", "over-b"],
+  });
+  // The kept notice is global, like the Search bulk notice, so it follows navigation.
+  await page.goto("/");
+  await expect(
+    page.getByText("Bulk change (2 moved cards) is kept for Undo for 24 hours."),
+  ).toBeVisible();
+  await page.goto("/settings");
+  await expect(page.getByText("Bulk move (2 cards)", { exact: true })).toBeVisible();
+  await expect(page.getByText("Restores 2 cards back on their old days.")).toBeVisible();
+  await page.getByRole("button", { name: "Undo kept copy: Bulk move (2 cards)" }).click();
+  await expect(page.getByText("Bulk change undone")).toBeVisible();
+  expect(await storedKey(page, KEPT_KEYS.reviewBulkMove)).toBeNull();
+  await expect.poll(async () => {
+    const current = await moveDates();
+    return `${current["over-a"]}|${current["over-b"]}`;
+  }).toBe(`${oldA}|${oldB}`);
+
+  // Move once more, age the copy past 24 hours, and reload: the notice is gone
+  // and the moved cards stay on their new day.
+  await page.goto("/week");
+  await pickOverduePair();
+  const movedPair = await moveDates();
+  await page.evaluate(
+    ({ key, hours }) => {
+      const raw = window.localStorage.getItem(key);
+      if (!raw) throw new Error("missing review bulk move copy");
+      const parsed = JSON.parse(raw) as { savedAt: string };
+      parsed.savedAt = new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
+      window.localStorage.setItem(key, JSON.stringify(parsed));
+    },
+    { key: KEPT_KEYS.reviewBulkMove, hours: 25 },
+  );
+  await page.reload();
+  await expect(page.getByText("Bulk change (2 moved cards)")).toHaveCount(0);
+  expect(await storedKey(page, KEPT_KEYS.reviewBulkMove)).toBeNull();
+  await expect.poll(async () => {
+    const current = await moveDates();
+    return `${current["over-a"]}|${current["over-b"]}`;
+  }).toBe(`${movedPair["over-a"]}|${movedPair["over-b"]}`);
+});
+
+test("another tab's stock change sends the Pantry restock section key and prunes this tab's stale kept copy", async ({
+  context,
+}) => {
+  const tabA = await context.newPage();
+  expect(tabA.viewportSize()).toEqual({ width: 390, height: 844 });
+  await seed(tabA, [
+    makeItem({
+      id: "cross-pasta",
+      title: "Pasta",
+      category: "Food",
+      nextAction: "Cook it.",
+      dueAt: null,
+      locationHint: "Cupboard",
+      quantity: 0,
+      unit: "box",
+      lowStockThreshold: 2,
+    }),
+  ]);
+
+  // Tab A makes a card edit kept copy whose snapshot includes the old stock dates.
+  await tabA.goto("/search");
+  await waitForTitles(tabA, ["Pasta"]);
+  await tabA.getByRole("button", { name: "Edit Pasta" }).click();
+  await tabA.getByLabel("Title").fill("Pasta edited");
+  await tabA.getByRole("button", { name: "Save changes" }).click();
+  await expect(tabA.getByRole("heading", { name: "Pasta edited", exact: true })).toBeVisible();
+  await expect(
+    tabA.getByText("Card edit to “Pasta edited” is kept for Undo for 24 hours."),
+  ).toBeVisible();
+  expect(await storedTitle(tabA, KEPT_KEYS.cardEdit)).toBe("Pasta edited");
+
+  // Tab A opens Pantry, records storage events, and buys the restock card.
+  await tabA.goto("/pantry");
+  await expect(
+    tabA.getByRole("heading", { name: "Pasta edited", exact: true }).first(),
+  ).toBeVisible();
+  await tabA.evaluate(() => {
+    const keys: string[] = [];
+    (window as Window & { __daystackStorageKeys?: string[] }).__daystackStorageKeys = keys;
+    window.addEventListener("storage", (event) => {
+      if (event.key) keys.push(event.key);
+    });
+  });
+  await tabA
+    .getByRole("button", { name: "Buy Pasta edited and add it to the shopping list" })
+    .click();
+  await expect(tabA.getByText("Added to shopping list")).toBeVisible();
+  expect(await storedTitle(tabA, KEPT_KEYS.restock)).toBe("Pasta edited");
+
+  // Tab B opens the shared Pantry state and completes the Restock row, which
+  // changes Pasta stock and expiry and writes the Pantry restock section key.
+  const tabB = await context.newPage();
+  await tabB.goto("/pantry");
+  await expect(
+    tabB.getByRole("heading", { name: "Pasta edited", exact: true }).first(),
+  ).toBeVisible();
+  await tabB
+    .getByRole("button", { name: "Complete restock for Pasta edited and add it to stock" })
+    .click();
+  await expect(tabB.getByText("Restocked · Pasta edited")).toBeVisible();
+
+  // Tab A follows the Pantry section key and prunes its now-stale card edit copy.
+  await expect
+    .poll(() =>
+      tabA.evaluate(
+        () => (window as Window & { __daystackStorageKeys?: string[] }).__daystackStorageKeys ?? [],
+      ),
+    )
+    .toContain("daystack:pantry-restock:v1");
+  await expect.poll(() => storedKey(tabA, KEPT_KEYS.cardEdit)).toBeNull();
+  await expect(tabA.getByText("Card edit to “Pasta edited”")).toHaveCount(0);
+  const stock = await tabA.evaluate((storageKey) => {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      items: Array<{ id: string; quantity: number; expiresAt: string | null }>;
+    };
+    const item = parsed.items.find((entry) => entry.id === "cross-pasta");
+    return item ? { quantity: item.quantity, expiresAt: item.expiresAt } : null;
+  }, STORAGE_KEY);
+  expect(stock?.quantity ?? 0).toBeGreaterThan(0);
+  expect(stock?.expiresAt).not.toBeNull();
 });
