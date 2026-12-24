@@ -9,21 +9,26 @@ import {
   type ShoppingItem,
 } from "@/lib/pantry";
 import { buildPantryOffer, buildShoppingRows, type PantryOffer } from "@/lib/shopping";
-import type { ShoppingTripCompleted } from "@/lib/pantry-actions";
 import {
   SHOPPING_TRIP_DRAFT_RESET_EVENT,
   SHOPPING_TRIP_STORAGE_KEY,
+  SHOPPING_TRIP_SUMMARY_CHANGED_EVENT,
+  SHOPPING_TRIP_SUMMARY_STORAGE_KEY,
   beginShoppingTripDraft,
+  clearStoredShoppingTripSummary,
   emptyShoppingTripDraft,
   evaluateShoppingTripDraft,
   loadStoredShoppingTripDraft,
+  loadStoredShoppingTripSummary,
   parseShoppingTripDraft,
   persistStoredShoppingTripDraft,
+  persistStoredShoppingTripSummary,
   pruneShoppingTripDraft,
   toggleShoppingTripDraftRow,
   tripDraftDefaults,
   updateShoppingTripDraftRow,
   type ShoppingTripDraft,
+  type ShoppingTripSummaryRecord,
 } from "@/lib/shopping-trip";
 import { formatShortDate, parseIso, toDateInputValue } from "@/lib/dates";
 
@@ -38,6 +43,15 @@ function persistTripDraft(draft: ShoppingTripDraft): void {
     persistStoredShoppingTripDraft(window.localStorage, draft);
   } catch (error) {
     console.warn("[daystack] Could not save the shopping trip draft.", error);
+  }
+}
+
+function persistTripSummary(record: ShoppingTripSummaryRecord): void {
+  if (typeof window === "undefined") return;
+  try {
+    persistStoredShoppingTripSummary(window.localStorage, record);
+  } catch (error) {
+    console.warn("[daystack] Could not save the shopping trip summary.", error);
   }
 }
 
@@ -91,7 +105,8 @@ export function usePantryShopping(now: Date) {
   const [copied, setCopied] = React.useState(false);
   const [tripDraft, setTripDraft] = React.useState<ShoppingTripDraft>(emptyShoppingTripDraft);
   const [tripDraftLoaded, setTripDraftLoaded] = React.useState(false);
-  const [tripSummary, setTripSummary] = React.useState<ShoppingTripCompleted | null>(null);
+  const [tripSummaryRecord, setTripSummaryRecord] = React.useState<ShoppingTripSummaryRecord | null>(null);
+  const tripSummary = tripSummaryRecord?.summary ?? null;
   const tripDraftRef = React.useRef(tripDraft);
   const tripDraftLoadedRef = React.useRef(false);
   tripDraftRef.current = tripDraft;
@@ -117,41 +132,67 @@ export function usePantryShopping(now: Date) {
     if (tripDraftLoadedRef.current) persistTripDraft(next);
   }, []);
 
-  // Bring back a kept trip draft after a screen change or reload.
+  // Bring back a kept trip draft and summary after a screen change or reload.
   React.useEffect(() => {
     let stored: ShoppingTripDraft | null = null;
+    let storedSummary: ShoppingTripSummaryRecord | null = null;
     try {
       stored = loadStoredShoppingTripDraft(window.localStorage);
     } catch {
       stored = null;
     }
+    try {
+      storedSummary = loadStoredShoppingTripSummary(window.localStorage, new Date());
+    } catch {
+      storedSummary = null;
+    }
     tripDraftRef.current = stored ?? emptyShoppingTripDraft();
     if (stored) setTripDraft(stored);
+    if (storedSummary) setTripSummaryRecord(storedSummary);
     tripDraftLoadedRef.current = true;
     setTripDraftLoaded(true);
   }, []);
 
-  // Reset All, Load Demo, and backup restore clear the kept draft and any open trip.
+  // Reset All, Load Demo, and backup restore clear the kept draft and summary.
   React.useEffect(() => {
     const onReset = () => {
       applyTripDraft(emptyShoppingTripDraft());
-      setTripSummary(null);
+      setTripSummaryRecord(null);
+      clearStoredShoppingTripSummary();
     };
     window.addEventListener(SHOPPING_TRIP_DRAFT_RESET_EVENT, onReset);
     return () => window.removeEventListener(SHOPPING_TRIP_DRAFT_RESET_EVENT, onReset);
   }, [applyTripDraft]);
 
-  // Keep multiple tabs on the same kept draft.
+  // Keep multiple tabs on the same kept draft and summary. AppProvider owns the
+  // 24-hour summary expiry timer and announces changes through the custom event.
   React.useEffect(() => {
     if (!tripDraftLoaded) return;
+    const syncSummary = () => {
+      let storedSummary: ShoppingTripSummaryRecord | null = null;
+      try {
+        storedSummary = loadStoredShoppingTripSummary(window.localStorage, new Date());
+      } catch {
+        storedSummary = null;
+      }
+      setTripSummaryRecord(storedSummary);
+    };
     const onStorage = (event: StorageEvent) => {
+      if (event.key === SHOPPING_TRIP_SUMMARY_STORAGE_KEY) {
+        syncSummary();
+        return;
+      }
       if (event.key !== SHOPPING_TRIP_STORAGE_KEY) return;
       const next = parseShoppingTripDraft(event.newValue) ?? emptyShoppingTripDraft();
       tripDraftRef.current = next;
       setTripDraft(next);
     };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    window.addEventListener(SHOPPING_TRIP_SUMMARY_CHANGED_EVENT, syncSummary);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(SHOPPING_TRIP_SUMMARY_CHANGED_EVENT, syncSummary);
+    };
   }, [tripDraftLoaded]);
 
   // Drop ticked rows that are no longer on the normal shopping list, and end a trip with no rows.
@@ -280,7 +321,8 @@ export function usePantryShopping(now: Date) {
 
   const startTrip = () => {
     applyTripDraft(beginShoppingTripDraft(tripDraftRef.current));
-    setTripSummary(null);
+    setTripSummaryRecord(null);
+    clearStoredShoppingTripSummary();
   };
 
   const cancelTrip = () => {
@@ -314,12 +356,17 @@ export function usePantryShopping(now: Date) {
       return;
     }
     applyTripDraft(emptyShoppingTripDraft());
-    setTripSummary(completed);
+    const record: ShoppingTripSummaryRecord = {
+      summary: completed,
+      completedAt: new Date().toISOString(),
+    };
+    setTripSummaryRecord(record);
+    persistTripSummary(record);
   };
 
   const undoTrip = () => {
-    if (!tripSummary) return;
-    if (!undoShoppingTrip(tripSummary.undo)) {
+    if (!tripSummaryRecord) return;
+    if (!undoShoppingTrip(tripSummaryRecord.summary.undo)) {
       toast({
         title: "Could not undo trip",
         description: "Pantry stock changed after this trip.",
@@ -328,7 +375,8 @@ export function usePantryShopping(now: Date) {
       return;
     }
     applyTripDraft(emptyShoppingTripDraft());
-    setTripSummary(null);
+    setTripSummaryRecord(null);
+    clearStoredShoppingTripSummary();
   };
 
   return {

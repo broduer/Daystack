@@ -206,7 +206,7 @@ const isoString = z.string().refine((value) => !Number.isNaN(new Date(value).get
   message: "Invalid date",
 });
 
-const restockPurchaseSchema = z.object({
+export const restockPurchaseSchema = z.object({
   id: z.string().min(1).max(120),
   itemId: z.string().min(1),
   title: z.string().min(1).max(200),

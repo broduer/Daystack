@@ -63,7 +63,7 @@ const isoString = z.string().refine((value) => !Number.isNaN(new Date(value).get
   message: "Invalid date",
 });
 
-const shoppingRowSchema = z.object({
+export const shoppingRowSchema = z.object({
   quantity: z.number().finite().min(0).max(999),
   expiresAt: isoString.nullable(),
   gotAt: isoString.optional(),
