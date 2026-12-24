@@ -1,5 +1,5 @@
 /* Daystack service worker: offline app shell for the web/PWA build. */
-const CACHE_NAME = "daystack-shell-v10";
+const CACHE_NAME = "daystack-shell-v11";
 const SHARE_CACHE = "daystack-share-v1";
 const SHARE_META_KEY = "/__daystack-share-meta__";
 const SHARE_IMAGE_KEY = "/__daystack-share-image__";
