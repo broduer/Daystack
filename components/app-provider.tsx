@@ -7,16 +7,16 @@ import {
   emptyReset,
   parseBackup,
   parsePersisted,
+  resolveImportedPantryState,
   serializeBackup,
   serializePersisted,
   type PersistedState,
   type ResetState,
 } from "@/lib/storage";
-import { addDays, endOfDay, parseIso, startOfDay, weekKey } from "@/lib/dates";
+import { addDays, parseIso, startOfDay, weekKey } from "@/lib/dates";
 import { nextRepeatDate } from "@/lib/repeat";
 import {
   DUE_REMINDER_ACTION_SNOOZE,
-  finishDueReminderItem,
   snoozeDueReminderItem,
   type DueReminderSnoozeAction,
 } from "@/lib/due-reminders";
@@ -32,16 +32,9 @@ import {
 } from "@/lib/reminder-history";
 import {
   RESTOCK_STATE_STORAGE_KEY,
-  addRestockPurchase,
-  buildRestockPurchase,
-  completeRestockPurchase as applyRestockCompletion,
   emptyRestockState,
-  hideRestockCard,
   parseRestockState,
-  pruneRestockState,
-  removeRestockPurchase as removeRestockPurchaseEntry,
   serializeRestockState,
-  updateRestockPurchase as applyRestockPurchaseEdit,
   type RestockPurchase,
   type RestockPurchaseEdit,
   type RestockState,
@@ -49,43 +42,60 @@ import {
 } from "@/lib/pantry";
 import {
   ITEM_HISTORY_STORAGE_KEY,
-  buildItemHistoryEntriesForEdit,
-  buildPantryHistoryEntry,
-  buildRestockHistoryEntry,
   parseItemHistory,
-  recordItemHistory,
-  removeItemHistoryEntry,
-  resolveImportedItemHistory,
   serializeItemHistory,
   type ItemHistoryEntry,
 } from "@/lib/item-history";
 import {
   SHOPPING_STATE_STORAGE_KEY,
-  addShoppingQuantityToItem,
-  buildPantryOffer,
-  clearShoppingNotFound as applyClearShoppingNotFound,
-  dismissShoppingOffer as applyDismissShoppingOffer,
   emptyShoppingState,
-  keepShoppingGotAfterPantryAdd,
-  markShoppingGot as applyShoppingGot,
-  markShoppingNotFound as applyShoppingNotFound,
-  moveShoppingToNextWeek as applyMoveShoppingToNextWeek,
   parseShoppingState,
   serializeShoppingState,
-  undoShoppingChange as applyShoppingUndo,
   type ShoppingState,
   type ShoppingUndoToken,
 } from "@/lib/shopping";
+import {
+  addPantryShoppingItem,
+  adjustPantryQuantity,
+  buyPantryRestock,
+  changePantryQuickRepeatCycle,
+  clearPantryShoppingNotFound,
+  completePantryItem,
+  completePantryRestock,
+  completeShoppingTrip as applyShoppingTrip,
+  deletePantryItem,
+  dismissPantryShoppingOffer,
+  editPantryRestock,
+  gotPantryShoppingRow,
+  laterPantryRestock,
+  markPantryShoppingNotFound,
+  movePantryShoppingToNextWeek,
+  pausePantryQuickRepeat,
+  quickRepeatPantryItem,
+  removePantryRestock,
+  recordAddedFoodHistory,
+  restorePantryItem,
+  splitPantryItem,
+  undoCompletePantryItem,
+  undoPantryRestock,
+  undoPantryShoppingChange,
+  undoShoppingTrip as applyUndoTrip,
+  undoSplitPantryItem,
+  updatePantryItem,
+  type CompleteResult,
+  type PantryAddResult,
+  type PantryDataState,
+  type RestockCompleted,
+  type ShoppingTripCompleted,
+  type ShoppingTripEntryInput,
+  type ShoppingTripUndoToken,
+  type SplitResult,
+} from "@/lib/pantry-actions";
 import { normalizeDrafts } from "@/lib/parser";
 import { createSeedItems } from "@/lib/seed";
 import { notifyConnectorEvent } from "@/lib/connectors";
 import { uid } from "@/lib/utils";
-import {
-  applyCardEdit,
-  undoCardEdit,
-  type CardEditInput,
-  type CardEditOutcome,
-} from "@/lib/card-edit";
+import type { CardEditInput, CardEditOutcome } from "@/lib/card-edit";
 import { FOCUS_LOG_STORAGE_KEY, parseFocusLog, serializeFocusLog } from "@/lib/focus-log";
 import { SAVED_SEARCHES_STORAGE_KEY, parseSavedSearches, serializeSavedSearches } from "@/lib/saved-searches";
 import {
@@ -95,9 +105,6 @@ import {
   type ReviewDateSnapshot,
 } from "@/lib/week-review";
 import {
-  applyPauseRepeatUntil,
-  applyQuickRepeatAction,
-  applyQuickRepeatCycle,
   clearExpiredRepeatPause,
   type QuickRepeatAction,
   type QuickRepeatCycleResult,
@@ -115,44 +122,7 @@ import {
   type ReviewMoveLogEntry,
 } from "@/lib/review-log";
 
-export interface CompleteResult {
-  title: string;
-  spawnedId: string | null;
-  nextDate: string | null;
-  /** The item history row added when a Food item was marked Used. */
-  historyEntryId: string | null;
-  /** The Added row for a spawned repeating Food item. */
-  spawnedHistoryEntryId: string | null;
-}
-
-export interface SplitResult {
-  firstStepId: string;
-  previousEffort: number;
-  /** The Added row when a Food split creates a new first-step card. */
-  historyEntryId: string | null;
-}
-
-export interface RestockCompleted {
-  purchase: RestockPurchase;
-  title: string;
-  unit: string | null;
-  quantityAdded: number;
-  quantityBefore: number;
-  quantityAfter: number;
-  expiresAt: string | null;
-  previousExpiresAt: string | null;
-  historyEntryId: string;
-}
-
-export interface PantryAddResult {
-  itemId: string;
-  title: string;
-  unit: string | null;
-  quantityAdded: number;
-  quantityBefore: number;
-  quantityAfter: number;
-  historyEntryId: string;
-}
+export type { CompleteResult, SplitResult, RestockCompleted, PantryAddResult } from "@/lib/pantry-actions";
 
 interface AppContextValue {
   items: Item[];
@@ -209,6 +179,10 @@ interface AppContextValue {
   addShoppingItemToPantry: (entry: ShoppingItem) => PantryAddResult | null;
   /** Not now on a Pantry add offer; keeps the row hidden and clears the offer. */
   dismissShoppingOffer: (entry: ShoppingItem) => boolean;
+  /** Shopping trip: adds ticked rows at once and returns one Undo token. */
+  completeShoppingTrip: (entries: ShoppingTripEntryInput[]) => ShoppingTripCompleted | null;
+  /** Restores every row and stock value from one shopping trip. */
+  undoShoppingTrip: (token: ShoppingTripUndoToken) => boolean;
   /** Adds a bought restock card to the shopping list and removes the card. */
   buyRestock: (itemId: string, newExpiry: string, quantity?: number) => RestockPurchase | null;
   /** Hides a restock card for three days; returns the hidden-until ISO time. */
@@ -506,6 +480,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(timer);
   }, [hydrated, commit]);
 
+  const readPantryData = React.useCallback(
+    (): PantryDataState => ({
+      items: stateRef.current.items,
+      restockState: restockStateRef.current,
+      itemHistory: itemHistoryRef.current,
+      shoppingState: shoppingStateRef.current,
+    }),
+    [],
+  );
+
+  const applyPantryData = React.useCallback(
+    (next: PantryDataState) => {
+      const current = stateRef.current;
+      if (next.items !== current.items) commit({ ...current, items: next.items });
+      if (next.restockState !== restockStateRef.current) replaceRestockState(next.restockState);
+      if (next.itemHistory !== itemHistoryRef.current) replaceItemHistory(next.itemHistory);
+      if (next.shoppingState !== shoppingStateRef.current) replaceShoppingState(next.shoppingState);
+    },
+    [commit, replaceItemHistory, replaceRestockState, replaceShoppingState],
+  );
+
   const addItems = React.useCallback(
     (drafts: ItemDraft[], source: ItemSource): Item[] => {
       const now = new Date();
@@ -515,12 +510,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (created.length === 0) return [];
       const current = stateRef.current;
       commit({ ...current, items: [...created, ...current.items] });
-      const historyEntries = created
-        .filter((item) => item.category === "Food")
-        .map((item) => buildPantryHistoryEntry("added", null, item, createdAt, uid()));
-      if (historyEntries.length > 0) {
-        replaceItemHistory(recordItemHistory(itemHistoryRef.current, historyEntries));
-      }
+      const nextHistory = recordAddedFoodHistory(itemHistoryRef.current, created, now, uid);
+      if (nextHistory !== itemHistoryRef.current) replaceItemHistory(nextHistory);
       for (const item of created) notifyConnectorEvent("item.created", item, now);
       return created;
     },
@@ -529,54 +520,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const completeItem = React.useCallback(
     (id: string): CompleteResult | null => {
-      const current = stateRef.current;
-      const target = current.items.find((item) => item.id === id);
-      if (!target || target.status === "done") return null;
       const now = new Date();
-      const outcome = finishDueReminderItem(target, now, uid());
-      if (!outcome) return null;
-      const items = current.items.map((item) => (item.id === id ? outcome.completed : item));
-      if (outcome.next) items.push(outcome.next);
-      commit({ ...current, items });
-      replaceRestockState(pruneRestockState(restockStateRef.current, items, now));
-      const historyEntries: ItemHistoryEntry[] = [];
-      let usedHistoryId: string | null = null;
-      let spawnedHistoryId: string | null = null;
-      if (target.category === "Food") {
-        const usedEntry = buildPantryHistoryEntry(
-          "used",
-          target,
-          outcome.completed,
-          now.toISOString(),
-          uid(),
-        );
-        historyEntries.push(usedEntry);
-        usedHistoryId = usedEntry.id;
-      }
-      if (outcome.next && outcome.next.category === "Food") {
-        const addedEntry = buildPantryHistoryEntry(
-          "added",
-          null,
-          outcome.next,
-          now.toISOString(),
-          uid(),
-        );
-        historyEntries.push(addedEntry);
-        spawnedHistoryId = addedEntry.id;
-      }
-      if (historyEntries.length > 0) {
-        replaceItemHistory(recordItemHistory(itemHistoryRef.current, historyEntries));
-      }
-      notifyConnectorEvent("item.completed", outcome.completed, now);
+      const outcome = completePantryItem(readPantryData(), id, now, uid);
+      if (!outcome.result) return null;
+      applyPantryData(outcome.data);
+      notifyConnectorEvent("item.completed", outcome.result.completedItem, now);
       return {
-        title: target.title,
-        spawnedId: outcome.next?.id ?? null,
-        nextDate: outcome.next?.dueAt ?? outcome.next?.expiresAt ?? null,
-        historyEntryId: usedHistoryId,
-        spawnedHistoryEntryId: spawnedHistoryId,
+        title: outcome.result.title,
+        spawnedId: outcome.result.spawnedId,
+        nextDate: outcome.result.nextDate,
+        historyEntryId: outcome.result.historyEntryId,
+        spawnedHistoryEntryId: outcome.result.spawnedHistoryEntryId,
       };
     },
-    [commit, replaceItemHistory, replaceRestockState],
+    [applyPantryData, readPantryData],
   );
 
   const snoozeDueReminder = React.useCallback(
@@ -602,21 +559,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       historyEntryId?: string | null,
       spawnedHistoryEntryId?: string | null,
     ) => {
-      const current = stateRef.current;
-      const items = current.items
-        .filter((item) => !(spawnedId && item.id === spawnedId))
-        .map((item) =>
-          item.id === id && item.status === "done"
-            ? { ...item, status: "open" as const, completedAt: null }
-            : item,
-        );
-      commit({ ...current, items });
-      let nextHistory = itemHistoryRef.current;
-      if (historyEntryId) nextHistory = removeItemHistoryEntry(nextHistory, historyEntryId);
-      if (spawnedHistoryEntryId) nextHistory = removeItemHistoryEntry(nextHistory, spawnedHistoryEntryId);
-      if (nextHistory !== itemHistoryRef.current) replaceItemHistory(nextHistory);
+      applyPantryData(
+        undoCompletePantryItem(
+          readPantryData(),
+          id,
+          spawnedId,
+          historyEntryId,
+          spawnedHistoryEntryId,
+        ),
+      );
     },
-    [commit, replaceItemHistory],
+    [applyPantryData, readPantryData],
   );
 
   const snoozeItem = React.useCallback(
@@ -654,50 +607,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const splitItem = React.useCallback(
     (id: string): SplitResult | null => {
-      const current = stateRef.current;
-      const target = current.items.find((item) => item.id === id);
-      if (!target || target.status === "done" || target.effortMins <= 2) return null;
-      const now = new Date();
-      const previousEffort = target.effortMins;
-      const reducedEffort = Math.max(2, previousEffort - 2);
-      const firstStep: Item = {
-        id: uid(),
-        title: `Start: ${target.title}`.slice(0, 100),
-        category: target.category,
-        nextAction: "Open it and do just the first 2 minutes.",
-        dueAt: endOfDay(now).toISOString(),
-        expiresAt: null,
-        amount: null,
-        effortMins: 2,
-        locationHint: target.locationHint,
-        repeatCycle: "none",
-        quantity: 1,
-        status: "open",
-        source: target.source,
-        confidence: 1,
-        createdAt: now.toISOString(),
-        completedAt: null,
-        snoozedUntil: null,
-        unit: null,
-        lowStockThreshold: null,
-        estimatedValue: null,
-        firstStepOf: target.id,
-      };
-      const items = current.items.map((item) =>
-        item.id === id ? { ...item, effortMins: reducedEffort } : item,
-      );
-      items.push(firstStep);
-      commit({ ...current, items });
-      const historyEntry =
-        firstStep.category === "Food"
-          ? buildPantryHistoryEntry("added", null, firstStep, now.toISOString(), uid())
-          : null;
-      if (historyEntry) {
-        replaceItemHistory(recordItemHistory(itemHistoryRef.current, historyEntry));
-      }
-      return { firstStepId: firstStep.id, previousEffort, historyEntryId: historyEntry?.id ?? null };
+      const outcome = splitPantryItem(readPantryData(), id, new Date(), uid);
+      if (!outcome.result) return null;
+      applyPantryData(outcome.data);
+      return outcome.result;
     },
-    [commit, replaceItemHistory],
+    [applyPantryData, readPantryData],
   );
 
   const undoSplit = React.useCallback(
@@ -707,117 +622,64 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       previousEffort: number,
       historyEntryId?: string | null,
     ) => {
-      const current = stateRef.current;
-      const items = current.items
-        .filter((item) => item.id !== firstStepId)
-        .map((item) => (item.id === originalId ? { ...item, effortMins: previousEffort } : item));
-      commit({ ...current, items });
-      if (historyEntryId) {
-        const nextHistory = removeItemHistoryEntry(itemHistoryRef.current, historyEntryId);
-        if (nextHistory !== itemHistoryRef.current) replaceItemHistory(nextHistory);
-      }
+      applyPantryData(
+        undoSplitPantryItem(
+          readPantryData(),
+          originalId,
+          firstStepId,
+          previousEffort,
+          historyEntryId,
+        ),
+      );
     },
-    [commit, replaceItemHistory],
+    [applyPantryData, readPantryData],
   );
 
   const updateItem = React.useCallback(
     (id: string, input: CardEditInput): CardEditOutcome | null => {
-      const current = stateRef.current;
-      const target = current.items.find((item) => item.id === id);
-      if (!target) return null;
-      const now = new Date();
-      const outcome = applyCardEdit(target, input, now);
-      if (!outcome.ok) return outcome;
-      const items = current.items.map((item) => (item.id === id ? outcome.item : item));
-      commit({ ...current, items });
-      replaceRestockState(pruneRestockState(restockStateRef.current, items, now));
-      const historyEntries = buildItemHistoryEntriesForEdit(
-        target,
-        outcome.item,
-        now.toISOString(),
-        () => uid(),
-      );
-      if (historyEntries.length > 0) {
-        replaceItemHistory(recordItemHistory(itemHistoryRef.current, historyEntries));
-      }
-      return { ...outcome, historyEntryIds: historyEntries.map((entry) => entry.id) };
+      const outcome = updatePantryItem(readPantryData(), id, input, new Date(), uid);
+      if (!outcome.outcome) return null;
+      if (outcome.outcome.ok) applyPantryData(outcome.data);
+      return outcome.outcome;
     },
-    [commit, replaceItemHistory, replaceRestockState],
+    [applyPantryData, readPantryData],
   );
 
   const restoreItem = React.useCallback(
     (previous: Item, historyEntryIds: string[] = []) => {
-      const current = stateRef.current;
-      const items = current.items.map((item) =>
-        item.id === previous.id ? undoCardEdit(item, previous) : item,
-      );
-      commit({ ...current, items });
-      replaceRestockState(pruneRestockState(restockStateRef.current, items, new Date()));
-      let nextHistory = itemHistoryRef.current;
-      for (const entryId of historyEntryIds) {
-        nextHistory = removeItemHistoryEntry(nextHistory, entryId);
-      }
-      if (nextHistory !== itemHistoryRef.current) replaceItemHistory(nextHistory);
+      applyPantryData(restorePantryItem(readPantryData(), previous, historyEntryIds, new Date()));
     },
-    [commit, replaceItemHistory, replaceRestockState],
+    [applyPantryData, readPantryData],
   );
 
   const quickRepeatAction = React.useCallback(
     (id: string, action: QuickRepeatAction): QuickRepeatResult | null => {
-      const current = stateRef.current;
-      const target = current.items.find((item) => item.id === id);
-      if (!target) return null;
-      const now = new Date();
-      const result = applyQuickRepeatAction(target, action, now);
-      if (!result.changed) return result;
-      const items = current.items.map((item) => (item.id === id ? result.item : item));
-      commit({ ...current, items });
-      const historyEntries =
-        target.category === "Food"
-          ? buildItemHistoryEntriesForEdit(target, result.item, now.toISOString(), () => uid())
-          : [];
-      if (historyEntries.length > 0) {
-        replaceItemHistory(recordItemHistory(itemHistoryRef.current, historyEntries));
-      }
-      return result;
+      const outcome = quickRepeatPantryItem(readPantryData(), id, action, new Date(), uid);
+      if (!outcome.result) return null;
+      applyPantryData(outcome.data);
+      return outcome.result;
     },
-    [commit, replaceItemHistory],
+    [applyPantryData, readPantryData],
   );
 
   const changeQuickRepeatCycle = React.useCallback(
     (id: string, cycle: RepeatCycle): (QuickRepeatCycleResult & { historyEntryIds: string[] }) | null => {
-      const current = stateRef.current;
-      const target = current.items.find((item) => item.id === id);
-      if (!target) return null;
-      const now = new Date();
-      const result = applyQuickRepeatCycle(target, cycle, now);
-      if (!result.changed) return { ...result, historyEntryIds: [] };
-      const items = current.items.map((item) => (item.id === id ? result.item : item));
-      commit({ ...current, items });
-      const historyEntries =
-        target.category === "Food"
-          ? buildItemHistoryEntriesForEdit(target, result.item, now.toISOString(), () => uid())
-          : [];
-      if (historyEntries.length > 0) {
-        replaceItemHistory(recordItemHistory(itemHistoryRef.current, historyEntries));
-      }
-      return { ...result, historyEntryIds: historyEntries.map((entry) => entry.id) };
+      const outcome = changePantryQuickRepeatCycle(readPantryData(), id, cycle, new Date(), uid);
+      if (!outcome.result) return null;
+      applyPantryData(outcome.data);
+      return outcome.result;
     },
-    [commit, replaceItemHistory],
+    [applyPantryData, readPantryData],
   );
 
   const pauseQuickRepeatUntil = React.useCallback(
     (id: string, dateKey: string): QuickRepeatPauseResult | null => {
-      const current = stateRef.current;
-      const target = current.items.find((item) => item.id === id);
-      if (!target) return null;
-      const result = applyPauseRepeatUntil(target, dateKey, new Date());
-      if (!result.changed) return result;
-      const items = current.items.map((item) => (item.id === id ? result.item : item));
-      commit({ ...current, items });
-      return result;
+      const outcome = pausePantryQuickRepeat(readPantryData(), id, dateKey, new Date());
+      if (!outcome.result) return null;
+      applyPantryData(outcome.data);
+      return outcome.result;
     },
-    [commit],
+    [applyPantryData, readPantryData],
   );
 
   const appendReviewLog = React.useCallback(
@@ -917,258 +779,161 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const buyRestock = React.useCallback(
     (itemId: string, newExpiry: string, quantity?: number): RestockPurchase | null => {
-      const current = stateRef.current;
-      const target = current.items.find((item) => item.id === itemId);
-      if (!target) return null;
-      const now = new Date();
-      const purchase = buildRestockPurchase(target, now, uid(), newExpiry, quantity);
-      if (!purchase) return null;
-      replaceRestockState(addRestockPurchase(restockStateRef.current, purchase));
-      return purchase;
+      const outcome = buyPantryRestock(readPantryData(), itemId, newExpiry, quantity, new Date(), uid);
+      if (!outcome.purchase) return null;
+      applyPantryData(outcome.data);
+      return outcome.purchase;
     },
-    [replaceRestockState],
+    [applyPantryData, readPantryData],
   );
 
   const laterRestock = React.useCallback(
     (itemId: string): string | null => {
-      const current = stateRef.current;
-      const target = current.items.find((item) => item.id === itemId);
-      if (!target || target.category !== "Food" || target.status === "done") return null;
-      const now = new Date();
-      const next = hideRestockCard(restockStateRef.current, itemId, now);
-      replaceRestockState(next);
-      return next.hiddenUntil[itemId] ?? null;
+      const outcome = laterPantryRestock(readPantryData(), itemId, new Date());
+      if (!outcome.until) return null;
+      applyPantryData(outcome.data);
+      return outcome.until;
     },
-    [replaceRestockState],
+    [applyPantryData, readPantryData],
   );
 
   const removeRestockPurchase = React.useCallback(
     (purchaseId: string) => {
-      const current = restockStateRef.current;
-      const next = removeRestockPurchaseEntry(current, purchaseId);
-      if (next === current) return;
-      replaceRestockState(next);
+      applyPantryData(removePantryRestock(readPantryData(), purchaseId));
     },
-    [replaceRestockState],
+    [applyPantryData, readPantryData],
   );
 
   const editRestockPurchase = React.useCallback(
     (purchaseId: string, input: RestockPurchaseEdit): boolean => {
-      const current = restockStateRef.current;
-      const next = applyRestockPurchaseEdit(current, purchaseId, input, new Date());
-      if (next === current) return false;
-      replaceRestockState(next);
+      const outcome = editPantryRestock(readPantryData(), purchaseId, input, new Date());
+      if (!outcome.saved) return false;
+      applyPantryData(outcome.data);
       return true;
     },
-    [replaceRestockState],
+    [applyPantryData, readPantryData],
   );
 
   const completeRestockPurchase = React.useCallback(
     (purchaseId: string): RestockCompleted | null => {
-      const current = stateRef.current;
-      const now = new Date();
-      const outcome = applyRestockCompletion(restockStateRef.current, purchaseId, current.items, now);
-      if (!outcome.completion) {
-        if (outcome.state !== restockStateRef.current) replaceRestockState(outcome.state);
-        return null;
-      }
-      const { purchase, before, after } = outcome.completion;
-      const items = current.items.map((item) => (item.id === after.id ? after : item));
-      commit({ ...current, items });
-      replaceRestockState(pruneRestockState(outcome.state, items, now));
-      const entry = buildRestockHistoryEntry(before, after, purchase, now.toISOString(), uid());
-      replaceItemHistory(recordItemHistory(itemHistoryRef.current, entry));
-      return {
-        purchase,
-        title: after.title,
-        unit: after.unit ?? null,
-        quantityAdded: purchase.quantity,
-        quantityBefore: before.quantity,
-        quantityAfter: after.quantity,
-        expiresAt: after.expiresAt ?? null,
-        previousExpiresAt: before.expiresAt ?? null,
-        historyEntryId: entry.id,
-      };
+      const outcome = completePantryRestock(readPantryData(), purchaseId, new Date(), uid);
+      applyPantryData(outcome.data);
+      return outcome.completed;
     },
-    [commit, replaceItemHistory, replaceRestockState],
+    [applyPantryData, readPantryData],
   );
 
   const undoRestockCompletion = React.useCallback(
     (completed: RestockCompleted): boolean => {
-      const current = stateRef.current;
-      const target = current.items.find((item) => item.id === completed.purchase.itemId);
-      if (!target) return false;
-      if (
-        target.quantity !== completed.quantityAfter ||
-        (target.expiresAt ?? null) !== completed.expiresAt
-      ) {
-        return false;
-      }
-      const now = new Date();
-      const restored: Item = {
-        ...target,
-        quantity: completed.quantityBefore,
-        expiresAt: completed.previousExpiresAt,
-      };
-      const items = current.items.map((item) => (item.id === target.id ? restored : item));
-      commit({ ...current, items });
-      replaceRestockState(
-        pruneRestockState(
-          addRestockPurchase(restockStateRef.current, completed.purchase),
-          items,
-          now,
-        ),
-      );
-      replaceItemHistory(removeItemHistoryEntry(itemHistoryRef.current, completed.historyEntryId));
-      return true;
+      const outcome = undoPantryRestock(readPantryData(), completed, new Date());
+      if (outcome.restored) applyPantryData(outcome.data);
+      return outcome.restored;
     },
-    [commit, replaceItemHistory, replaceRestockState],
+    [applyPantryData, readPantryData],
   );
 
   const gotShoppingItem = React.useCallback(
     (entry: ShoppingItem): ShoppingUndoToken | null => {
-      if (entry.group === "restock") return null;
-      const current = stateRef.current;
-      const item = current.items.find((candidate) => candidate.id === entry.key);
-      if (!item) return null;
-      const change = applyShoppingGot(shoppingStateRef.current, item, new Date());
-      if (!change.undo) return null;
-      replaceShoppingState(change.state);
-      return change.undo;
+      const outcome = gotPantryShoppingRow(readPantryData(), entry, new Date());
+      if (!outcome.undo) return null;
+      applyPantryData(outcome.data);
+      return outcome.undo;
     },
-    [replaceShoppingState],
+    [applyPantryData, readPantryData],
   );
 
   const markShoppingNotFound = React.useCallback(
     (entry: ShoppingItem): ShoppingUndoToken | null => {
-      if (entry.group === "restock") return null;
-      const current = stateRef.current;
-      const item = current.items.find((candidate) => candidate.id === entry.key);
-      if (!item) return null;
-      const change = applyShoppingNotFound(shoppingStateRef.current, item, new Date());
-      if (!change.undo) return null;
-      replaceShoppingState(change.state);
-      return change.undo;
+      const outcome = markPantryShoppingNotFound(readPantryData(), entry, new Date());
+      if (!outcome.undo) return null;
+      applyPantryData(outcome.data);
+      return outcome.undo;
     },
-    [replaceShoppingState],
+    [applyPantryData, readPantryData],
   );
 
   const clearShoppingNotFound = React.useCallback(
     (entry: ShoppingItem): ShoppingUndoToken | null => {
-      if (entry.group === "restock") return null;
-      const change = applyClearShoppingNotFound(shoppingStateRef.current, { id: entry.key });
-      if (!change.undo) return null;
-      replaceShoppingState(change.state);
-      return change.undo;
+      const outcome = clearPantryShoppingNotFound(readPantryData(), entry);
+      if (!outcome.undo) return null;
+      applyPantryData(outcome.data);
+      return outcome.undo;
     },
-    [replaceShoppingState],
+    [applyPantryData, readPantryData],
   );
 
   const moveShoppingToNextWeek = React.useCallback(
     (entry: ShoppingItem): { undo: ShoppingUndoToken; until: string } | null => {
-      if (entry.group === "restock") return null;
-      const current = stateRef.current;
-      const item = current.items.find((candidate) => candidate.id === entry.key);
-      if (!item) return null;
-      const change = applyMoveShoppingToNextWeek(shoppingStateRef.current, item, new Date());
-      if (!change.undo || !change.until) return null;
-      replaceShoppingState(change.state);
-      return { undo: change.undo, until: change.until };
+      const outcome = movePantryShoppingToNextWeek(readPantryData(), entry, new Date());
+      if (!outcome.undo || !outcome.until) return null;
+      applyPantryData(outcome.data);
+      return { undo: outcome.undo, until: outcome.until };
     },
-    [replaceShoppingState],
+    [applyPantryData, readPantryData],
   );
 
   const undoShoppingChange = React.useCallback(
     (token: ShoppingUndoToken) => {
-      const next = applyShoppingUndo(shoppingStateRef.current, token);
-      if (next !== shoppingStateRef.current) replaceShoppingState(next);
+      applyPantryData(undoPantryShoppingChange(readPantryData(), token));
     },
-    [replaceShoppingState],
+    [applyPantryData, readPantryData],
   );
 
   const addShoppingItemToPantry = React.useCallback(
     (entry: ShoppingItem): PantryAddResult | null => {
-      if (entry.group === "restock") return null;
-      const current = stateRef.current;
-      const target = current.items.find((candidate) => candidate.id === entry.key);
-      if (!target) return null;
-      const now = new Date();
-      const offer = buildPantryOffer(entry, current.items, now);
-      if (!offer) return null;
-      const after = addShoppingQuantityToItem(target, offer.quantity);
-      if (!after || after.quantity === target.quantity) return null;
-      const items = current.items.map((item) => (item.id === target.id ? after : item));
-      commit({ ...current, items });
-      replaceRestockState(pruneRestockState(restockStateRef.current, items, now));
-      const historyEntry = buildPantryHistoryEntry("stock-edit", target, after, now.toISOString(), uid());
-      replaceItemHistory(recordItemHistory(itemHistoryRef.current, historyEntry));
-      const nextShopping = keepShoppingGotAfterPantryAdd(shoppingStateRef.current, target, after, now);
-      if (nextShopping !== shoppingStateRef.current) replaceShoppingState(nextShopping);
-      return {
-        itemId: target.id,
-        title: after.title,
-        unit: after.unit ?? null,
-        quantityAdded: offer.quantity,
-        quantityBefore: target.quantity,
-        quantityAfter: after.quantity,
-        historyEntryId: historyEntry.id,
-      };
+      const outcome = addPantryShoppingItem(readPantryData(), entry, new Date(), uid);
+      if (!outcome.result) return null;
+      applyPantryData(outcome.data);
+      return outcome.result;
     },
-    [commit, replaceItemHistory, replaceRestockState, replaceShoppingState],
+    [applyPantryData, readPantryData],
   );
 
   const dismissShoppingOffer = React.useCallback(
     (entry: ShoppingItem): boolean => {
-      if (entry.group === "restock") return false;
-      const current = stateRef.current;
-      const item = current.items.find((candidate) => candidate.id === entry.key);
-      if (!item) return false;
-      const next = applyDismissShoppingOffer(shoppingStateRef.current, item, new Date());
-      if (next === shoppingStateRef.current) return false;
-      replaceShoppingState(next);
+      const outcome = dismissPantryShoppingOffer(readPantryData(), entry, new Date());
+      if (!outcome.dismissed) return false;
+      applyPantryData(outcome.data);
       return true;
     },
-    [replaceShoppingState],
+    [applyPantryData, readPantryData],
+  );
+
+  const completeShoppingTrip = React.useCallback(
+    (entries: ShoppingTripEntryInput[]): ShoppingTripCompleted | null => {
+      const outcome = applyShoppingTrip(readPantryData(), entries, new Date(), uid);
+      if (!outcome) return null;
+      applyPantryData(outcome.data);
+      return outcome.result;
+    },
+    [applyPantryData, readPantryData],
+  );
+
+  const undoShoppingTrip = React.useCallback(
+    (token: ShoppingTripUndoToken): boolean => {
+      const outcome = applyUndoTrip(readPantryData(), token);
+      if (!outcome.restored) return false;
+      applyPantryData(outcome.data);
+      return true;
+    },
+    [applyPantryData, readPantryData],
   );
 
   const adjustQuantity = React.useCallback(
     (id: string, delta: number) => {
-      const current = stateRef.current;
-      const now = new Date();
-      const target = current.items.find((item) => item.id === id);
-      const after: Item | null = target
-        ? {
-            ...target,
-            quantity: Math.min(999, Math.max(0, Math.round((target.quantity + delta) * 100) / 100)),
-          }
-        : null;
-      const items = current.items.map((item) => (item.id === id && after ? after : item));
-      commit({ ...current, items });
-      replaceRestockState(pruneRestockState(restockStateRef.current, items, now));
-      if (target && after && target.category === "Food" && target.quantity !== after.quantity) {
-        const entry = buildPantryHistoryEntry("stock-edit", target, after, now.toISOString(), uid());
-        replaceItemHistory(recordItemHistory(itemHistoryRef.current, entry));
-      }
+      applyPantryData(adjustPantryQuantity(readPantryData(), id, delta, new Date(), uid));
     },
-    [commit, replaceItemHistory, replaceRestockState],
+    [applyPantryData, readPantryData],
   );
 
   const deleteItem = React.useCallback(
     (id: string): boolean => {
-      const current = stateRef.current;
-      const target = current.items.find((item) => item.id === id);
-      if (!target) return false;
-      const now = new Date();
-      const items = current.items.filter((item) => item.id !== id);
-      commit({ ...current, items });
-      replaceRestockState(pruneRestockState(restockStateRef.current, items, now));
-      if (target.category === "Food") {
-        const entry = buildPantryHistoryEntry("deleted", target, null, now.toISOString(), uid());
-        replaceItemHistory(recordItemHistory(itemHistoryRef.current, entry));
-      }
+      const outcome = deletePantryItem(readPantryData(), id, new Date(), uid);
+      if (!outcome.deleted) return false;
+      applyPantryData(outcome.data);
       return true;
     },
-    [commit, replaceItemHistory, replaceRestockState],
+    [applyPantryData, readPantryData],
   );
 
   const toggleResetStep = React.useCallback(
@@ -1216,6 +981,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       focusHistory,
       savedSearches,
       itemHistory: itemHistoryRef.current,
+      reminderHistory: reminderHistoryRef.current,
+      restockState: restockStateRef.current,
+      shoppingState: shoppingStateRef.current,
     });
   }, []);
 
@@ -1223,12 +991,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (raw: string): number | null => {
       const parsed = parseBackup(raw, new Date());
       if (!parsed) return null;
-      const localHistory = itemHistoryRef.current;
+      const localPantry = {
+        itemHistory: itemHistoryRef.current,
+        reminderHistory: reminderHistoryRef.current,
+        restockState: restockStateRef.current,
+        shoppingState: shoppingStateRef.current,
+      };
+      const resolved = resolveImportedPantryState(parsed, localPantry);
       commit({ items: parsed.items, reset: parsed.reset });
       clearLocalLogs({ keepItemHistory: true });
-      // Backups with item history replace the local log. Older files keep the
-      // local copy, the same way they keep missing focus history and searches.
-      replaceItemHistory(resolveImportedItemHistory(parsed.itemHistory, localHistory));
+      // Version 4 replaces every Pantry section. Older backups keep the local
+      // copy of each section they do not have, as with focus history and searches.
+      replaceItemHistory(resolved.itemHistory);
+      replaceReminderHistory(resolved.reminderHistory);
+      replaceRestockState(resolved.restockState);
+      replaceShoppingState(resolved.shoppingState);
       // Older backups have no focus history or saved searches. Keep the
       // local copies in that case instead of wiping them.
       if (parsed.focusHistory !== null) {
@@ -1239,7 +1016,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       return parsed.items.length;
     },
-    [commit, clearLocalLogs, replaceItemHistory],
+    [
+      commit,
+      clearLocalLogs,
+      replaceItemHistory,
+      replaceReminderHistory,
+      replaceRestockState,
+      replaceShoppingState,
+    ],
   );
 
   const value = React.useMemo<AppContextValue>(
@@ -1281,6 +1065,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       undoShoppingChange,
       addShoppingItemToPantry,
       dismissShoppingOffer,
+      completeShoppingTrip,
+      undoShoppingTrip,
       buyRestock,
       laterRestock,
       removeRestockPurchase,
@@ -1332,6 +1118,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       undoShoppingChange,
       addShoppingItemToPantry,
       dismissShoppingOffer,
+      completeShoppingTrip,
+      undoShoppingTrip,
       buyRestock,
       laterRestock,
       removeRestockPurchase,
