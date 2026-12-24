@@ -7,11 +7,18 @@ import { cn } from "@/lib/utils";
 
 export type ToastTone = "default" | "success" | "danger";
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface ToastOptions {
   title: string;
   description?: string;
   tone?: ToastTone;
-  action?: { label: string; onClick: () => void };
+  action?: ToastAction;
+  /** Several buttons shown under the message, such as snooze choices. */
+  actions?: ToastAction[];
   duration?: number;
 }
 
@@ -61,7 +68,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       counter.current += 1;
       const id = counter.current;
       setToasts((previous) => [...previous.slice(-(MAX_VISIBLE - 1)), { ...options, id }]);
-      const duration = options.duration ?? (options.action ? 6500 : 4200);
+      const hasActions = Boolean(options.action) || (options.actions?.length ?? 0) > 0;
+      const duration = options.duration ?? (hasActions ? 6500 : 4200);
       if (duration > 0) {
         const timer = setTimeout(() => dismiss(id), duration);
         timers.current.set(id, timer);
@@ -115,8 +123,25 @@ function ToastCard({ entry, onDismiss }: { entry: ToastRecord; onDismiss: () => 
       <div className="min-w-0 flex-1 py-0.5">
         <p className="text-sm font-semibold leading-snug">{entry.title}</p>
         {entry.description ? <p className="mt-0.5 text-xs leading-relaxed text-muted">{entry.description}</p> : null}
+        {entry.actions && entry.actions.length > 0 ? (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {entry.actions.map((action, index) => (
+              <button
+                key={`${action.label}-${index}`}
+                type="button"
+                onClick={() => {
+                  action.onClick();
+                  onDismiss();
+                }}
+                className="inline-flex min-h-11 items-center rounded-full border border-line bg-canvas/60 px-3 text-xs font-bold text-accent transition hover:border-accent/40 hover:bg-accent/10"
+              >
+                {action.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
-      {entry.action ? (
+      {entry.action && !(entry.actions && entry.actions.length > 0) ? (
         <button
           type="button"
           onClick={() => {

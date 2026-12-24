@@ -1,5 +1,5 @@
 /* Daystack service worker: offline app shell for the web/PWA build. */
-const CACHE_NAME = "daystack-shell-v13";
+const CACHE_NAME = "daystack-shell-v14";
 const SHARE_CACHE = "daystack-share-v1";
 const SHARE_META_KEY = "/__daystack-share-meta__";
 const SHARE_IMAGE_KEY = "/__daystack-share-image__";
@@ -22,6 +22,8 @@ const CORE_ASSETS = [
   "/week/",
   "/search",
   "/search/",
+  "/settings",
+  "/settings/",
 ];
 const OFFLINE_HTML =
   "<!doctype html><title>Daystack is offline</title><body style='background:#080907;color:#f4f3ea;font-family:system-ui;padding:2rem'><h1>Daystack is offline</h1><p>Open the app once while online to save the shell for offline use.</p></body>";
@@ -82,7 +84,7 @@ async function cacheAsset(cache, url, seen) {
 
   const type = response.headers.get("content-type") ?? "";
   const pathname = url.split("?")[0];
-  const isHtml = /text\/html/i.test(type) || pathname === "/" || /^\/(?:dump|pantry|vault|week|search)\/?$/.test(pathname);
+  const isHtml = /text\/html/i.test(type) || pathname === "/" || /^\/(?:dump|pantry|vault|week|search|settings)\/?$/.test(pathname);
   const isCss = /text\/css/i.test(type) || pathname.endsWith(".css");
 
   await cache.put(url, response.clone());
@@ -200,8 +202,12 @@ self.addEventListener("notificationclick", (event) => {
   const itemId = typeof data.itemId === "string" ? data.itemId : "";
   const targetUrl = typeof data.url === "string" && data.url.startsWith("/") ? data.url : "/";
   const rawAction = typeof event.action === "string" ? event.action : "";
-  const action =
-    itemId && (rawAction === "done" || rawAction === "snooze-15") ? rawAction : "";
+  const knownAction =
+    rawAction === "done" ||
+    rawAction === "snooze-15" ||
+    rawAction === "snooze-60" ||
+    rawAction === "snooze-tomorrow";
+  const action = itemId && knownAction ? rawAction : "";
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });

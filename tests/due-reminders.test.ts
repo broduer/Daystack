@@ -5,6 +5,8 @@ import {
   DUE_REMINDER_ACTION_DONE,
   DUE_REMINDER_ACTION_MESSAGE_TYPE,
   DUE_REMINDER_ACTION_SNOOZE,
+  DUE_REMINDER_ACTION_SNOOZE_60,
+  DUE_REMINDER_ACTION_SNOOZE_TOMORROW,
   DUE_REMINDER_GRACE_MS,
   DUE_REMINDER_KEY_LIMIT,
   DUE_REMINDER_KEYS_STORAGE_KEY,
@@ -294,27 +296,40 @@ describe("due-time reminders", () => {
     expect(dueReminderCardIdFromLocation("https://daystack.example/?card=bill-1") ).toBe("bill-1");
   });
 
-  it("adds Done and Snooze 15 min actions only when the browser can show them", () => {
+  it("adds Done and three snooze actions only when the browser can show them", () => {
     expect(DUE_REMINDER_NOTIFICATION_ACTIONS).toEqual([
       { action: "done", title: "Done" },
       { action: "snooze-15", title: "Snooze 15 min" },
+      { action: "snooze-60", title: "Snooze 1 hour" },
+      { action: "snooze-tomorrow", title: "Tomorrow 8 AM" },
     ]);
-    for (const limit of [0, 1, null, undefined, Number.NaN]) {
+    for (const limit of [0, null, undefined, Number.NaN, -1]) {
       expect(dueReminderNotificationActions(limit)).toEqual([]);
     }
     expect(dueReminderNotificationActions(2)).toEqual([
       { action: "done", title: "Done" },
       { action: "snooze-15", title: "Snooze 15 min" },
     ]);
+    expect(dueReminderNotificationActions(3)).toEqual([
+      { action: "done", title: "Done" },
+      { action: "snooze-15", title: "Snooze 15 min" },
+      { action: "snooze-60", title: "Snooze 1 hour" },
+    ]);
+    expect(dueReminderNotificationActions(4)).toHaveLength(4);
+    expect(dueReminderNotificationActions(9)).toHaveLength(4);
 
     const reminder = buildDueReminder(makeItem("bill-1"));
     expect(reminder).not.toBeNull();
     if (!reminder) return;
-    const withActions = buildDueReminderNotificationOptions(reminder, 2);
+    const withActions = buildDueReminderNotificationOptions(reminder, 4);
     expect(withActions.actions).toEqual([
       { action: "done", title: "Done" },
       { action: "snooze-15", title: "Snooze 15 min" },
+      { action: "snooze-60", title: "Snooze 1 hour" },
+      { action: "snooze-tomorrow", title: "Tomorrow 8 AM" },
     ]);
+    const trimmed = buildDueReminderNotificationOptions(reminder, 2);
+    expect(trimmed.actions?.map((entry) => entry.action)).toEqual(["done", "snooze-15"]);
     expect(withActions.body).toBe(reminder.body);
     expect(withActions.tag).toBe(reminder.tag);
     expect(withActions.data).toEqual({
@@ -323,7 +338,7 @@ describe("due-time reminders", () => {
       url: "/?card=bill-1",
     });
 
-    for (const limit of [0, 1, null, undefined]) {
+    for (const limit of [0, null, undefined]) {
       const plain = buildDueReminderNotificationOptions(reminder, limit);
       expect("actions" in plain).toBe(false);
       expect(plain.actions).toBeUndefined();
@@ -439,6 +454,8 @@ describe("due-time reminders", () => {
     expect(DUE_REMINDER_ACTION_MESSAGE_TYPE).toBe("daystack:due-reminder-action");
     expect(parseDueReminderAction(DUE_REMINDER_ACTION_DONE)).toBe("done");
     expect(parseDueReminderAction(DUE_REMINDER_ACTION_SNOOZE)).toBe("snooze-15");
+    expect(parseDueReminderAction(DUE_REMINDER_ACTION_SNOOZE_60)).toBe("snooze-60");
+    expect(parseDueReminderAction(DUE_REMINDER_ACTION_SNOOZE_TOMORROW)).toBe("snooze-tomorrow");
     expect(parseDueReminderAction("snooze")).toBeNull();
     expect(parseDueReminderAction("open")).toBeNull();
     expect(parseDueReminderAction(null)).toBeNull();
@@ -447,6 +464,16 @@ describe("due-time reminders", () => {
     expect(dueReminderActionUrl("bill & 1/2?", "snooze-15")).toBe(
       "/?reminderAction=snooze-15&reminderItem=bill%20%26%201%2F2%3F",
     );
+    expect(dueReminderActionUrl("bill-1", "snooze-60")).toBe(
+      "/?reminderAction=snooze-60&reminderItem=bill-1",
+    );
+    expect(dueReminderActionUrl("bill-1", "snooze-tomorrow")).toBe(
+      "/?reminderAction=snooze-tomorrow&reminderItem=bill-1",
+    );
+    expect(dueReminderActionFromLocation(dueReminderActionUrl("bill-1", "snooze-tomorrow"))).toEqual({
+      action: "snooze-tomorrow",
+      itemId: "bill-1",
+    });
     expect(dueReminderActionFromLocation(dueReminderActionUrl("bill-1", "done"))).toEqual({
       action: "done",
       itemId: "bill-1",
@@ -509,6 +536,19 @@ describe("due-time reminders", () => {
     const snoozeWithoutWindow = await clickServiceWorkerNotification([], "snooze-15");
     expect(snoozeWithoutWindow.opened).toEqual([
       "https://daystack.test/?reminderAction=snooze-15&reminderItem=bill-1",
+    ]);
+
+    const hour = await clickServiceWorkerNotification([focused.client], "snooze-60");
+    expect(focused.messages[focused.messages.length - 1]).toEqual({
+      type: "daystack:due-reminder-action",
+      action: "snooze-60",
+      itemId: "bill-1",
+    });
+    expect(hour.opened).toEqual([]);
+
+    const tomorrow = await clickServiceWorkerNotification([], "snooze-tomorrow");
+    expect(tomorrow.opened).toEqual([
+      "https://daystack.test/?reminderAction=snooze-tomorrow&reminderItem=bill-1",
     ]);
 
     const tapWithoutWindow = await clickServiceWorkerNotification([], "");

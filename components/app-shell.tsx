@@ -10,6 +10,7 @@ import {
   ListTodo,
   Plus,
   Search as SearchIcon,
+  Settings as SettingsIcon,
   ShieldCheck,
   Sparkles,
   Utensils,
@@ -116,6 +117,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   const openCount = items.filter((item) => item.status === "open").length;
+  const settingsActive = pathname === "/settings" || pathname.startsWith("/settings/");
 
   return (
     <div className="min-h-dvh">
@@ -135,6 +137,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Logo />
           </Link>
           <div className="flex items-center gap-1.5">
+            <Link
+              href="/settings"
+              aria-label="Settings"
+              aria-current={settingsActive ? "page" : undefined}
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-line bg-surface-2 text-muted transition hover:border-line-strong hover:text-ink active:scale-95"
+            >
+              <SettingsIcon className="h-4 w-4" strokeWidth={1.9} />
+            </Link>
             <button
               type="button"
               onClick={handleDemoClick}
@@ -197,6 +207,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
+
+        <Link
+          href="/settings"
+          aria-current={settingsActive ? "page" : undefined}
+          className={cn(
+            "mt-1.5 flex h-11 items-center gap-3 rounded-2xl px-3.5 text-sm font-semibold transition-all",
+            settingsActive
+              ? "bg-surface-2 text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]"
+              : "text-muted hover:bg-white/[0.035] hover:text-ink",
+          )}
+        >
+          <SettingsIcon
+            className={cn("h-[18px] w-[18px]", settingsActive ? "text-accent" : "text-faint")}
+            strokeWidth={1.9}
+          />
+          Settings
+        </Link>
 
         <Link
           href="/dump"

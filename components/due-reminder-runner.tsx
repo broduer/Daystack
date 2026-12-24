@@ -8,12 +8,14 @@ import { useToast } from "@/components/ui/toast";
 import {
   DUE_REMINDER_ACTION_DONE,
   DUE_REMINDER_ACTION_MESSAGE_TYPE,
-  DUE_REMINDER_ACTION_SNOOZE,
   DUE_REMINDER_KEYS_STORAGE_KEY,
+  DUE_REMINDER_SNOOZE_OPTIONS,
   appendDueReminderKeys,
   buildDueReminderNotificationOptions,
   collectDueReminders,
   dueReminderActionFromLocation,
+  dueReminderSnoozeOption,
+  dueReminderTime,
   parseDueReminderAction,
   parseDueReminderKeys,
   serializeDueReminderKeys,
@@ -22,6 +24,7 @@ import {
 } from "@/lib/due-reminders";
 import { formatDueTime, formatShortDate } from "@/lib/dates";
 import { getFocusNotificationPermission } from "@/lib/focus";
+import { collectMissedReminderEvents } from "@/lib/reminder-history";
 
 const CHECK_INTERVAL_MS = 10_000;
 
@@ -91,17 +94,41 @@ async function showDueReminderNotification(reminder: DueReminder): Promise<boole
 
 /** Watches timed cards while the app is open and alerts once per card and due time. */
 export function DueReminderRunner() {
-  const { items, hydrated, completeItem, undoComplete, snoozeDueReminder } = useApp();
+  const {
+    items,
+    hydrated,
+    completeItem,
+    undoComplete,
+    snoozeDueReminder,
+    reminderHistory,
+    recordReminderEvents,
+  } = useApp();
   const { notify, hydrated: focusHydrated } = useFocus();
   const { toast } = useToast();
   const toastRef = React.useRef(toast);
   toastRef.current = toast;
+  const historyRef = React.useRef(reminderHistory);
+  historyRef.current = reminderHistory;
 
   const applyReminderAction = React.useCallback(
     (action: DueReminderAction, itemId: string) => {
+      const target = items.find((item) => item.id === itemId) ?? null;
+      const now = new Date();
       if (action === DUE_REMINDER_ACTION_DONE) {
         const result = completeItem(itemId);
         if (!result) return;
+        const dueAt = target ? dueReminderTime(target) : null;
+        if (target && dueAt !== null) {
+          recordReminderEvents([
+            {
+              itemId,
+              itemTitle: target.title,
+              dueAt: new Date(dueAt).toISOString(),
+              outcome: "done",
+              occurredAt: now.toISOString(),
+            },
+          ]);
+        }
         if (typeof document !== "undefined" && document.visibilityState === "visible") {
           toastRef.current({
             title: "Done from reminder",
@@ -118,27 +145,45 @@ export function DueReminderRunner() {
         }
         return;
       }
-      if (action === DUE_REMINDER_ACTION_SNOOZE) {
-        const updated = snoozeDueReminder(itemId);
-        if (!updated) return;
-        const timeLabel = formatDueTime(updated.dueTime) ?? updated.dueTime ?? "the new time";
-        if (typeof document !== "undefined" && document.visibilityState === "visible") {
-          toastRef.current({
-            title: "Snoozed 15 min",
-            description: `“${updated.title}” will remind again at ${timeLabel}.`,
-            tone: "default",
-          });
-        }
+      const option = dueReminderSnoozeOption(action);
+      const beforeMs = target ? dueReminderTime(target) : null;
+      const updated = snoozeDueReminder(itemId, action);
+      if (!updated) return;
+      const afterMs = dueReminderTime(updated);
+      if (target && beforeMs !== null && afterMs !== null) {
+        recordReminderEvents([
+          {
+            itemId,
+            itemTitle: target.title,
+            dueAt: new Date(beforeMs).toISOString(),
+            outcome: "snoozed",
+            snoozedTo: new Date(afterMs).toISOString(),
+            occurredAt: now.toISOString(),
+          },
+        ]);
+      }
+      const timeLabel = formatDueTime(updated.dueTime) ?? updated.dueTime ?? "the new time";
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        toastRef.current({
+          title: option?.confirmation ?? "Snoozed",
+          description:
+            action === "snooze-tomorrow"
+              ? `“${updated.title}” will remind again tomorrow at ${timeLabel}.`
+              : `“${updated.title}” will remind again at ${timeLabel}.`,
+          tone: "default",
+        });
       }
     },
-    [completeItem, undoComplete, snoozeDueReminder],
+    [completeItem, undoComplete, snoozeDueReminder, items, recordReminderEvents],
   );
+  const applyActionRef = React.useRef(applyReminderAction);
+  applyActionRef.current = applyReminderAction;
 
   React.useEffect(() => {
     if (!hydrated) return;
     const fromUrl = dueReminderActionFromLocation(window.location.search);
     if (fromUrl) {
-      applyReminderAction(fromUrl.action, fromUrl.itemId);
+      applyActionRef.current(fromUrl.action, fromUrl.itemId);
       try {
         const url = new URL(window.location.href);
         url.searchParams.delete("reminderAction");
@@ -153,7 +198,7 @@ export function DueReminderRunner() {
       if (!data || data.type !== DUE_REMINDER_ACTION_MESSAGE_TYPE) return;
       const action = parseDueReminderAction(data.action);
       if (!action || typeof data.itemId !== "string" || !data.itemId.trim()) return;
-      applyReminderAction(action, data.itemId);
+      applyActionRef.current(action, data.itemId);
     };
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.addEventListener("message", onMessage);
@@ -163,7 +208,7 @@ export function DueReminderRunner() {
         navigator.serviceWorker.removeEventListener("message", onMessage);
       }
     };
-  }, [hydrated, applyReminderAction]);
+  }, [hydrated]);
 
   React.useEffect(() => {
     if (!hydrated || !focusHydrated || !notify) return;
@@ -174,10 +219,11 @@ export function DueReminderRunner() {
       if (cancelled || running) return;
       running = true;
       try {
+        const now = new Date();
         const permission = getFocusNotificationPermission();
         const due = collectDueReminders({
           items,
-          now: new Date(),
+          now,
           sentKeys: readSentKeys(),
           notify: true,
           permission,
@@ -195,16 +241,38 @@ export function DueReminderRunner() {
             saveSentKeys(readSentKeys().filter((key) => key !== reminder.key));
             continue;
           }
+          recordReminderEvents([
+            {
+              itemId: reminder.itemId,
+              itemTitle: reminder.itemTitle,
+              dueAt: new Date(reminder.scheduledAt).toISOString(),
+              outcome: "shown",
+              occurredAt: new Date().toISOString(),
+            },
+          ]);
           if (typeof document !== "undefined" && document.visibilityState === "visible") {
             toastRef.current({
               title: `Due now · ${reminder.timeLabel}`,
               description: reminder.itemTitle,
               tone: "default",
-              action: {
-                label: "Open card",
-                onClick: () => requestOpenCard(reminder.itemId),
-              },
+              duration: 10000,
+              actions: [
+                ...DUE_REMINDER_SNOOZE_OPTIONS.map((option) => ({
+                  label: option.title,
+                  onClick: () => applyActionRef.current(option.action, reminder.itemId),
+                })),
+                {
+                  label: "Open card",
+                  onClick: () => requestOpenCard(reminder.itemId),
+                },
+              ],
             });
+          }
+        }
+        if (permission === "granted") {
+          const missed = collectMissedReminderEvents(items, new Date(), historyRef.current, readSentKeys());
+          if (missed.length > 0) {
+            recordReminderEvents(missed);
           }
         }
       } finally {
@@ -226,7 +294,7 @@ export function DueReminderRunner() {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [items, hydrated, focusHydrated, notify]);
+  }, [items, hydrated, focusHydrated, notify, recordReminderEvents]);
 
   return null;
 }

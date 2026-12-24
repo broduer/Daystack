@@ -14,7 +14,35 @@ import {
 } from "@/lib/storage";
 import { addDays, endOfDay, parseIso, startOfDay, weekKey } from "@/lib/dates";
 import { nextRepeatDate } from "@/lib/repeat";
-import { finishDueReminderItem, snoozeDueReminderItem } from "@/lib/due-reminders";
+import {
+  DUE_REMINDER_ACTION_SNOOZE,
+  finishDueReminderItem,
+  snoozeDueReminderItem,
+  type DueReminderSnoozeAction,
+} from "@/lib/due-reminders";
+import {
+  REMINDER_HISTORY_STORAGE_KEY,
+  clearReminderHistory as clearReminderHistoryEntries,
+  parseReminderHistory,
+  recordReminderEvents as applyReminderHistoryEvents,
+  restoreReminderHistory,
+  serializeReminderHistory,
+  type ReminderHistoryEntry,
+  type ReminderHistoryEvent,
+} from "@/lib/reminder-history";
+import {
+  RESTOCK_STATE_STORAGE_KEY,
+  addRestockPurchase,
+  buildRestockPurchase,
+  emptyRestockState,
+  hideRestockCard,
+  parseRestockState,
+  pruneRestockState,
+  removeRestockPurchase as removeRestockPurchaseEntry,
+  serializeRestockState,
+  type RestockPurchase,
+  type RestockState,
+} from "@/lib/pantry";
 import { normalizeDrafts } from "@/lib/parser";
 import { createSeedItems } from "@/lib/seed";
 import { notifyConnectorEvent } from "@/lib/connectors";
@@ -72,7 +100,7 @@ interface AppContextValue {
   addItems: (drafts: ItemDraft[], source: ItemSource) => Item[];
   completeItem: (id: string) => CompleteResult | null;
   undoComplete: (id: string, spawnedId: string | null) => void;
-  snoozeDueReminder: (id: string) => Item | null;
+  snoozeDueReminder: (id: string, choice?: DueReminderSnoozeAction | number) => Item | null;
   snoozeItem: (id: string) => string | null;
   wakeItem: (id: string) => void;
   splitItem: (id: string) => SplitResult | null;
@@ -89,6 +117,17 @@ interface AppContextValue {
   clearReviewLog: (confirmed?: boolean) => void;
   /** Restores the last cleared log and keeps moves made after the clear. */
   undoClearReviewLog: () => void;
+  reminderHistory: ReminderHistoryEntry[];
+  recordReminderEvents: (events: ReminderHistoryEvent[]) => void;
+  clearReminderHistory: (confirmed?: boolean) => void;
+  /** Restores the last cleared reminder history and keeps newer reminders. */
+  undoClearReminderHistory: () => void;
+  restockState: RestockState;
+  /** Adds a bought restock card to the shopping list and removes the card. */
+  buyRestock: (itemId: string, newExpiry: string, quantity?: number) => RestockPurchase | null;
+  /** Hides a restock card for three days; returns the hidden-until ISO time. */
+  laterRestock: (itemId: string) => string | null;
+  removeRestockPurchase: (purchaseId: string) => void;
   adjustQuantity: (id: string, delta: number) => void;
   toggleResetStep: (stepId: string) => void;
   loadDemo: () => number;
@@ -145,9 +184,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = React.useState<PersistedState>(initialState);
   const [hydrated, setHydrated] = React.useState(false);
   const [reviewLog, setReviewLog] = React.useState<ReviewMoveLogEntry[]>([]);
+  const [reminderHistory, setReminderHistory] = React.useState<ReminderHistoryEntry[]>([]);
+  const [restockState, setRestockState] = React.useState<RestockState>(emptyRestockState);
   const stateRef = React.useRef<PersistedState>(state);
   const reviewLogRef = React.useRef<ReviewMoveLogEntry[]>([]);
   const lastClearedReviewLogRef = React.useRef<ReviewMoveLogEntry[]>([]);
+  const reminderHistoryRef = React.useRef<ReminderHistoryEntry[]>([]);
+  const lastClearedReminderHistoryRef = React.useRef<ReminderHistoryEntry[]>([]);
+  const restockStateRef = React.useRef<RestockState>(emptyRestockState());
 
   const commit = React.useCallback((next: PersistedState) => {
     stateRef.current = next;
@@ -157,6 +201,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const replaceReviewLog = React.useCallback((next: ReviewMoveLogEntry[]) => {
     reviewLogRef.current = next;
     setReviewLog(next);
+  }, []);
+
+  const replaceReminderHistory = React.useCallback((next: ReminderHistoryEntry[]) => {
+    reminderHistoryRef.current = next;
+    setReminderHistory(next);
+  }, []);
+
+  const replaceRestockState = React.useCallback((next: RestockState) => {
+    restockStateRef.current = next;
+    setRestockState(next);
   }, []);
 
   // Load once from local storage after mount, so server and client HTML match.
@@ -177,8 +231,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       loadedLog = [];
     }
     replaceReviewLog(loadedLog);
+    let loadedHistory: ReminderHistoryEntry[] = [];
+    try {
+      loadedHistory = parseReminderHistory(window.localStorage.getItem(REMINDER_HISTORY_STORAGE_KEY));
+    } catch {
+      loadedHistory = [];
+    }
+    replaceReminderHistory(loadedHistory);
+    let loadedRestock: RestockState = emptyRestockState();
+    try {
+      loadedRestock = parseRestockState(window.localStorage.getItem(RESTOCK_STATE_STORAGE_KEY));
+    } catch {
+      loadedRestock = emptyRestockState();
+    }
+    replaceRestockState(loadedRestock);
     setHydrated(true);
-  }, [replaceReviewLog]);
+  }, [replaceReviewLog, replaceReminderHistory, replaceRestockState]);
 
   // Persist on every change after hydration.
   React.useEffect(() => {
@@ -200,11 +268,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [reviewLog, hydrated]);
 
+  // Persist reminder history and Pantry restock cards after hydration.
+  React.useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(REMINDER_HISTORY_STORAGE_KEY, serializeReminderHistory(reminderHistory));
+    } catch (error) {
+      console.warn("[daystack] Could not save reminder history.", error);
+    }
+  }, [reminderHistory, hydrated]);
+
+  React.useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(RESTOCK_STATE_STORAGE_KEY, serializeRestockState(restockState));
+    } catch (error) {
+      console.warn("[daystack] Could not save restock cards.", error);
+    }
+  }, [restockState, hydrated]);
+
   // Keep multiple tabs in sync.
   React.useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key === REVIEW_MOVE_LOG_STORAGE_KEY) {
         replaceReviewLog(parseReviewMoveLog(event.newValue));
+        return;
+      }
+      if (event.key === REMINDER_HISTORY_STORAGE_KEY) {
+        replaceReminderHistory(parseReminderHistory(event.newValue));
+        return;
+      }
+      if (event.key === RESTOCK_STATE_STORAGE_KEY) {
+        replaceRestockState(parseRestockState(event.newValue));
         return;
       }
       if (event.key !== STORAGE_KEY || !event.newValue) return;
@@ -213,7 +308,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [commit, replaceReviewLog]);
+  }, [commit, replaceReviewLog, replaceReminderHistory, replaceRestockState]);
 
   // Wake snoozed items automatically.
   React.useEffect(() => {
@@ -291,6 +386,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const items = current.items.map((item) => (item.id === id ? outcome.completed : item));
       if (outcome.next) items.push(outcome.next);
       commit({ ...current, items });
+      replaceRestockState(pruneRestockState(restockStateRef.current, items, now));
       notifyConnectorEvent("item.completed", outcome.completed, now);
       return {
         title: target.title,
@@ -298,16 +394,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         nextDate: outcome.next?.dueAt ?? outcome.next?.expiresAt ?? null,
       };
     },
-    [commit],
+    [commit, replaceRestockState],
   );
 
   const snoozeDueReminder = React.useCallback(
-    (id: string): Item | null => {
+    (id: string, choice: DueReminderSnoozeAction | number = DUE_REMINDER_ACTION_SNOOZE): Item | null => {
       const current = stateRef.current;
       const target = current.items.find((item) => item.id === id);
       if (!target) return null;
       const now = new Date();
-      const updated = snoozeDueReminderItem(target, now);
+      const updated = snoozeDueReminderItem(target, now, choice);
       if (!updated) return null;
       const items = current.items.map((item) => (item.id === id ? updated : item));
       commit({ ...current, items });
@@ -422,13 +518,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const current = stateRef.current;
       const target = current.items.find((item) => item.id === id);
       if (!target) return null;
-      const outcome = applyCardEdit(target, input, new Date());
+      const now = new Date();
+      const outcome = applyCardEdit(target, input, now);
       if (!outcome.ok) return outcome;
       const items = current.items.map((item) => (item.id === id ? outcome.item : item));
       commit({ ...current, items });
+      replaceRestockState(pruneRestockState(restockStateRef.current, items, now));
       return outcome;
     },
-    [commit],
+    [commit, replaceRestockState],
   );
 
   const restoreItem = React.useCallback(
@@ -550,6 +648,72 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     replaceReviewLog(restoreReviewMoveLog(reviewLogRef.current, cleared));
   }, [replaceReviewLog]);
 
+  const recordReminderEvents = React.useCallback(
+    (events: ReminderHistoryEvent[]) => {
+      if (events.length === 0) return;
+      const current = reminderHistoryRef.current;
+      const next = applyReminderHistoryEvents(current, events);
+      if (next === current) return;
+      replaceReminderHistory(next);
+    },
+    [replaceReminderHistory],
+  );
+
+  const clearReminderHistory = React.useCallback(
+    (confirmed = true) => {
+      const current = reminderHistoryRef.current;
+      const next = clearReminderHistoryEntries(current, confirmed);
+      if (next === current) return;
+      lastClearedReminderHistoryRef.current = current;
+      replaceReminderHistory(next);
+    },
+    [replaceReminderHistory],
+  );
+
+  const undoClearReminderHistory = React.useCallback(() => {
+    const cleared = lastClearedReminderHistoryRef.current;
+    if (cleared.length === 0) return;
+    lastClearedReminderHistoryRef.current = [];
+    replaceReminderHistory(restoreReminderHistory(reminderHistoryRef.current, cleared));
+  }, [replaceReminderHistory]);
+
+  const buyRestock = React.useCallback(
+    (itemId: string, newExpiry: string, quantity?: number): RestockPurchase | null => {
+      const current = stateRef.current;
+      const target = current.items.find((item) => item.id === itemId);
+      if (!target) return null;
+      const now = new Date();
+      const purchase = buildRestockPurchase(target, now, uid(), newExpiry, quantity);
+      if (!purchase) return null;
+      replaceRestockState(addRestockPurchase(restockStateRef.current, purchase));
+      return purchase;
+    },
+    [replaceRestockState],
+  );
+
+  const laterRestock = React.useCallback(
+    (itemId: string): string | null => {
+      const current = stateRef.current;
+      const target = current.items.find((item) => item.id === itemId);
+      if (!target || target.category !== "Food" || target.status === "done") return null;
+      const now = new Date();
+      const next = hideRestockCard(restockStateRef.current, itemId, now);
+      replaceRestockState(next);
+      return next.hiddenUntil[itemId] ?? null;
+    },
+    [replaceRestockState],
+  );
+
+  const removeRestockPurchase = React.useCallback(
+    (purchaseId: string) => {
+      const current = restockStateRef.current;
+      const next = removeRestockPurchaseEntry(current, purchaseId);
+      if (next === current) return;
+      replaceRestockState(next);
+    },
+    [replaceRestockState],
+  );
+
   const adjustQuantity = React.useCallback(
     (id: string, delta: number) => {
       const current = stateRef.current;
@@ -559,8 +723,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           : item,
       );
       commit({ ...current, items });
+      replaceRestockState(pruneRestockState(restockStateRef.current, items, new Date()));
     },
-    [commit],
+    [commit, replaceRestockState],
   );
 
   const toggleResetStep = React.useCallback(
@@ -574,21 +739,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [commit],
   );
 
+  const clearLocalLogs = React.useCallback(() => {
+    lastClearedReviewLogRef.current = [];
+    replaceReviewLog([]);
+    lastClearedReminderHistoryRef.current = [];
+    replaceReminderHistory([]);
+    replaceRestockState(emptyRestockState());
+  }, [replaceReviewLog, replaceReminderHistory, replaceRestockState]);
+
   const loadDemo = React.useCallback((): number => {
     const now = new Date();
     const items = createSeedItems(now);
     commit({ items, reset: emptyReset(now) });
-    lastClearedReviewLogRef.current = [];
-    replaceReviewLog([]);
+    clearLocalLogs();
     return items.length;
-  }, [commit, replaceReviewLog]);
+  }, [commit, clearLocalLogs]);
 
   const resetAll = React.useCallback(() => {
     const now = new Date();
     commit({ items: [], reset: emptyReset(now) });
-    lastClearedReviewLogRef.current = [];
-    replaceReviewLog([]);
-  }, [commit, replaceReviewLog]);
+    clearLocalLogs();
+  }, [commit, clearLocalLogs]);
 
   const exportBackup = React.useCallback((): string => {
     const now = new Date();
@@ -604,8 +775,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const parsed = parseBackup(raw, new Date());
       if (!parsed) return null;
       commit({ items: parsed.items, reset: parsed.reset });
-      lastClearedReviewLogRef.current = [];
-      replaceReviewLog([]);
+      clearLocalLogs();
       // Older version 1 backups have no focus history or saved searches. Keep the
       // local copies in that case instead of wiping them.
       if (parsed.focusHistory !== null) {
@@ -616,7 +786,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       return parsed.items.length;
     },
-    [commit, replaceReviewLog],
+    [commit, clearLocalLogs],
   );
 
   const value = React.useMemo<AppContextValue>(
@@ -643,6 +813,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       reviewLog,
       clearReviewLog,
       undoClearReviewLog,
+      reminderHistory,
+      recordReminderEvents,
+      clearReminderHistory,
+      undoClearReminderHistory,
+      restockState,
+      buyRestock,
+      laterRestock,
+      removeRestockPurchase,
       adjustQuantity,
       toggleResetStep,
       loadDemo,
@@ -673,6 +851,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       reviewLog,
       clearReviewLog,
       undoClearReviewLog,
+      reminderHistory,
+      recordReminderEvents,
+      clearReminderHistory,
+      undoClearReminderHistory,
+      restockState,
+      buyRestock,
+      laterRestock,
+      removeRestockPurchase,
       adjustQuantity,
       toggleResetStep,
       loadDemo,

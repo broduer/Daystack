@@ -1,4 +1,4 @@
-import { combineDateAndTime, endOfDay, formatDueTime, parseIso } from "./dates";
+import { addDays, combineDateAndTime, endOfDay, formatDueTime, parseIso, startOfDay } from "./dates";
 import type { FocusNotificationPermission } from "./focus";
 import { buildNextRepeatOccurrence } from "./repeat";
 import type { Item } from "./types";
@@ -10,19 +10,47 @@ export const DUE_REMINDER_EVENT = "daystack:open-card";
 export const DUE_REMINDER_ACTION_MESSAGE_TYPE = "daystack:due-reminder-action";
 export const DUE_REMINDER_ACTION_DONE = "done";
 export const DUE_REMINDER_ACTION_SNOOZE = "snooze-15";
+export const DUE_REMINDER_ACTION_SNOOZE_60 = "snooze-60";
+export const DUE_REMINDER_ACTION_SNOOZE_TOMORROW = "snooze-tomorrow";
 export const DUE_REMINDER_SNOOZE_MINUTES = 15;
+export const DUE_REMINDER_SNOOZE_HOUR_MINUTES = 60;
+export const DUE_REMINDER_TOMORROW_HOUR = 8;
 
-export type DueReminderAction = typeof DUE_REMINDER_ACTION_DONE | typeof DUE_REMINDER_ACTION_SNOOZE;
+export type DueReminderSnoozeAction =
+  | typeof DUE_REMINDER_ACTION_SNOOZE
+  | typeof DUE_REMINDER_ACTION_SNOOZE_60
+  | typeof DUE_REMINDER_ACTION_SNOOZE_TOMORROW;
+
+export type DueReminderAction = typeof DUE_REMINDER_ACTION_DONE | DueReminderSnoozeAction;
 
 export interface DueReminderNotificationAction {
   action: DueReminderAction;
   title: string;
 }
 
+export interface DueReminderSnoozeOption {
+  action: DueReminderSnoozeAction;
+  /** Button text on a notification and in the in-app toast. */
+  title: string;
+  /** Plain confirmation title after snoozing. */
+  confirmation: string;
+}
+
+/** The three snooze choices shared by notifications and the in-app toast. */
+export const DUE_REMINDER_SNOOZE_OPTIONS: readonly DueReminderSnoozeOption[] = [
+  { action: DUE_REMINDER_ACTION_SNOOZE, title: "Snooze 15 min", confirmation: "Snoozed 15 min" },
+  { action: DUE_REMINDER_ACTION_SNOOZE_60, title: "Snooze 1 hour", confirmation: "Snoozed 1 hour" },
+  {
+    action: DUE_REMINDER_ACTION_SNOOZE_TOMORROW,
+    title: "Tomorrow 8 AM",
+    confirmation: "Snoozed to tomorrow 8 AM",
+  },
+];
+
 /** Actions attached to a reminder notification when the browser supports them. */
 export const DUE_REMINDER_NOTIFICATION_ACTIONS: readonly DueReminderNotificationAction[] = [
   { action: DUE_REMINDER_ACTION_DONE, title: "Done" },
-  { action: DUE_REMINDER_ACTION_SNOOZE, title: "Snooze 15 min" },
+  ...DUE_REMINDER_SNOOZE_OPTIONS.map((option) => ({ action: option.action, title: option.title })),
 ];
 
 export interface DueReminderNotificationOptions {
@@ -92,24 +120,36 @@ export function dueReminderCardIdFromLocation(searchOrUrl: string): string | nul
   }
 }
 
-/** Reads a known reminder action such as "done" or "snooze-15". */
+/** True for a snooze action that moves a reminder to a later time. */
+export function isDueReminderSnoozeAction(value: unknown): value is DueReminderSnoozeAction {
+  return DUE_REMINDER_SNOOZE_OPTIONS.some((option) => option.action === value);
+}
+
+/** Reads a known reminder action such as "done", "snooze-15", "snooze-60", or "snooze-tomorrow". */
 export function parseDueReminderAction(value: unknown): DueReminderAction | null {
-  return value === DUE_REMINDER_ACTION_DONE || value === DUE_REMINDER_ACTION_SNOOZE
-    ? value
-    : null;
+  if (value === DUE_REMINDER_ACTION_DONE || isDueReminderSnoozeAction(value)) return value;
+  return null;
+}
+
+/** The snooze option that matches one snooze action, or null for Done. */
+export function dueReminderSnoozeOption(
+  action: DueReminderAction,
+): DueReminderSnoozeOption | null {
+  return DUE_REMINDER_SNOOZE_OPTIONS.find((option) => option.action === action) ?? null;
 }
 
 /**
- * Keeps the reminder notification plain unless the browser can show both
- * action buttons. No action list means the same plain notification as before.
+ * Keeps the reminder notification plain when the browser allows no actions.
+ * When the browser allows fewer actions than we have, it gets the first ones
+ * up to the limit: Done first, then each snooze choice in order.
  */
 export function dueReminderNotificationActions(
   maxActions: number | null | undefined,
 ): DueReminderNotificationAction[] {
   const limit =
     typeof maxActions === "number" && Number.isFinite(maxActions) ? Math.max(0, Math.floor(maxActions)) : 0;
-  if (limit < DUE_REMINDER_NOTIFICATION_ACTIONS.length) return [];
-  return DUE_REMINDER_NOTIFICATION_ACTIONS.map((entry) => ({ ...entry }));
+  if (limit <= 0) return [];
+  return DUE_REMINDER_NOTIFICATION_ACTIONS.slice(0, limit).map((entry) => ({ ...entry }));
 }
 
 /** Notification options for a due reminder, with actions only when supported. */
@@ -206,20 +246,32 @@ export function collectDueReminders({
 }
 
 /**
- * Applies a notification Snooze 15 min action: moves the card's due date and
- * local due time 15 minutes ahead, so the next due timestamp gets its own
- * reminder key and fires once at the new time. Returns null for closed,
- * untimed, or missing cards.
+ * Applies a reminder snooze choice: 15 minutes, 1 hour, or tomorrow 8:00 AM
+ * local time. The new due timestamp gets its own reminder key and fires once
+ * at the new time. A number is still accepted as a custom minute count.
+ * Returns null for closed, untimed, or missing cards.
  */
 export function snoozeDueReminderItem(
   item: Item,
   now: Date,
-  minutes: number = DUE_REMINDER_SNOOZE_MINUTES,
+  choice: DueReminderSnoozeAction | number = DUE_REMINDER_ACTION_SNOOZE,
 ): Item | null {
   if (item.status !== "open" || dueReminderTime(item) === null) return null;
-  const safeMinutes = Number.isFinite(minutes) && minutes > 0 ? minutes : DUE_REMINDER_SNOOZE_MINUTES;
-  const target = new Date(now.getTime() + safeMinutes * 60_000);
-  target.setSeconds(0, 0);
+  let target: Date;
+  if (choice === DUE_REMINDER_ACTION_SNOOZE_TOMORROW) {
+    target = addDays(startOfDay(now), 1);
+    target.setHours(DUE_REMINDER_TOMORROW_HOUR, 0, 0, 0);
+  } else {
+    const minutes =
+      typeof choice === "number"
+        ? choice
+        : choice === DUE_REMINDER_ACTION_SNOOZE_60
+          ? DUE_REMINDER_SNOOZE_HOUR_MINUTES
+          : DUE_REMINDER_SNOOZE_MINUTES;
+    const safeMinutes = Number.isFinite(minutes) && minutes > 0 ? minutes : DUE_REMINDER_SNOOZE_MINUTES;
+    target = new Date(now.getTime() + safeMinutes * 60_000);
+    target.setSeconds(0, 0);
+  }
   const dueTime = `${String(target.getHours()).padStart(2, "0")}:${String(target.getMinutes()).padStart(2, "0")}`;
   return { ...item, dueAt: endOfDay(target).toISOString(), dueTime };
 }

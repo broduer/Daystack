@@ -1,5 +1,15 @@
+import { z } from "zod";
 import type { Item } from "./types";
-import { calendarDayDiff, expiryLabel, parseIso } from "./dates";
+import {
+  addDays,
+  calendarDayDiff,
+  expiryLabel,
+  formatShortDate,
+  fromDateInputValue,
+  parseIso,
+  startOfDay,
+  toDateInputValue,
+} from "./dates";
 import { isItemActive } from "./stack";
 
 export type ExpiryState = "expired" | "urgent" | "soon" | "week" | "fresh" | "none";
@@ -10,12 +20,54 @@ export interface ExpiryInfo {
   label: string;
 }
 
+export type ShoppingGroup = "restock" | "low" | "use-first";
+
 export interface ShoppingItem {
   key: string;
   title: string;
   quantity: number;
   unit: string | null;
-  group: "low" | "use-first";
+  group: ShoppingGroup;
+  reasons: string[];
+  /** Set on bought restock rows so the list can clear them. */
+  purchaseId?: string;
+}
+
+export const RESTOCK_STATE_STORAGE_KEY = "daystack:pantry-restock:v1";
+export const RESTOCK_LATER_DAYS = 3;
+export const RESTOCK_DEFAULT_EXPIRY_DAYS = 7;
+export const RESTOCK_PURCHASE_LIMIT = 50;
+
+export interface RestockPurchase {
+  id: string;
+  itemId: string;
+  title: string;
+  quantity: number;
+  unit: string | null;
+  /** Local yyyy-mm-dd date for the new packet. */
+  newExpiry: string;
+  /** Item quantity when bought, so a later quantity increase clears the row. */
+  stockAtPurchase: number;
+  createdAt: string;
+}
+
+export interface RestockState {
+  /** Item id to the ISO time until which its restock card stays hidden. */
+  hiddenUntil: Record<string, string>;
+  purchases: RestockPurchase[];
+}
+
+export interface RestockCard {
+  itemId: string;
+  title: string;
+  quantity: number;
+  unit: string | null;
+  suggestedQuantity: number;
+  /** Suggested local yyyy-mm-dd date for the new packet. */
+  suggestedExpiry: string;
+  low: boolean;
+  expiring: boolean;
+  expiringLabel: string | null;
   reasons: string[];
 }
 
@@ -144,6 +196,209 @@ const UNIT_SINGULARS: Record<string, string> = {
   pcs: "pc",
 };
 
+export function emptyRestockState(): RestockState {
+  return { hiddenUntil: {}, purchases: [] };
+}
+
+const isoString = z.string().refine((value) => !Number.isNaN(new Date(value).getTime()), {
+  message: "Invalid date",
+});
+
+const restockPurchaseSchema = z.object({
+  id: z.string().min(1).max(120),
+  itemId: z.string().min(1),
+  title: z.string().min(1).max(200),
+  quantity: z.number().finite().positive().max(999),
+  unit: z.string().max(24).nullable(),
+  newExpiry: z.string().refine((value) => fromDateInputValue(value) !== null, {
+    message: "Invalid date key",
+  }),
+  stockAtPurchase: z.number().finite().min(0).max(999),
+  createdAt: isoString,
+});
+
+const restockStateFileSchema = z.object({
+  version: z.literal(1),
+  hiddenUntil: z.record(z.string().min(1), isoString),
+  purchases: z.array(restockPurchaseSchema).max(100),
+});
+
+function normalizeRestockState(state: RestockState): RestockState {
+  const hiddenUntil: Record<string, string> = {};
+  for (const [itemId, until] of Object.entries(state.hiddenUntil)) {
+    if (!itemId) continue;
+    if (Number.isNaN(new Date(until).getTime())) continue;
+    hiddenUntil[itemId] = new Date(until).toISOString();
+  }
+  const seen = new Set<string>();
+  const purchases: RestockPurchase[] = [];
+  for (const purchase of state.purchases) {
+    if (seen.has(purchase.id)) continue;
+    seen.add(purchase.id);
+    purchases.push(purchase);
+  }
+  return { hiddenUntil, purchases: purchases.slice(0, RESTOCK_PURCHASE_LIMIT) };
+}
+
+export function parseRestockState(raw: string | null): RestockState {
+  if (!raw) return emptyRestockState();
+  try {
+    const parsed = restockStateFileSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) return emptyRestockState();
+    return normalizeRestockState({
+      hiddenUntil: parsed.data.hiddenUntil,
+      purchases: parsed.data.purchases,
+    });
+  } catch {
+    return emptyRestockState();
+  }
+}
+
+export function serializeRestockState(state: RestockState): string {
+  const normalized = normalizeRestockState(state);
+  return JSON.stringify({ version: 1, ...normalized });
+}
+
+/** Local yyyy-mm-dd new expiry date seven days ahead. */
+export function suggestedRestockExpiry(now: Date): string {
+  return toDateInputValue(addDays(now, RESTOCK_DEFAULT_EXPIRY_DAYS));
+}
+
+/** A valid new expiry date must be today or later; otherwise use the default. */
+export function normalizeRestockNewExpiry(value: string | null | undefined, now: Date): string {
+  if (value) {
+    const parsed = fromDateInputValue(value);
+    if (parsed && parsed.getTime() >= startOfDay(now).getTime()) return value;
+  }
+  return suggestedRestockExpiry(now);
+}
+
+/** How many units to buy for a low or expiring item. */
+export function suggestedRestockQuantity(item: Item): number {
+  if (!isLowStock(item)) return 1;
+  return Math.max(1, Math.ceil(lowStockThreshold(item) + 1 - item.quantity));
+}
+
+/** Turns one low-stock or expiring active food item into a restock card. */
+export function restockCardCandidate(item: Item, now: Date): RestockCard | null {
+  if (item.category !== "Food" || !isItemActive(item, now)) return null;
+  const low = isLowStock(item);
+  const info = expiryInfo(item, now);
+  const expiring = info.state === "expired" || info.state === "urgent" || info.state === "soon";
+  if (!low && !expiring) return null;
+  const reasons: string[] = [];
+  if (low) reasons.push(isOutOfStock(item) ? "Out of stock" : "Low stock");
+  if (expiring) reasons.push(info.label);
+  return {
+    itemId: item.id,
+    title: item.title,
+    quantity: item.quantity,
+    unit: item.unit ?? null,
+    suggestedQuantity: suggestedRestockQuantity(item),
+    suggestedExpiry: suggestedRestockExpiry(now),
+    low,
+    expiring,
+    expiringLabel: expiring ? info.label : null,
+    reasons,
+  };
+}
+
+/**
+ * Drops stale restock state: purchases whose item is gone, done, edited to a
+ * fresh item, or restocked above its quantity at purchase time, and Later
+ * windows that have already passed. Returns the same state when nothing changes.
+ */
+export function pruneRestockState(state: RestockState, items: Item[], now: Date): RestockState {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const nowMs = now.getTime();
+  const purchases = state.purchases.filter((purchase) => {
+    const item = byId.get(purchase.itemId);
+    if (!item || item.category !== "Food" || !isItemActive(item, now)) return false;
+    if (item.quantity > purchase.stockAtPurchase) return false;
+    return restockCardCandidate(item, now) !== null;
+  });
+  const hiddenUntil: Record<string, string> = {};
+  for (const [itemId, until] of Object.entries(state.hiddenUntil)) {
+    const parsed = parseIso(until);
+    if (parsed && parsed.getTime() > nowMs) hiddenUntil[itemId] = state.hiddenUntil[itemId];
+  }
+  const hiddenKeys = Object.keys(hiddenUntil);
+  const sameHidden =
+    hiddenKeys.length === Object.keys(state.hiddenUntil).length &&
+    hiddenKeys.every((key) => hiddenUntil[key] === state.hiddenUntil[key]);
+  if (sameHidden && purchases.length === state.purchases.length) return state;
+  return { hiddenUntil, purchases };
+}
+
+/**
+ * Active restock cards in pantry expiry order. Later hides a card for three
+ * days, and a bought card leaves the list once its item is on the shopping list.
+ */
+export function buildRestockCards(
+  items: Item[],
+  now: Date,
+  state: RestockState = emptyRestockState(),
+): RestockCard[] {
+  const current = pruneRestockState(state, items, now);
+  const purchased = new Set(current.purchases.map((purchase) => purchase.itemId));
+  const nowMs = now.getTime();
+  const cards: RestockCard[] = [];
+  for (const item of pantryItems(items, now)) {
+    if (purchased.has(item.id)) continue;
+    const hidden = parseIso(current.hiddenUntil[item.id]);
+    if (hidden && hidden.getTime() > nowMs) continue;
+    const card = restockCardCandidate(item, now);
+    if (card) cards.push(card);
+  }
+  return cards;
+}
+
+/** Later: hides the restock card for three days from now. */
+export function hideRestockCard(state: RestockState, itemId: string, now: Date): RestockState {
+  const hiddenUntil = addDays(now, RESTOCK_LATER_DAYS).toISOString();
+  return { ...state, hiddenUntil: { ...state.hiddenUntil, [itemId]: hiddenUntil } };
+}
+
+/** Builds the shopping-list purchase for a bought restock card. */
+export function buildRestockPurchase(
+  item: Item,
+  now: Date,
+  id: string,
+  newExpiry?: string | null,
+  quantity?: number,
+): RestockPurchase | null {
+  const card = restockCardCandidate(item, now);
+  if (!card) return null;
+  const safeQuantity =
+    typeof quantity === "number" && Number.isFinite(quantity) && quantity > 0
+      ? Math.min(999, Math.round(quantity * 100) / 100)
+      : card.suggestedQuantity;
+  return {
+    id,
+    itemId: item.id,
+    title: item.title,
+    quantity: safeQuantity,
+    unit: item.unit ?? null,
+    newExpiry: normalizeRestockNewExpiry(newExpiry, now),
+    stockAtPurchase: item.quantity,
+    createdAt: now.toISOString(),
+  };
+}
+
+/** Buy: adds one purchase to the shopping list and removes the card. */
+export function addRestockPurchase(state: RestockState, purchase: RestockPurchase): RestockState {
+  const hiddenUntil = { ...state.hiddenUntil };
+  delete hiddenUntil[purchase.itemId];
+  const purchases = [purchase, ...state.purchases.filter((entry) => entry.itemId !== purchase.itemId)];
+  return normalizeRestockState({ hiddenUntil, purchases });
+}
+
+export function removeRestockPurchase(state: RestockState, purchaseId: string): RestockState {
+  const purchases = state.purchases.filter((entry) => entry.id !== purchaseId);
+  if (purchases.length === state.purchases.length) return state;
+  return { ...state, purchases };
+}
+
 export function quantityLabel(item: Pick<Item, "quantity" | "unit">): string {
   const qty = Number.isInteger(item.quantity) ? String(item.quantity) : item.quantity.toFixed(1);
   if (!item.unit) return qty;
@@ -156,12 +411,19 @@ export function quantityLabel(item: Pick<Item, "quantity" | "unit">): string {
 }
 
 /**
- * Builds the shopping list from low-stock items and items expiring within two days.
- * Low-stock items come first; urgent expiring items are listed as "use first or replace".
+ * Builds the shopping list from bought restock cards, low-stock items, and items
+ * expiring within two days. A bought restock card replaces that item's auto row.
  */
-export function buildShoppingList(items: Item[], now: Date): ShoppingItem[] {
+export function buildShoppingList(
+  items: Item[],
+  now: Date,
+  restock: RestockState = emptyRestockState(),
+): ShoppingItem[] {
   const list: ShoppingItem[] = [];
+  const current = pruneRestockState(restock, items, now);
+  const queued = new Set(current.purchases.map((purchase) => purchase.itemId));
   for (const item of pantryItems(items, now)) {
+    if (queued.has(item.id)) continue;
     const info = expiryInfo(item, now);
     const low = isLowStock(item);
     const expiring = info.state === "expired" || info.state === "urgent";
@@ -174,8 +436,7 @@ export function buildShoppingList(items: Item[], now: Date): ShoppingItem[] {
     if (info.state === "expired") reasons.push(info.label);
     else if (info.state === "urgent") reasons.push(info.label);
 
-    const threshold = lowStockThreshold(item);
-    const quantity = low ? Math.max(1, Math.ceil(threshold + 1 - item.quantity)) : 1;
+    const quantity = low ? suggestedRestockQuantity(item) : 1;
     list.push({
       key: item.id,
       title: item.title,
@@ -185,22 +446,44 @@ export function buildShoppingList(items: Item[], now: Date): ShoppingItem[] {
       reasons,
     });
   }
+  for (const purchase of current.purchases) {
+    const expiry = fromDateInputValue(purchase.newExpiry);
+    const reasons = ["Restock card"];
+    if (expiry) reasons.push(`New expiry ${formatShortDate(expiry)}`);
+    list.push({
+      key: `restock:${purchase.id}`,
+      title: purchase.title,
+      quantity: purchase.quantity,
+      unit: purchase.unit,
+      group: "restock",
+      reasons,
+      purchaseId: purchase.id,
+    });
+  }
   return list;
 }
 
 export function shoppingListText(list: ShoppingItem[]): string {
   if (list.length === 0) return "Daystack shopping list\nNothing to buy right now.";
   const lines = ["Daystack shopping list", ""];
+  const restock = list.filter((item) => item.group === "restock");
   const low = list.filter((item) => item.group === "low");
   const useFirst = list.filter((item) => item.group === "use-first");
+  if (restock.length > 0) {
+    lines.push("Restock");
+    for (const item of restock) {
+      lines.push(`- ${item.title} x${item.quantity}${item.unit ? ` ${item.unit}` : ""} (${item.reasons.join(", ")})`);
+    }
+  }
   if (low.length > 0) {
+    if (restock.length > 0) lines.push("");
     lines.push("Running low");
     for (const item of low) {
       lines.push(`- ${item.title} x${item.quantity}${item.unit ? ` ${item.unit}` : ""} (${item.reasons.join(", ")})`);
     }
   }
   if (useFirst.length > 0) {
-    if (low.length > 0) lines.push("");
+    if (restock.length > 0 || low.length > 0) lines.push("");
     lines.push("Use first, or replace");
     for (const item of useFirst) {
       lines.push(`- ${item.title} x${item.quantity}${item.unit ? ` ${item.unit}` : ""} (${item.reasons.join(", ")})`);

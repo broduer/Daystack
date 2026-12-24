@@ -28,6 +28,7 @@ import { CategoryIcon } from "@/components/category-icon";
 import { CalendarExportButton } from "@/components/calendar-export-button";
 import { CardEditButton } from "@/components/card-edit-button";
 import { RepeatQuickMenu, RepeatSummaryLine } from "@/components/repeat-quick-menu";
+import { ReminderHistoryList } from "@/components/reminder-history-list";
 import { useApp } from "@/components/app-provider";
 import { useCompletion } from "@/components/use-completion";
 import { useToast } from "@/components/ui/toast";
@@ -42,7 +43,7 @@ const REASON_TONE = {
 
 export function ItemCard({ entry, now, index = 0 }: { entry: ScoredItem; now: Date; index?: number }) {
   const { item, reason } = entry;
-  const { snoozeItem, wakeItem, splitItem, undoSplit } = useApp();
+  const { snoozeItem, wakeItem, splitItem, undoSplit, reminderHistory } = useApp();
   const complete = useCompletion();
   const { toast } = useToast();
   const [leaving, setLeaving] = React.useState(false);
@@ -56,6 +57,7 @@ export function ItemCard({ entry, now, index = 0 }: { entry: ScoredItem; now: Da
 
   const due = parseIso(item.dueAt);
   const dueTimeText = due ? formatDueTime(item.dueTime) : null;
+  const cardHistory = reminderHistory.filter((entry) => entry.itemId === item.id);
   const expires = parseIso(item.expiresAt);
   const canSplit = item.effortMins > 2 && !item.firstStepOf && !leaving;
 
@@ -245,6 +247,22 @@ export function ItemCard({ entry, now, index = 0 }: { entry: ScoredItem; now: Da
           {item.source === "demo" ? "Demo card" : item.source === "manual" ? "Added by you" : "From a dump"}
         </span>
       </div>
+
+      {cardHistory.length > 0 || item.dueTime ? (
+        <details className="mt-4 rounded-2xl border border-line/70 bg-canvas/25 px-3.5 py-2.5">
+          <summary className="cursor-pointer select-none text-xs font-semibold text-muted">
+            Reminder history{cardHistory.length > 0 ? ` (${cardHistory.length})` : ""}
+          </summary>
+          <div className="mt-2.5">
+            <ReminderHistoryList
+              entries={cardHistory}
+              emptyText="No reminders yet for this card."
+              ariaLabel={`Reminder history for ${item.title}`}
+              compact
+            />
+          </div>
+        </details>
+      ) : null}
     </article>
   );
 }
