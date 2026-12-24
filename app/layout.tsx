@@ -5,6 +5,7 @@ import "@fontsource-variable/fraunces/wght-italic.css";
 import "./globals.css";
 import { ToastProvider } from "@/components/ui/toast";
 import { AppProvider } from "@/components/app-provider";
+import { FocusProvider } from "@/components/focus-provider";
 import { PwaProvider } from "@/components/pwa-provider";
 import { AppShell } from "@/components/app-shell";
 
@@ -48,9 +49,11 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body className="min-h-dvh">
         <ToastProvider>
           <AppProvider>
-            <PwaProvider>
-              <AppShell>{children}</AppShell>
-            </PwaProvider>
+            <FocusProvider>
+              <PwaProvider>
+                <AppShell>{children}</AppShell>
+              </PwaProvider>
+            </FocusProvider>
           </AppProvider>
         </ToastProvider>
       </body>

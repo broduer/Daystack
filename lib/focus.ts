@@ -3,6 +3,24 @@ import { buildStack, type ScoredItem } from "./stack";
 
 export const FOCUS_CHOICES = [5, 15, 30, 60] as const;
 export type FocusChoice = (typeof FOCUS_CHOICES)[number];
+export const DEFAULT_FOCUS_MINS = 15;
+export const MIN_CUSTOM_FOCUS_MINS = 1;
+export const MAX_CUSTOM_FOCUS_MINS = 180;
+
+/** Clamps a custom focus length to a whole number of minutes between 1 and 180. */
+export function normalizeFocusMinutes(value: unknown, fallback = DEFAULT_FOCUS_MINS): number {
+  const numeric =
+    typeof value === "string" && value.trim() !== ""
+      ? Number(value)
+      : typeof value === "number"
+        ? value
+        : Number.NaN;
+  if (Number.isFinite(numeric)) {
+    return Math.min(MAX_CUSTOM_FOCUS_MINS, Math.max(MIN_CUSTOM_FOCUS_MINS, Math.round(numeric)));
+  }
+  const safeFallback = typeof fallback === "number" && Number.isFinite(fallback) ? fallback : DEFAULT_FOCUS_MINS;
+  return Math.min(MAX_CUSTOM_FOCUS_MINS, Math.max(MIN_CUSTOM_FOCUS_MINS, Math.round(safeFallback)));
+}
 
 export interface FocusPlan {
   budgetMins: number;
@@ -54,17 +72,40 @@ export interface FocusSession {
   status: FocusSessionStatus;
   /** Wall-clock end time while running, so throttled tabs and sleep do not stretch the timer. */
   endsAt: number | null;
+  /** When this session started, used as a stable key for completion alerts and saved state. */
+  startedAt: number;
 }
 
-export function createFocusSession(itemId: string, minutes: number, nowMs = Date.now()): FocusSession {
+export interface CreateFocusSessionOptions {
+  startedAt?: number;
+  endsAt?: number | null;
+}
+
+export function createFocusSession(
+  itemId: string,
+  minutes: number,
+  nowMs = Date.now(),
+  options: CreateFocusSessionOptions = {},
+): FocusSession {
   const durationSec = Number.isFinite(minutes) ? Math.max(0, Math.round(minutes * 60)) : 0;
+  const status: FocusSessionStatus = durationSec === 0 ? "complete" : "running";
   return {
     itemId,
     durationSec,
     secondsLeft: durationSec,
-    status: durationSec === 0 ? "complete" : "running",
-    endsAt: durationSec === 0 ? null : nowMs + durationSec * 1000,
+    status,
+    endsAt:
+      options.endsAt !== undefined
+        ? options.endsAt
+        : status === "complete"
+          ? null
+          : nowMs + durationSec * 1000,
+    startedAt: options.startedAt ?? nowMs,
   };
+}
+
+export function focusSessionKey(session: Pick<FocusSession, "itemId" | "startedAt">): string {
+  return `${session.itemId}:${session.startedAt}`;
 }
 
 /**
@@ -104,6 +145,48 @@ export function toggleFocusPause(session: FocusSession, nowMs = Date.now()): Foc
     return { ...session, status: "running", endsAt: nowMs + session.secondsLeft * 1000 };
   }
   return session;
+}
+
+export type FocusNotificationPermission = "granted" | "denied" | "default" | "unsupported";
+
+export function getFocusNotificationPermission(): FocusNotificationPermission {
+  if (typeof Notification === "undefined") return "unsupported";
+  const permission = Notification.permission;
+  if (permission === "granted") return "granted";
+  if (permission === "denied") return "denied";
+  return "default";
+}
+
+export interface FocusNotificationToggle {
+  notify: boolean;
+  requestPermission: boolean;
+}
+
+/** Decides what the alert toggle should do for the current browser permission. */
+export function toggleFocusNotification(
+  currentlyOn: boolean,
+  permission: FocusNotificationPermission,
+): FocusNotificationToggle {
+  if (currentlyOn) return { notify: false, requestPermission: false };
+  if (permission === "granted") return { notify: true, requestPermission: false };
+  if (permission === "default") return { notify: false, requestPermission: true };
+  return { notify: false, requestPermission: false };
+}
+
+/** Fires a timer-complete notification only when the toggle is on, permission is granted, and it was not sent yet. */
+export function shouldFireFocusNotification(input: {
+  notify: boolean;
+  permission: FocusNotificationPermission;
+  status: FocusSessionStatus;
+  sessionKey: string;
+  notifiedKey: string | null | undefined;
+}): boolean {
+  return (
+    input.notify &&
+    input.permission === "granted" &&
+    input.status === "complete" &&
+    input.notifiedKey !== input.sessionKey
+  );
 }
 
 /** Elapsed share of the timer, from 0 at the start to 1 when complete. */

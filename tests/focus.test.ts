@@ -1,16 +1,28 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   FOCUS_CHOICES,
   buildFocusPlan,
   createFocusSession,
   focusProgress,
+  focusSessionKey,
   focusTick,
   formatFocusClock,
+  getFocusNotificationPermission,
   isFocusChoice,
   nextFocusEntry,
+  normalizeFocusMinutes,
+  shouldFireFocusNotification,
   syncFocusSession,
+  toggleFocusNotification,
   toggleFocusPause,
 } from "../lib/focus";
+import {
+  FOCUS_STORAGE_KEY,
+  defaultFocusState,
+  parseFocusState,
+  serializeFocusState,
+  type FocusState,
+} from "../lib/focus-state";
 import { addDays, endOfDay } from "../lib/dates";
 import type { Item, ItemStatus } from "../lib/types";
 
@@ -336,5 +348,183 @@ describe("focus plan snooze path", () => {
     });
     const plan = buildFocusPlan([snoozedFuture, snoozedPast], 15, now);
     expect(plan.eligible.map((entry) => entry.item.id)).toEqual(["snoozed-past"]);
+  });
+});
+
+describe("focus persistence across navigation and reload", () => {
+  it("restores a running session after reload and resyncs the remaining time", () => {
+    const start = 5_000_000;
+    const saved: FocusState = {
+      minutes: 30,
+      notify: true,
+      active: true,
+      session: createFocusSession("urgent", 30, start),
+      cleared: false,
+      notifiedSessionKey: null,
+    };
+    const raw = serializeFocusState(saved);
+    expect(JSON.parse(raw).version).toBe(1);
+
+    // Reload 5 minutes later: the same session continues with 25 minutes left.
+    const reloaded = parseFocusState(raw, start + 300_000);
+    expect(reloaded.active).toBe(true);
+    expect(reloaded.minutes).toBe(30);
+    expect(reloaded.notify).toBe(true);
+    expect(reloaded.session?.itemId).toBe("urgent");
+    expect(reloaded.session?.status).toBe("running");
+    expect(reloaded.session?.secondsLeft).toBe(1500);
+    expect(focusSessionKey(reloaded.session!)).toBe(`urgent:${start}`);
+
+    // Reload after the deadline: it comes back complete instead of running past zero.
+    const finished = parseFocusState(raw, start + 2_000_000);
+    expect(finished.active).toBe(true);
+    expect(finished.session?.status).toBe("complete");
+    expect(finished.session?.secondsLeft).toBe(0);
+  });
+
+  it("keeps paused sessions paused and drops invalid or inactive saved sessions", () => {
+    const pausedSession = toggleFocusPause(createFocusSession("bill", 15, 1_000_000), 1_000_000);
+    const paused = parseFocusState(
+      serializeFocusState({
+        minutes: 15,
+        notify: false,
+        active: true,
+        session: pausedSession,
+        cleared: false,
+        notifiedSessionKey: null,
+      }),
+      9_000_000,
+    );
+    expect(paused.active).toBe(true);
+    expect(paused.session?.status).toBe("paused");
+    expect(paused.session?.secondsLeft).toBe(900);
+
+    const inactive = parseFocusState(
+      serializeFocusState({ ...defaultFocusState(), minutes: 45, notify: true }),
+      9_000_000,
+    );
+    expect(inactive.active).toBe(false);
+    expect(inactive.session).toBeNull();
+    expect(inactive.minutes).toBe(45);
+    expect(inactive.notify).toBe(true);
+
+    expect(FOCUS_STORAGE_KEY).toBe("daystack:focus:v1");
+    expect(parseFocusState(null, 1).active).toBe(false);
+    expect(parseFocusState("not json", 1)).toEqual(defaultFocusState());
+    expect(
+      parseFocusState(JSON.stringify({ version: 1, minutes: 15, notify: false, active: true }), 1).active,
+    ).toBe(false);
+  });
+});
+
+describe("custom focus lengths", () => {
+  it("clamps custom minutes to 1-180 and rounds to whole minutes", () => {
+    expect(normalizeFocusMinutes(25)).toBe(25);
+    expect(normalizeFocusMinutes("45")).toBe(45);
+    expect(normalizeFocusMinutes(0)).toBe(1);
+    expect(normalizeFocusMinutes(-10)).toBe(1);
+    expect(normalizeFocusMinutes(999)).toBe(180);
+    expect(normalizeFocusMinutes(12.6)).toBe(13);
+    expect(normalizeFocusMinutes("", 30)).toBe(30);
+    expect(normalizeFocusMinutes("abc")).toBe(15);
+    expect(normalizeFocusMinutes(undefined, 20)).toBe(20);
+  });
+
+  it("starts a custom-length session, fits cards for that window, and restores it", () => {
+    const start = 1_000_000;
+    const session = createFocusSession("big", 25, start);
+    expect(session.durationSec).toBe(1500);
+    expect(session.status).toBe("running");
+    expect(formatFocusClock(session.secondsLeft)).toBe("25:00");
+
+    const plan = buildFocusPlan(sampleItems(), normalizeFocusMinutes(25), now);
+    expect(plan.budgetMins).toBe(25);
+    expect(plan.eligible.map((entry) => entry.item.id)).toEqual(["urgent", "bill", "woke-up"]);
+    expect(plan.skippedCount).toBe(2);
+
+    const restored = parseFocusState(
+      serializeFocusState({
+        minutes: 25,
+        notify: false,
+        active: true,
+        session,
+        cleared: false,
+        notifiedSessionKey: null,
+      }),
+      start + 60_000,
+    );
+    expect(restored.minutes).toBe(25);
+    expect(restored.session?.durationSec).toBe(1500);
+    expect(restored.session?.secondsLeft).toBe(1440);
+  });
+});
+
+describe("focus timer notification toggle", () => {
+  it("turns the toggle on and off for each browser permission", () => {
+    expect(toggleFocusNotification(false, "granted")).toEqual({ notify: true, requestPermission: false });
+    expect(toggleFocusNotification(true, "granted")).toEqual({ notify: false, requestPermission: false });
+    expect(toggleFocusNotification(false, "default")).toEqual({ notify: false, requestPermission: true });
+    expect(toggleFocusNotification(true, "default")).toEqual({ notify: false, requestPermission: false });
+    expect(toggleFocusNotification(false, "denied")).toEqual({ notify: false, requestPermission: false });
+    expect(toggleFocusNotification(false, "unsupported")).toEqual({ notify: false, requestPermission: false });
+  });
+
+  it("fires the completion alert once per session only when the toggle is on and granted", () => {
+    const base = {
+      notify: true,
+      permission: "granted" as const,
+      status: "complete" as const,
+      sessionKey: "urgent:1000",
+      notifiedKey: null,
+    };
+    expect(shouldFireFocusNotification(base)).toBe(true);
+    expect(shouldFireFocusNotification({ ...base, notifiedKey: "urgent:1000" })).toBe(false);
+    expect(shouldFireFocusNotification({ ...base, notify: false })).toBe(false);
+    expect(shouldFireFocusNotification({ ...base, permission: "default" })).toBe(false);
+    expect(shouldFireFocusNotification({ ...base, permission: "denied" })).toBe(false);
+    expect(shouldFireFocusNotification({ ...base, status: "running" })).toBe(false);
+    expect(shouldFireFocusNotification({ ...base, status: "paused" })).toBe(false);
+  });
+
+  it("remembers the notification toggle and the alerted session across reloads", () => {
+    const start = 7_000_000;
+    const raw = serializeFocusState({
+      minutes: 15,
+      notify: true,
+      active: true,
+      session: createFocusSession("urgent", 15, start),
+      cleared: false,
+      notifiedSessionKey: "urgent:old",
+    });
+    const earlier = parseFocusState(raw, start + 1_000);
+    expect(earlier.notify).toBe(true);
+    expect(earlier.notifiedSessionKey).toBe("urgent:old");
+
+    const completed = parseFocusState(raw, start + 900_000);
+    expect(completed.session?.status).toBe("complete");
+    expect(
+      shouldFireFocusNotification({
+        notify: completed.notify,
+        permission: "granted",
+        status: completed.session!.status,
+        sessionKey: focusSessionKey(completed.session!),
+        notifiedKey: completed.notifiedSessionKey,
+      }),
+    ).toBe(true);
+  });
+
+  it("reads the browser permission when available", () => {
+    try {
+      vi.stubGlobal("Notification", { permission: "granted" });
+      expect(getFocusNotificationPermission()).toBe("granted");
+      vi.stubGlobal("Notification", { permission: "denied" });
+      expect(getFocusNotificationPermission()).toBe("denied");
+      vi.stubGlobal("Notification", { permission: "default" });
+      expect(getFocusNotificationPermission()).toBe("default");
+      vi.stubGlobal("Notification", undefined);
+      expect(getFocusNotificationPermission()).toBe("unsupported");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

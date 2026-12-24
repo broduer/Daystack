@@ -1,24 +1,24 @@
 "use client";
 
 import * as React from "react";
-import { Check, Clock3, Pause, Play, RotateCcw, TimerReset, X } from "lucide-react";
+import { Bell, Check, Clock3, Pause, Play, RotateCcw, TimerReset, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CategoryIcon } from "@/components/category-icon";
 import { useApp } from "@/components/app-provider";
+import { useFocus } from "@/components/focus-provider";
 import { useCompletion } from "@/components/use-completion";
 import { useToast } from "@/components/ui/toast";
 import {
   FOCUS_CHOICES,
+  MAX_CUSTOM_FOCUS_MINS,
+  MIN_CUSTOM_FOCUS_MINS,
   buildFocusPlan,
-  createFocusSession,
-  focusProgress,
   formatFocusClock,
+  focusProgress,
+  isFocusChoice,
   nextFocusEntry,
-  syncFocusSession,
-  toggleFocusPause,
-  type FocusChoice,
-  type FocusSession,
+  normalizeFocusMinutes,
 } from "@/lib/focus";
 import { formatMinutes, formatShortDate, formatTime } from "@/lib/dates";
 import type { ScoredItem } from "@/lib/stack";
@@ -27,74 +27,97 @@ import { cn } from "@/lib/utils";
 
 const TONE_MAP = { danger: "danger", warn: "warn", accent: "accent", neutral: "neutral" } as const;
 
+function NotifyToggle({ notify, onToggle }: { notify: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={notify}
+      aria-label="Notify when focus timer ends"
+      onClick={onToggle}
+      title={notify ? "Timer alert is on" : "Turn on a timer alert"}
+      className={cn(
+        "inline-flex h-9 items-center gap-2 rounded-full border px-3 text-[11px] font-semibold transition",
+        notify
+          ? "border-accent/40 bg-accent/[0.1] text-accent"
+          : "border-line bg-canvas/45 text-muted hover:border-line-strong hover:text-ink",
+      )}
+    >
+      <span
+        className={cn(
+          "relative h-4 w-7 shrink-0 rounded-full transition-colors",
+          notify ? "bg-accent" : "bg-white/[0.12]",
+        )}
+        aria-hidden="true"
+      >
+        <span
+          className={cn(
+            "absolute top-0.5 h-3 w-3 rounded-full bg-canvas transition-transform",
+            notify ? "translate-x-3.5" : "translate-x-0.5",
+          )}
+        />
+      </span>
+      <Bell className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+      {notify ? "Timer alert on" : "Notify when time is up"}
+    </button>
+  );
+}
+
 export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
   const { snoozeItem, wakeItem } = useApp();
+  const {
+    minutes,
+    notify,
+    active,
+    session,
+    cleared,
+    setMinutes,
+    startFocus: startFocusSession,
+    pauseOrResume,
+    restartTimer,
+    exitFocus,
+    advanceFocus,
+    toggleNotify,
+  } = useFocus();
   const complete = useCompletion();
   const { toast } = useToast();
-  const [minutes, setMinutes] = React.useState<FocusChoice>(15);
-  const [active, setActive] = React.useState(false);
-  const [session, setSession] = React.useState<FocusSession | null>(null);
-  const [cleared, setCleared] = React.useState(false);
-  const completeToastRef = React.useRef<string | null>(null);
-
-  const plan = React.useMemo(() => buildFocusPlan(items, minutes, now), [items, minutes, now]);
-  const focused = active && session
-    ? (plan.eligible.find((entry) => entry.item.id === session.itemId) ?? plan.eligible[0] ?? null)
-    : null;
-  const sessionStatus = session?.status ?? null;
-  const sessionItemId = session?.itemId ?? null;
+  const [customDraft, setCustomDraft] = React.useState(() => (isFocusChoice(minutes) ? "" : String(minutes)));
+  const editingCustomRef = React.useRef(false);
 
   React.useEffect(() => {
-    if (!active || sessionStatus !== "running") return;
-    const sync = () => setSession((prev) => (prev ? syncFocusSession(prev, Date.now()) : prev));
-    const timer = window.setInterval(sync, 250);
-    window.addEventListener("focus", sync);
-    document.addEventListener("visibilitychange", sync);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", sync);
-      document.removeEventListener("visibilitychange", sync);
-    };
-  }, [active, sessionStatus]);
+    if (editingCustomRef.current) return;
+    setCustomDraft(isFocusChoice(minutes) ? "" : String(minutes));
+  }, [minutes]);
 
-  React.useEffect(() => {
-    if (!active || sessionStatus !== "complete" || !sessionItemId || !focused) return;
-    if (completeToastRef.current === sessionItemId) return;
-    completeToastRef.current = sessionItemId;
-    toast({
-      title: "Time's up",
-      description: `Finish ${focused.item.title} or snooze it for tomorrow.`,
-      tone: "default",
-    });
-  }, [active, sessionStatus, sessionItemId, focused, toast]);
+  const sessionMinutes = session ? Math.max(1, Math.round(session.durationSec / 60)) : minutes;
+  const planMinutes = active && session ? sessionMinutes : minutes;
+  const plan = React.useMemo(() => buildFocusPlan(items, planMinutes, now), [items, planMinutes, now]);
+  const focused =
+    active && session
+      ? (plan.eligible.find((entry) => entry.item.id === session.itemId) ?? plan.eligible[0] ?? null)
+      : null;
 
-  // If the focused card disappears (for example, another tab closes or snoozes it),
-  // move the timer to the next fitting card, or end the session when none remain.
-  React.useEffect(() => {
-    if (!active || !sessionItemId) return;
-    if (plan.eligible.some((entry) => entry.item.id === sessionItemId)) return;
-    const next = plan.eligible[0] ?? null;
-    completeToastRef.current = null;
-    if (next) {
-      setSession(createFocusSession(next.item.id, minutes));
-    } else {
-      setActive(false);
-      setSession(null);
-      setCleared(true);
+  const handleCustomChange = (value: string) => {
+    editingCustomRef.current = true;
+    setCustomDraft(value);
+    if (value.trim() === "") return;
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return;
+    const rounded = Math.round(parsed);
+    if (rounded >= MIN_CUSTOM_FOCUS_MINS && rounded <= MAX_CUSTOM_FOCUS_MINS) {
+      setMinutes(rounded);
     }
-  }, [active, sessionItemId, plan, minutes]);
-
-  const startFocus = (entry: ScoredItem) => {
-    completeToastRef.current = null;
-    setCleared(false);
-    setActive(true);
-    setSession(createFocusSession(entry.item.id, minutes));
   };
 
-  const exitFocus = () => {
-    setActive(false);
-    setSession(null);
-    completeToastRef.current = null;
+  const commitCustomDraft = () => {
+    editingCustomRef.current = false;
+    const next = normalizeFocusMinutes(customDraft, minutes);
+    setMinutes(next);
+    setCustomDraft(isFocusChoice(next) ? "" : String(next));
+  };
+
+  const handleStart = (entry: ScoredItem) => {
+    startFocusSession(entry.item.id);
   };
 
   const handleDone = () => {
@@ -111,13 +134,7 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
             : "One less thing on your mind.",
     });
     if (!result) return;
-    if (next) {
-      completeToastRef.current = null;
-      setSession(createFocusSession(next.item.id, minutes));
-    } else {
-      exitFocus();
-      setCleared(true);
-    }
+    advanceFocus(next?.item.id ?? null);
   };
 
   const handleSnooze = () => {
@@ -131,19 +148,7 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
       description: `It comes back tomorrow at ${formatTime(new Date(until))}.`,
       action: { label: "Undo", onClick: () => wakeItem(current.id) },
     });
-    if (next) {
-      completeToastRef.current = null;
-      setSession(createFocusSession(next.item.id, minutes));
-    } else {
-      exitFocus();
-      setCleared(true);
-    }
-  };
-
-  const restartTimer = () => {
-    if (!focused) return;
-    completeToastRef.current = null;
-    setSession(createFocusSession(focused.item.id, minutes));
+    advanceFocus(next?.item.id ?? null);
   };
 
   return (
@@ -165,14 +170,17 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
                     ? "Time is up."
                     : session.status === "paused"
                       ? "Paused. Breathe."
-                      : `One thing for ${minutes} minutes.`}
+                      : `One thing for ${sessionMinutes} minutes.`}
                 </h2>
               </div>
             </div>
-            <Button variant="ghost" size="sm" className="h-9 px-3 text-xs" onClick={exitFocus}>
-              <X className="h-3.5 w-3.5" strokeWidth={2} />
-              End focus
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <NotifyToggle notify={notify} onToggle={() => void toggleNotify()} />
+              <Button variant="ghost" size="sm" className="h-9 px-3 text-xs" onClick={exitFocus}>
+                <X className="h-3.5 w-3.5" strokeWidth={2} />
+                End focus
+              </Button>
+            </div>
           </div>
 
           <div className="mt-4 rounded-3xl border border-line bg-canvas/45 p-4 sm:p-5">
@@ -228,7 +236,7 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
 
             {session.status === "complete" ? (
               <p className="mt-3 text-xs leading-relaxed text-muted">
-                Time is up. Mark it done, snooze it, or give it another {minutes} minutes.
+                Time is up. Mark it done, snooze it, or give it another {sessionMinutes} minutes.
               </p>
             ) : null}
 
@@ -258,18 +266,7 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
                   Restart timer
                 </Button>
               ) : (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() =>
-                    setSession((prev) => {
-                      if (!prev) return prev;
-                      const synced = syncFocusSession(prev, Date.now());
-                      return toggleFocusPause(synced, Date.now());
-                    })
-                  }
-                  className="h-11 px-3.5 text-[13px]"
-                >
+                <Button variant="secondary" size="sm" onClick={pauseOrResume} className="h-11 px-3.5 text-[13px]">
                   {session.status === "paused" ? (
                     <Play className="h-4 w-4" strokeWidth={2} />
                   ) : (
@@ -294,36 +291,61 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
               <div className="min-w-0">
                 <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-faint">Focus plan</p>
                 <h2 id="focus-plan-title" className="mt-1 font-display text-2xl font-semibold leading-tight tracking-[-0.02em] text-ink">
-                  I have <span className="text-accent">{minutes} minutes.</span>
+                  I have <span className="text-accent">{minutes} {minutes === 1 ? "minute" : "minutes"}.</span>
                 </h2>
                 <p className="mt-1.5 text-sm leading-relaxed text-muted">
                   Pick a window. Only cards whose effort fits show up.
                 </p>
               </div>
             </div>
-            <div role="group" aria-label="Focus time" className="flex flex-wrap gap-1.5 sm:justify-end">
-              {FOCUS_CHOICES.map((choice) => {
-                const selected = choice === minutes;
-                return (
-                  <button
-                    key={choice}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => {
-                      setMinutes(choice);
-                      setCleared(false);
+            <div className="flex flex-col gap-2 sm:items-end">
+              <div role="group" aria-label="Focus time" className="flex flex-wrap gap-1.5 sm:justify-end">
+                {FOCUS_CHOICES.map((choice) => {
+                  const selected = choice === minutes;
+                  return (
+                    <button
+                      key={choice}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setMinutes(choice);
+                        setCustomDraft("");
+                      }}
+                      className={cn(
+                        "h-10 rounded-full border px-3.5 text-xs font-bold tabular-nums transition",
+                        selected
+                          ? "border-accent/50 bg-accent text-accent-ink"
+                          : "border-line bg-canvas/45 text-muted hover:border-line-strong hover:text-ink",
+                      )}
+                    >
+                      {choice} min
+                    </button>
+                  );
+                })}
+                <label className="inline-flex h-10 items-center gap-1.5 rounded-full border border-line bg-canvas/45 px-3 focus-within:border-accent/50">
+                  <span className="text-[11px] font-bold text-muted">Custom</span>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={MIN_CUSTOM_FOCUS_MINS}
+                    max={MAX_CUSTOM_FOCUS_MINS}
+                    aria-label="Custom focus minutes"
+                    placeholder="—"
+                    value={customDraft}
+                    onChange={(event) => handleCustomChange(event.target.value)}
+                    onBlur={commitCustomDraft}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        event.currentTarget.blur();
+                      }
                     }}
-                    className={cn(
-                      "h-10 rounded-full border px-3.5 text-xs font-bold tabular-nums transition",
-                      selected
-                        ? "border-accent/50 bg-accent text-accent-ink"
-                        : "border-line bg-canvas/45 text-muted hover:border-line-strong hover:text-ink",
-                    )}
-                  >
-                    {choice} min
-                  </button>
-                );
-              })}
+                    className="h-8 w-11 bg-transparent text-center text-xs font-bold text-ink outline-none tabular-nums placeholder:text-faint [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  />
+                  <span className="text-[11px] text-faint">min</span>
+                </label>
+              </div>
+              <NotifyToggle notify={notify} onToggle={() => void toggleNotify()} />
             </div>
           </div>
 
@@ -339,7 +361,7 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
 
           {plan.eligible.length === 0 ? (
             <div className="mt-4 rounded-2xl border border-dashed border-line-strong bg-canvas/35 px-4 py-4">
-              <p className="text-sm font-semibold text-ink">No active card fits in {minutes} minutes.</p>
+              <p className="text-sm font-semibold text-ink">No active card fits in {planMinutes} {planMinutes === 1 ? "minute" : "minutes"}.</p>
               <p className="mt-1 text-xs leading-relaxed text-muted">
                 {plan.totalActive === 0
                   ? "Everything is closed for now. Dump something new when it comes up."
@@ -359,13 +381,13 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
                   variant="primary"
                   size="sm"
                   className="h-10 px-4"
-                  onClick={() => startFocus(plan.eligible[0])}
+                  onClick={() => handleStart(plan.eligible[0])}
                 >
                   <Play className="h-4 w-4" strokeWidth={2.2} />
-                  Start focus · {minutes} min
+                  Start focus · {planMinutes} min
                 </Button>
               </div>
-              <ul className="mt-3 grid gap-2 sm:grid-cols-2" aria-label={`Cards that fit in ${minutes} minutes`}>
+              <ul className="mt-3 grid gap-2 sm:grid-cols-2" aria-label={`Cards that fit in ${planMinutes} minutes`}>
                 {plan.eligible.map((entry, index) => (
                   <li
                     key={entry.item.id}
