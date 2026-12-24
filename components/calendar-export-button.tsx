@@ -2,35 +2,50 @@
 
 import { CalendarPlus } from "lucide-react";
 import { Button, type ButtonProps } from "@/components/ui/button";
+import { useCalendarSettings } from "@/components/calendar-settings";
 import { useToast } from "@/components/ui/toast";
-import { buildIcsForScope, type IcsScope } from "@/lib/ics";
+import {
+  REMINDER_LABELS,
+  buildIcsForScope,
+  normalizeReminderMinutes,
+  type IcsScope,
+  type ReminderOffset,
+} from "@/lib/ics";
 import type { Item } from "@/lib/types";
 
 interface CalendarExportButtonProps {
-  items: Item[];
+  /** Needed for day and week scopes. Card exports work with no list. */
+  items?: Item[];
   scope: IcsScope;
   now: Date;
-  label: string;
+  label?: string;
   ariaLabel?: string;
   title?: string;
   variant?: ButtonProps["variant"];
   size?: ButtonProps["size"];
   className?: string;
+  /** Shows only the calendar icon. The aria-label still describes the action. */
+  iconOnly?: boolean;
+  reminderMinutes?: ReminderOffset;
 }
 
 export function CalendarExportButton({
   items,
   scope,
   now,
-  label,
+  label = "Export .ics",
   ariaLabel,
   title,
   variant = "secondary",
   size = "sm",
   className,
+  iconOnly = false,
+  reminderMinutes,
 }: CalendarExportButtonProps) {
   const { toast } = useToast();
-  const { filename, content, eventCount } = buildIcsForScope(items, scope, now);
+  const { reminderMinutes: savedReminder } = useCalendarSettings();
+  const reminder = normalizeReminderMinutes(reminderMinutes ?? savedReminder);
+  const { filename, content, eventCount } = buildIcsForScope(items ?? [], scope, now, reminder);
   const disabled = eventCount === 0;
 
   const handleClick = () => {
@@ -49,7 +64,9 @@ export function CalendarExportButton({
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast({
         title: "Calendar file ready",
-        description: `${eventCount} ${eventCount === 1 ? "event" : "events"} in ${filename}. Open it to add it to your calendar.`,
+        description: `${eventCount} ${eventCount === 1 ? "event" : "events"} in ${filename}.${
+          reminder > 0 ? ` Includes a "${REMINDER_LABELS[reminder]}" reminder.` : ""
+        } Open it to add it to your calendar.`,
         tone: "success",
       });
     } catch {
@@ -73,7 +90,7 @@ export function CalendarExportButton({
       title={disabled ? "Add a due or expiry date to export a calendar file" : (title ?? "Download .ics")}
     >
       <CalendarPlus className="h-4 w-4" strokeWidth={1.9} />
-      {label}
+      {iconOnly ? null : label}
     </Button>
   );
 }

@@ -3,11 +3,13 @@ import {
   addDays,
   formatMinutes,
   formatMoney,
+  isSameDay,
   parseIso,
   startOfWeek,
   toDateInputValue,
 } from "./dates";
 import { isItemActive } from "./stack";
+import { agendaForDay } from "./week";
 
 export type CalendarEventKind = "due" | "expiry";
 
@@ -36,6 +38,40 @@ export interface IcsExport {
   content: string;
   eventCount: number;
   events: CalendarEvent[];
+}
+
+export const REMINDER_OFFSETS = [0, 60, 1440, 4320, 10080] as const;
+export type ReminderOffset = (typeof REMINDER_OFFSETS)[number];
+
+export const REMINDER_LABELS: Record<number, string> = {
+  0: "No reminder",
+  60: "1 hour before",
+  1440: "1 day before",
+  4320: "3 days before",
+  10080: "1 week before",
+};
+
+export function isReminderOffset(value: unknown): value is ReminderOffset {
+  return typeof value === "number" && (REMINDER_OFFSETS as readonly number[]).includes(value);
+}
+
+/** Accepts only the offered reminder offsets and falls back to no reminder. */
+export function normalizeReminderMinutes(value: unknown, fallback: ReminderOffset = 0): ReminderOffset {
+  if (isReminderOffset(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const numeric = Number(value);
+    if (isReminderOffset(numeric)) return numeric;
+  }
+  return isReminderOffset(fallback) ? fallback : 0;
+}
+
+/** RFC 5545 duration before the event, such as -PT1H, -P1D, -P3D, or -P1W. */
+export function formatReminderTrigger(minutes: number): string {
+  const safe = Number.isFinite(minutes) ? Math.max(1, Math.round(minutes)) : 1;
+  if (safe % 10080 === 0) return `-P${safe / 10080}W`;
+  if (safe % 1440 === 0) return `-P${safe / 1440}D`;
+  if (safe % 60 === 0) return `-PT${safe / 60}H`;
+  return `-PT${safe}M`;
 }
 
 /** Escapes a value for an iCalendar TEXT property (RFC 5545 section 3.3.11). */
@@ -168,7 +204,8 @@ function compareCalendarEvents(a: CalendarEvent, b: CalendarEvent): number {
 /**
  * Collects events for one scope:
  * - card: the item's due and expiry dates (active or not).
- * - day: active cards with a due date or expiry on that calendar day.
+ * - day: active cards with a due date or expiry on that calendar day. For today, this
+ *   also includes overdue cards, so the file matches the Week agenda.
  * - week: active cards with a due date or expiry in the Monday–Sunday week around scope.date.
  */
 export function collectCalendarEvents(items: Item[], scope: IcsScope, now: Date): CalendarEvent[] {
@@ -178,7 +215,16 @@ export function collectCalendarEvents(items: Item[], scope: IcsScope, now: Date)
   const active = items.filter((item) => isItemActive(item, now));
   const events = active.flatMap((item) => calendarEventsForItem(item));
   if (scope.kind === "day") {
-    const dayKey = formatIcsDate(localDay(scope.date));
+    const day = localDay(scope.date);
+    const dayKey = formatIcsDate(day);
+    if (isSameDay(day, now)) {
+      // The Week agenda rolls overdue cards into today. Mirror that here, and skip
+      // future events of an overdue card that are not due yet.
+      const agendaIds = new Set(agendaForDay(items, day, now).map((item) => item.id));
+      return events
+        .filter((event) => agendaIds.has(event.itemId) && event.dateKey <= dayKey)
+        .sort(compareCalendarEvents);
+    }
     return events.filter((event) => event.dateKey === dayKey).sort(compareCalendarEvents);
   }
   const weekStart = startOfWeek(scope.date);
@@ -190,8 +236,8 @@ export function collectCalendarEvents(items: Item[], scope: IcsScope, now: Date)
     .sort(compareCalendarEvents);
 }
 
-function eventLines(event: CalendarEvent, now: Date): string[] {
-  return [
+function eventLines(event: CalendarEvent, now: Date, reminderMinutes: number): string[] {
+  const lines = [
     "BEGIN:VEVENT",
     `UID:${escapeIcsText(event.uid)}`,
     `DTSTAMP:${formatIcsStamp(now)}`,
@@ -201,25 +247,47 @@ function eventLines(event: CalendarEvent, now: Date): string[] {
     `DESCRIPTION:${escapeIcsText(event.description)}`,
     `CATEGORIES:${escapeIcsText(event.category)}`,
     "TRANSP:TRANSPARENT",
-    "END:VEVENT",
   ];
+  if (reminderMinutes > 0) {
+    lines.push(
+      "BEGIN:VALARM",
+      "ACTION:DISPLAY",
+      `DESCRIPTION:${escapeIcsText(`Reminder: ${event.summary}`)}`,
+      `TRIGGER:${formatReminderTrigger(reminderMinutes)}`,
+      "END:VALARM",
+    );
+  }
+  lines.push("END:VEVENT");
+  return lines;
 }
 
 /** Builds a complete RFC 5545 iCalendar document with CRLF line endings and folded lines. */
-export function buildIcs(events: CalendarEvent[], now: Date, calendarName = "Daystack"): string {
+export function buildIcs(
+  events: CalendarEvent[],
+  now: Date,
+  calendarName = "Daystack",
+  reminderMinutes = 0,
+): string {
+  const reminder = normalizeReminderMinutes(reminderMinutes);
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "PRODID:-//Daystack//Daystack 1.0//EN",
     "CALSCALE:GREGORIAN",
     `X-WR-CALNAME:${escapeIcsText(calendarName)}`,
-    ...events.flatMap((event) => eventLines(event, now)),
+    ...events.flatMap((event) => eventLines(event, now, reminder)),
     "END:VCALENDAR",
   ];
   return `${lines.map(foldIcsLine).join("\r\n")}\r\n`;
 }
 
-export function buildIcsForScope(items: Item[], scope: IcsScope, now: Date): IcsExport {
+export function buildIcsForScope(
+  items: Item[],
+  scope: IcsScope,
+  now: Date,
+  reminderMinutes = 0,
+): IcsExport {
+  const reminder = normalizeReminderMinutes(reminderMinutes);
   const events = collectCalendarEvents(items, scope, now);
   let filename: string;
   let calendarName: string;
@@ -238,7 +306,7 @@ export function buildIcsForScope(items: Item[], scope: IcsScope, now: Date): Ics
   return {
     filename,
     calendarName,
-    content: buildIcs(events, now, calendarName),
+    content: buildIcs(events, now, calendarName, reminder),
     eventCount: events.length,
     events,
   };

@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { CategoryIcon } from "@/components/category-icon";
 import { BackupControls } from "@/components/backup-controls";
 import { CalendarExportButton } from "@/components/calendar-export-button";
+import { CalendarReminderCard } from "@/components/calendar-settings";
 import { ConnectorHelpers } from "@/components/connector-helpers";
 import { useApp } from "@/components/app-provider";
 import { useCompletion } from "@/components/use-completion";
@@ -435,6 +436,7 @@ export function WeekView() {
             </span>
           </div>
 
+          <CalendarReminderCard />
           <ConnectorHelpers now={now} items={items} />
           <BackupControls />
         </aside>
@@ -471,15 +473,28 @@ function AgendaRow({ item, now, onDone }: { item: Item; now: Date; onDone: () =>
           ) : null}
         </div>
       </div>
-      <button
-        type="button"
-        onClick={onDone}
-        aria-label={`Mark ${item.title} as done`}
-        title="Mark done"
-        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-accent/25 bg-accent/[0.08] text-accent transition hover:border-accent/45 hover:bg-accent/[0.14] active:scale-90"
-      >
-        <Check className="h-4 w-4" strokeWidth={2.4} />
-      </button>
+      <div className="flex shrink-0 items-center gap-2">
+        <CalendarExportButton
+          items={[]}
+          scope={{ kind: "card", item }}
+          now={now}
+          iconOnly
+          ariaLabel={`Download calendar file for ${item.title}`}
+          title="Download .ics for this card"
+          variant="ghost"
+          size="sm"
+          className="h-11 w-11 px-0"
+        />
+        <button
+          type="button"
+          onClick={onDone}
+          aria-label={`Mark ${item.title} as done`}
+          title="Mark done"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-accent/25 bg-accent/[0.08] text-accent transition hover:border-accent/45 hover:bg-accent/[0.14] active:scale-90"
+        >
+          <Check className="h-4 w-4" strokeWidth={2.4} />
+        </button>
+      </div>
     </div>
   );
 }

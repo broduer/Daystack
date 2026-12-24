@@ -1,13 +1,25 @@
 import { describe, expect, it } from "vitest";
 import {
+  REMINDER_LABELS,
+  REMINDER_OFFSETS,
   buildIcs,
   buildIcsForScope,
   calendarEventsForItem,
   collectCalendarEvents,
   escapeIcsText,
   foldIcsLine,
+  formatReminderTrigger,
+  isReminderOffset,
+  normalizeReminderMinutes,
   slugifyIcsName,
 } from "../lib/ics";
+import {
+  CALENDAR_STORAGE_KEY,
+  defaultCalendarSettings,
+  parseCalendarSettings,
+  serializeCalendarSettings,
+} from "../lib/ics-settings";
+import { agendaForDay } from "../lib/week";
 import { addDays, endOfDay } from "../lib/dates";
 import type { Item } from "../lib/types";
 
@@ -435,5 +447,166 @@ describe("ICS week scope", () => {
     expect(first).toBe(second);
     expect(first).toContain(`DTSTAMP:${dtstamp(now)}`);
     expect(first).toContain("X-WR-CALNAME:Daystack test");
+  });
+});
+
+describe("ICS everywhere and reminders", () => {
+  it("exports a Vault bill card with amount, repeat cycle, and due date", () => {
+    const bill = makeItem({
+      id: "electric-bill-vault",
+      title: "Electric bill",
+      category: "Money",
+      nextAction: "Pay electric bill before the due date.",
+      amount: 142,
+      effortMins: 4,
+      repeatCycle: "monthly",
+      dueAt: onDay(2),
+      locationHint: "City Power, online",
+    });
+    const file = buildIcsForScope([], { kind: "card", item: bill }, now);
+    expect(file.filename).toBe("daystack-card-electric-bill.ics");
+    expect(file.eventCount).toBe(1);
+    const lines = linesOf(file.content);
+    expect(lines).toContain("UID:daystack-electric-bill-vault-due@daystack.local");
+    expect(lines).toContain("DTSTART;VALUE=DATE:20260617");
+    expect(lines).toContain("DTEND;VALUE=DATE:20260618");
+    expect(lines).toContain("SUMMARY:Due: Electric bill");
+    expect(lines).toContain("CATEGORIES:Money");
+    expect(lines).toContain(
+      "DESCRIPTION:Next step: Pay electric bill before the due date.\\nCategory: Money\\nEffort: 4 min\\nAmount: $142\\nWhere: City Power\\, online\\nDaystack due date",
+    );
+    expect(file.content).not.toContain("BEGIN:VALARM");
+  });
+
+  it("adds a display alarm at the chosen offset before due and expiry events", () => {
+    const item = makeItem({
+      id: "lease-remind",
+      title: "Lease renewal",
+      dueAt: onDay(3),
+      expiresAt: onDay(15),
+    });
+    const dayBefore = buildIcsForScope([], { kind: "card", item }, now, 1440);
+    expect(dayBefore.eventCount).toBe(2);
+    expect((dayBefore.content.match(/BEGIN:VALARM\r\n/g) ?? []).length).toBe(2);
+    const lines = linesOf(dayBefore.content);
+    expect(lines.filter((line) => line === "ACTION:DISPLAY").length).toBe(2);
+    expect(lines.filter((line) => line === "TRIGGER:-P1D").length).toBe(2);
+    expect(lines).toContain("DESCRIPTION:Reminder: Due: Lease renewal");
+    expect(lines).toContain("DESCRIPTION:Reminder: Expires: Lease renewal");
+    expect(dayBefore.content.indexOf("BEGIN:VALARM")).toBeGreaterThan(dayBefore.content.indexOf("BEGIN:VEVENT"));
+    expect(dayBefore.content.indexOf("END:VALARM")).toBeLessThan(dayBefore.content.indexOf("END:VEVENT"));
+
+    expect(linesOf(buildIcsForScope([], { kind: "card", item }, now, 60).content)).toContain("TRIGGER:-PT1H");
+    expect(linesOf(buildIcsForScope([], { kind: "card", item }, now, 4320).content)).toContain("TRIGGER:-P3D");
+    expect(linesOf(buildIcsForScope([], { kind: "card", item }, now, 10080).content)).toContain("TRIGGER:-P1W");
+    expect(buildIcsForScope([], { kind: "card", item }, now, 0).content).not.toContain("BEGIN:VALARM");
+    expect(buildIcsForScope([], { kind: "card", item }, now, 999).content).not.toContain("BEGIN:VALARM");
+  });
+
+  it("formats reminder triggers and restores calendar settings safely", () => {
+    expect(REMINDER_OFFSETS).toEqual([0, 60, 1440, 4320, 10080]);
+    expect(REMINDER_LABELS[1440]).toBe("1 day before");
+    expect(formatReminderTrigger(60)).toBe("-PT1H");
+    expect(formatReminderTrigger(1440)).toBe("-P1D");
+    expect(formatReminderTrigger(4320)).toBe("-P3D");
+    expect(formatReminderTrigger(10080)).toBe("-P1W");
+    expect(formatReminderTrigger(90)).toBe("-PT90M");
+    expect(normalizeReminderMinutes(1440)).toBe(1440);
+    expect(normalizeReminderMinutes("60")).toBe(60);
+    expect(normalizeReminderMinutes(120, 1440)).toBe(1440);
+    expect(normalizeReminderMinutes("nope")).toBe(0);
+    expect(isReminderOffset(4320)).toBe(true);
+    expect(isReminderOffset(120)).toBe(false);
+
+    expect(CALENDAR_STORAGE_KEY).toBe("daystack:ics:v1");
+    const raw = serializeCalendarSettings({ version: 1, reminderMinutes: 4320 });
+    expect(parseCalendarSettings(raw)).toEqual({ version: 1, reminderMinutes: 4320 });
+    expect(parseCalendarSettings(JSON.stringify({ version: 1, reminderMinutes: 999 }))).toEqual({
+      version: 1,
+      reminderMinutes: 0,
+    });
+    expect(parseCalendarSettings("broken")).toEqual(defaultCalendarSettings());
+    expect(parseCalendarSettings(null)).toEqual({ version: 1, reminderMinutes: 0 });
+  });
+});
+
+describe("ICS day scope overdue parity with Week agenda", () => {
+  function overdueItems(): Item[] {
+    return [
+      makeItem({
+        id: "overdue-rent",
+        title: "Rent receipt",
+        category: "Money",
+        dueAt: onDay(-2),
+      }),
+      makeItem({
+        id: "overdue-and-future-expiry",
+        title: "Car insurance",
+        category: "Money",
+        dueAt: onDay(-3),
+        expiresAt: onDay(4),
+      }),
+      makeItem({
+        id: "due-today",
+        title: "Water plants",
+        category: "Home",
+        dueAt: onDay(0),
+      }),
+      makeItem({
+        id: "future-only",
+        title: "Furnace filter",
+        category: "Home",
+        dueAt: onDay(2),
+      }),
+      makeItem({
+        id: "done-overdue",
+        title: "Old done card",
+        category: "Home",
+        status: "done",
+        completedAt: now.toISOString(),
+        dueAt: onDay(-2),
+      }),
+      makeItem({
+        id: "snoozed-overdue",
+        title: "Snoozed overdue card",
+        category: "Home",
+        status: "snoozed",
+        snoozedUntil: addDays(now, 1).toISOString(),
+        dueAt: onDay(-2),
+      }),
+    ];
+  }
+
+  it("includes overdue cards in today's day export to match the Week agenda", () => {
+    const items = overdueItems();
+    const agenda = agendaForDay(items, now, now);
+    expect(agenda.map((item) => item.id).sort()).toEqual(["due-today", "overdue-and-future-expiry", "overdue-rent"]);
+
+    const todayExport = buildIcsForScope(items, { kind: "day", date: now }, now);
+    const exportedIds = [...new Set(todayExport.events.map((event) => event.itemId))].sort();
+    expect(exportedIds).toEqual(agenda.map((item) => item.id).sort());
+    expect(todayExport.eventCount).toBe(3);
+    expect(todayExport.content).toContain("SUMMARY:Due: Rent receipt");
+    expect(todayExport.content).toContain("DTSTART;VALUE=DATE:20260613");
+    expect(todayExport.content).toContain("SUMMARY:Due: Car insurance");
+    expect(todayExport.content).not.toContain("Expires: Car insurance");
+    expect(todayExport.content).toContain("SUMMARY:Due: Water plants");
+    expect(todayExport.content).not.toContain("Furnace filter");
+    expect(todayExport.content).not.toContain("Old done card");
+    expect(todayExport.content).not.toContain("Snoozed overdue card");
+
+    // Other days keep the exact-date rule and do not pull in overdue cards.
+    const yesterdayExport = buildIcsForScope(items, { kind: "day", date: addDays(now, -1) }, now);
+    expect(yesterdayExport.eventCount).toBe(0);
+    expect(yesterdayExport.content).not.toContain("BEGIN:VEVENT");
+    const wednesdayExport = buildIcsForScope(items, { kind: "day", date: addDays(now, 2) }, now);
+    expect(wednesdayExport.events.map((event) => event.title)).toEqual(["Furnace filter"]);
+  });
+
+  it("carries the reminder offset into today's overdue export", () => {
+    const items = [makeItem({ id: "overdue-remind", title: "Late bill", category: "Money", dueAt: onDay(-1) })];
+    const file = buildIcsForScope(items, { kind: "day", date: now }, now, 1440);
+    expect(file.eventCount).toBe(1);
+    expect(linesOf(file.content)).toContain("TRIGGER:-P1D");
   });
 });

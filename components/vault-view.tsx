@@ -17,6 +17,7 @@ import {
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { CalendarExportButton } from "@/components/calendar-export-button";
 import { Modal } from "@/components/ui/modal";
 import { FieldLabel, Input, Select } from "@/components/ui/input";
 import { useApp } from "@/components/app-provider";
@@ -387,16 +388,29 @@ function VaultCard({
           <p className="font-display text-[1.7rem] font-semibold leading-none tracking-[-0.02em] text-ink sm:text-[1.9rem]">
             {item.amount !== null ? formatMoney(item.amount) : <span className="text-base font-sans font-semibold text-faint">No amount</span>}
           </p>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={handleClick}
-            disabled={leaving}
-            className="h-11 shrink-0 border-accent/25 bg-accent/[0.08] px-3.5 text-[13px] text-accent hover:border-accent/40 hover:bg-accent/[0.14] sm:w-full"
-          >
-            <Check className="h-4 w-4" strokeWidth={2.4} />
-            {renewal ? "Mark renewed" : "Mark paid"}
-          </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            <CalendarExportButton
+              items={[]}
+              scope={{ kind: "card", item }}
+              now={now}
+              iconOnly
+              ariaLabel={`Download calendar file for ${item.title}`}
+              title="Download .ics for this bill"
+              variant="ghost"
+              size="sm"
+              className="h-11 w-11 shrink-0 px-0"
+            />
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleClick}
+              disabled={leaving}
+              className="h-11 shrink-0 border-accent/25 bg-accent/[0.08] px-3.5 text-[13px] text-accent hover:border-accent/40 hover:bg-accent/[0.14]"
+            >
+              <Check className="h-4 w-4" strokeWidth={2.4} />
+              {renewal ? "Mark renewed" : "Mark paid"}
+            </Button>
+          </div>
         </div>
       </div>
     </article>
