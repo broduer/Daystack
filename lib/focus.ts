@@ -74,6 +74,8 @@ export interface FocusSession {
   endsAt: number | null;
   /** When this session started, used as a stable key for completion alerts and saved state. */
   startedAt: number;
+  /** Wall-clock time when the session finished, set when the timer reaches zero. */
+  completedAt?: number | null;
 }
 
 export interface CreateFocusSessionOptions {
@@ -116,7 +118,7 @@ export function syncFocusSession(session: FocusSession, nowMs: number): FocusSes
   if (session.status !== "running" || session.endsAt === null) return session;
   const remainingMs = session.endsAt - nowMs;
   if (remainingMs <= 0) {
-    return { ...session, secondsLeft: 0, status: "complete", endsAt: null };
+    return { ...session, secondsLeft: 0, status: "complete", endsAt: null, completedAt: session.endsAt ?? nowMs };
   }
   const secondsLeft = Math.ceil(remainingMs / 1000);
   if (secondsLeft === session.secondsLeft) return session;
@@ -134,6 +136,7 @@ export function focusTick(session: FocusSession, elapsedSec = 1): FocusSession {
     secondsLeft,
     status: secondsLeft === 0 ? "complete" : "running",
     endsAt: secondsLeft === 0 || session.endsAt === null ? null : session.endsAt,
+    completedAt: secondsLeft === 0 ? (session.completedAt ?? session.endsAt ?? null) : session.completedAt,
   };
 }
 

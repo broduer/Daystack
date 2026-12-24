@@ -30,6 +30,7 @@ const focusSessionSchema = z.object({
   status: z.enum(["running", "paused", "complete"]),
   endsAt: z.number().finite().nullable(),
   startedAt: z.number().finite(),
+  completedAt: z.number().finite().nullable().optional(),
 });
 
 const focusStateSchema = z.object({

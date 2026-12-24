@@ -23,6 +23,14 @@ import {
   serializeFocusState,
   type FocusState,
 } from "@/lib/focus-state";
+import {
+  FOCUS_LOG_STORAGE_KEY,
+  appendFocusLogEntry,
+  focusLogEntryForSession,
+  parseFocusLog,
+  serializeFocusLog,
+  type FocusLogEntry,
+} from "@/lib/focus-log";
 
 interface FocusContextValue {
   hydrated: boolean;
@@ -31,6 +39,8 @@ interface FocusContextValue {
   active: boolean;
   session: FocusSession | null;
   cleared: boolean;
+  /** Finished focus sessions, newest first. */
+  history: FocusLogEntry[];
   setMinutes: (minutes: number) => void;
   startFocus: (itemId: string, minutes?: number) => void;
   pauseOrResume: () => void;
@@ -52,6 +62,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
   const { items, hydrated: appHydrated } = useApp();
   const { toast } = useToast();
   const [state, setState] = React.useState<FocusState>(defaultFocusState);
+  const [history, setHistory] = React.useState<FocusLogEntry[]>([]);
   const [hydrated, setHydrated] = React.useState(false);
   const stateRef = React.useRef<FocusState>(state);
 
@@ -70,6 +81,13 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     }
     stateRef.current = loaded;
     setState(loaded);
+    let loadedHistory: FocusLogEntry[] = [];
+    try {
+      loadedHistory = parseFocusLog(window.localStorage.getItem(FOCUS_LOG_STORAGE_KEY));
+    } catch {
+      loadedHistory = [];
+    }
+    setHistory(loadedHistory);
     setHydrated(true);
   }, []);
 
@@ -83,9 +101,23 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     }
   }, [state, hydrated]);
 
+  // Persist the focus history after hydration so finished sessions survive reloads.
+  React.useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(FOCUS_LOG_STORAGE_KEY, serializeFocusLog(history));
+    } catch (error) {
+      console.warn("[daystack] Could not save focus history.", error);
+    }
+  }, [history, hydrated]);
+
   // Keep multiple tabs in sync.
   React.useEffect(() => {
     const onStorage = (event: StorageEvent) => {
+      if (event.key === FOCUS_LOG_STORAGE_KEY) {
+        setHistory(parseFocusLog(event.newValue));
+        return;
+      }
       if (event.key !== FOCUS_STORAGE_KEY) return;
       const parsed = parseFocusState(event.newValue, Date.now());
       stateRef.current = parsed;
@@ -125,6 +157,10 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     const current = stateRef.current;
     if (current.notifiedSessionKey === sessionKey) return;
     const focusItem = items.find((item) => item.id === current.session?.itemId) ?? null;
+    if (current.session) {
+      const entry = focusLogEntryForSession(current.session, focusItem?.title ?? null);
+      setHistory((previous) => appendFocusLogEntry(previous, entry));
+    }
     const permission = getFocusNotificationPermission();
     const body = focusItem
       ? `Finish ${focusItem.title} or snooze it for tomorrow.`
@@ -331,6 +367,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
       active: state.active,
       session: state.session,
       cleared: state.cleared,
+      history,
       setMinutes,
       startFocus,
       pauseOrResume,
@@ -346,6 +383,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
       state.active,
       state.session,
       state.cleared,
+      history,
       setMinutes,
       startFocus,
       pauseOrResume,

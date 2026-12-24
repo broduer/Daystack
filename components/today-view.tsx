@@ -11,6 +11,7 @@ import {
   Plus,
   RotateCw,
   Sparkles,
+  TimerReset,
   Utensils,
   Wallet,
 } from "lucide-react";
@@ -21,10 +22,12 @@ import { FocusPlanner } from "@/components/focus-planner";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { useApp } from "@/components/app-provider";
+import { useFocus } from "@/components/focus-provider";
 import { useNow } from "@/components/hooks";
 import { buildStack, isItemActive, type ScoredItem, type StackBucket } from "@/lib/stack";
 import { buildVault } from "@/lib/vault";
 import { foodSavedThisWeek, loopsClosedThisWeek } from "@/lib/week";
+import { focusMinutesOnDay } from "@/lib/focus-log";
 import { formatLongDate, formatMoney, formatShortDate, parseIso } from "@/lib/dates";
 import type { Item } from "@/lib/types";
 
@@ -36,6 +39,7 @@ const SECTION_COPY: Record<StackBucket, { title: string; hint: string }> = {
 
 export function TodayView() {
   const { items, hydrated, loadDemo, wakeItem } = useApp();
+  const { history } = useFocus();
   const { toast } = useToast();
   const router = useRouter();
   const now = useNow();
@@ -43,6 +47,7 @@ export function TodayView() {
   const vault = React.useMemo(() => buildVault(items, now), [items, now]);
   const loops = React.useMemo(() => loopsClosedThisWeek(items, now), [items, now]);
   const saved = React.useMemo(() => foodSavedThisWeek(items, now), [items, now]);
+  const focusToday = React.useMemo(() => focusMinutesOnDay(history, now), [history, now]);
 
   const snoozed = React.useMemo(
     () =>
@@ -88,7 +93,7 @@ export function TodayView() {
         <EmptyToday onDemo={handleDemo} />
       ) : (
         <>
-          <div className="mt-7 grid grid-cols-3 gap-2 sm:max-w-xl sm:gap-3">
+          <div className="mt-7 grid grid-cols-2 gap-2 sm:max-w-2xl sm:grid-cols-4 sm:gap-3">
             <StatTile
               href="/week"
               icon={<CheckCircle2 className="h-4 w-4" />}
@@ -107,6 +112,12 @@ export function TodayView() {
               icon={<Wallet className="h-4 w-4" />}
               value={formatMoney(vault.dueThisMonth)}
               label="due this month"
+            />
+            <StatTile
+              href="/week"
+              icon={<TimerReset className="h-4 w-4" />}
+              value={`${focusToday} min`}
+              label="focus today"
             />
           </div>
 

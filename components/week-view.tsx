@@ -11,6 +11,7 @@ import {
   MapPin,
   Plus,
   Sparkles,
+  TimerReset,
   Utensils,
 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
@@ -22,6 +23,7 @@ import { CalendarExportButton } from "@/components/calendar-export-button";
 import { CalendarReminderCard } from "@/components/calendar-settings";
 import { ConnectorHelpers } from "@/components/connector-helpers";
 import { useApp } from "@/components/app-provider";
+import { useFocus } from "@/components/focus-provider";
 import { useCompletion } from "@/components/use-completion";
 import { useToast } from "@/components/ui/toast";
 import { useNow } from "@/components/hooks";
@@ -41,11 +43,13 @@ import {
   formatMoney,
   formatMonthYear,
   formatShortDate,
+  parseIso,
   startOfWeek,
   toDateInputValue,
   weekKey,
 } from "@/lib/dates";
 import type { Item } from "@/lib/types";
+import { focusMinutesThisWeek, recentFocusSessions } from "@/lib/focus-log";
 import { cn } from "@/lib/utils";
 
 const TONE_MAP = { danger: "danger", warn: "warn", accent: "accent", neutral: "neutral" } as const;
@@ -63,6 +67,7 @@ function weekRangeLabel(days: WeekDay[]): string {
 export function WeekView() {
   const router = useRouter();
   const { items, reset, hydrated, toggleResetStep, loadDemo } = useApp();
+  const { history: focusHistory } = useFocus();
   const complete = useCompletion();
   const { toast } = useToast();
   const now = useNow();
@@ -86,6 +91,8 @@ export function WeekView() {
   );
   const loops = React.useMemo(() => loopsClosedThisWeek(items, now), [items, now]);
   const saved = React.useMemo(() => foodSavedThisWeek(items, now), [items, now]);
+  const focusMinutesWeek = React.useMemo(() => focusMinutesThisWeek(focusHistory, now), [focusHistory, now]);
+  const recentFocus = React.useMemo(() => recentFocusSessions(focusHistory, 10), [focusHistory]);
 
   const doneSteps = reset.weekKey === currentWeekKey ? reset.done : [];
   const doneCount = SUNDAY_RESET_STEPS.filter((step) => doneSteps.includes(step.id)).length;
@@ -344,6 +351,58 @@ export function WeekView() {
               <p className="mt-2 text-xs font-semibold leading-snug text-muted">Estimated food saved from waste</p>
             </div>
           </div>
+
+          <section
+            aria-labelledby="focus-history-title"
+            className="rounded-[2rem] border border-line bg-surface/80 p-4 shadow-card sm:p-5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-faint">Focus this week</p>
+                <h2
+                  id="focus-history-title"
+                  className="mt-2 font-display text-[2rem] font-semibold leading-none tracking-[-0.03em] text-accent"
+                >
+                  {formatMinutes(focusMinutesWeek)}
+                </h2>
+                <p className="mt-2 text-xs leading-relaxed text-muted">
+                  {recentFocus.length === 0
+                    ? "Finish a focus timer on Today and it shows up here."
+                    : "Your last ten finished focus sessions."}
+                </p>
+              </div>
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent/12 text-accent">
+                <TimerReset className="h-4 w-4" strokeWidth={2} />
+              </span>
+            </div>
+            {recentFocus.length === 0 ? (
+              <p className="mt-3 rounded-2xl border border-dashed border-line-strong bg-canvas/35 px-3.5 py-3 text-xs leading-relaxed text-faint">
+                No focus sessions yet this week. Pick a window on Today to start one.
+              </p>
+            ) : (
+              <ul className="mt-3 space-y-1" aria-label="Recent focus sessions">
+                {recentFocus.map((entry) => {
+                  const finished = parseIso(entry.finishedAt);
+                  return (
+                    <li
+                      key={entry.id}
+                      className="flex items-center gap-3 border-b border-line/60 py-2 last:border-b-0"
+                    >
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent/10 text-accent">
+                        <TimerReset className="h-3.5 w-3.5" strokeWidth={2.2} />
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink/90">
+                        {entry.itemTitle}
+                      </span>
+                      <span className="shrink-0 text-[11px] text-faint">
+                        {entry.minutes} min{finished ? ` · ${formatShortDate(finished)}` : ""}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
 
           <section
             aria-labelledby="reset-title"

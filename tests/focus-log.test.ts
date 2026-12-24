@@ -1,0 +1,144 @@
+import { describe, expect, it } from "vitest";
+import {
+  FOCUS_LOG_STORAGE_KEY,
+  MAX_FOCUS_LOG_ENTRIES,
+  appendFocusLogEntry,
+  focusLogEntryForSession,
+  focusMinutesOnDay,
+  focusMinutesThisWeek,
+  parseFocusLog,
+  recentFocusSessions,
+  serializeFocusLog,
+  type FocusLogEntry,
+} from "../lib/focus-log";
+
+// Wednesday, June 17, 2026. The week runs Mon Jun 15 to Sun Jun 21.
+const now = new Date(2026, 5, 17, 10, 0, 0);
+
+function at(day: number, hours: number, minutes = 0): string {
+  return new Date(2026, 5, day, hours, minutes).toISOString();
+}
+
+function entry(overrides: Partial<FocusLogEntry> & Pick<FocusLogEntry, "id" | "finishedAt">): FocusLogEntry {
+  return {
+    itemId: "item",
+    itemTitle: "Card",
+    minutes: 15,
+    ...overrides,
+  };
+}
+
+describe("focus history log", () => {
+  it("logs a finished session against its card with a stable id", () => {
+    const startedAt = new Date(2026, 5, 17, 9, 0, 0).getTime();
+    const completedAt = new Date(2026, 5, 17, 9, 25, 0).getTime();
+    const log = focusLogEntryForSession(
+      {
+        itemId: "electric",
+        durationSec: 25 * 60,
+        startedAt,
+        endsAt: null,
+        completedAt,
+      },
+      "Electric bill",
+    );
+    expect(log).toEqual({
+      id: `electric:${startedAt}`,
+      itemId: "electric",
+      itemTitle: "Electric bill",
+      minutes: 25,
+      finishedAt: new Date(completedAt).toISOString(),
+    });
+
+    // A session that ran out while the app was closed logs at its real deadline.
+    const expired = focusLogEntryForSession(
+      { itemId: "milk", durationSec: 5 * 60, startedAt, endsAt: startedAt + 5 * 60_000, completedAt: null },
+      null,
+    );
+    expect(expired.minutes).toBe(5);
+    expect(expired.itemTitle).toBe("Removed card");
+    expect(expired.finishedAt).toBe(new Date(startedAt + 5 * 60_000).toISOString());
+  });
+
+  it("appends a session once, keeps newest first, and caps the log", () => {
+    const first = entry({ id: "a:1", itemId: "a", finishedAt: at(17, 9) });
+    const second = entry({ id: "b:2", itemId: "b", finishedAt: at(17, 10) });
+    let log = appendFocusLogEntry([], first);
+    expect(log.map((item) => item.id)).toEqual(["a:1"]);
+    log = appendFocusLogEntry(log, second);
+    expect(log.map((item) => item.id)).toEqual(["b:2", "a:1"]);
+    // Logging the same finished session again does not duplicate it.
+    log = appendFocusLogEntry(log, first);
+    expect(log.map((item) => item.id)).toEqual(["b:2", "a:1"]);
+
+    const many = Array.from({ length: MAX_FOCUS_LOG_ENTRIES + 5 }, (_, index) =>
+      entry({ id: `s:${index}`, finishedAt: new Date(now.getTime() - index * 60_000).toISOString() }),
+    );
+    expect(appendFocusLogEntry(many, entry({ id: "extra", finishedAt: now.toISOString() }))).toHaveLength(
+      MAX_FOCUS_LOG_ENTRIES,
+    );
+  });
+
+  it("round-trips the log through storage and ignores broken data", () => {
+    expect(FOCUS_LOG_STORAGE_KEY).toBe("daystack:focus-log:v1");
+    const entries = [
+      entry({ id: "a:1", itemId: "a", itemTitle: "First", minutes: 10, finishedAt: at(17, 9) }),
+      entry({ id: "b:2", itemId: "b", itemTitle: "Second", minutes: 20, finishedAt: at(16, 15) }),
+    ];
+    const raw = serializeFocusLog(entries);
+    expect(parseFocusLog(raw)).toEqual(entries);
+    expect(parseFocusLog(JSON.stringify(entries))).toEqual(entries);
+    expect(parseFocusLog(null)).toEqual([]);
+    expect(parseFocusLog("not json")).toEqual([]);
+    expect(parseFocusLog(JSON.stringify({ version: 1, entries: [{ id: "bad" }] }))).toEqual([]);
+  });
+
+  it("totals focus minutes for today only", () => {
+    const entries = [
+      entry({ id: "a", minutes: 10, finishedAt: at(17, 8) }),
+      entry({ id: "b", minutes: 25, finishedAt: at(17, 9, 30) }),
+      entry({ id: "c", minutes: 30, finishedAt: at(16, 20) }),
+      entry({ id: "d", minutes: 15, finishedAt: at(15, 11) }),
+    ];
+    expect(focusMinutesOnDay(entries, now)).toBe(35);
+    expect(focusMinutesOnDay(entries, new Date(2026, 5, 16, 12))).toBe(30);
+  });
+
+  it("totals focus minutes for the Monday to Sunday week", () => {
+    const entries = [
+      entry({ id: "last-sun", minutes: 60, finishedAt: at(14, 23) }),
+      entry({ id: "mon", minutes: 15, finishedAt: at(15, 0) }),
+      entry({ id: "wed", minutes: 30, finishedAt: at(17, 9) }),
+      entry({ id: "sun-early", minutes: 20, finishedAt: at(21, 0) }),
+      entry({ id: "next-mon", minutes: 40, finishedAt: at(22, 0) }),
+    ];
+    expect(focusMinutesThisWeek(entries, now)).toBe(65);
+    expect(focusMinutesThisWeek(entries, new Date(2026, 5, 21, 12))).toBe(65);
+    expect(focusMinutesThisWeek(entries, new Date(2026, 5, 22, 12))).toBe(40);
+  });
+
+  it("returns zero for an empty week and an empty history", () => {
+    expect(focusMinutesThisWeek([], now)).toBe(0);
+    expect(focusMinutesOnDay([], now)).toBe(0);
+    expect(recentFocusSessions([], 10)).toEqual([]);
+    const otherWeek = [entry({ id: "old", minutes: 30, finishedAt: at(10, 9) })];
+    expect(focusMinutesThisWeek(otherWeek, now)).toBe(0);
+    expect(focusMinutesOnDay(otherWeek, now)).toBe(0);
+  });
+
+  it("lists the last ten sessions, newest first", () => {
+    const entries = Array.from({ length: 14 }, (_, index) =>
+      entry({
+        id: `s:${index}`,
+        itemId: `item-${index}`,
+        itemTitle: `Card ${index}`,
+        finishedAt: new Date(now.getTime() - index * 3_600_000).toISOString(),
+      }),
+    );
+    const recent = recentFocusSessions(entries, 10);
+    expect(recent).toHaveLength(10);
+    expect(recent[0].itemTitle).toBe("Card 0");
+    expect(recent[9].itemTitle).toBe("Card 9");
+    expect(recentFocusSessions(entries)).toHaveLength(10);
+  });
+});
