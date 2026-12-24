@@ -1,12 +1,15 @@
 import {
+  addDays,
   dueLabel,
   endOfDay,
   endOfWeek,
   expiryLabel,
   fromDateInputValue,
+  nextWeekday,
   parseIso,
   startOfDay,
   startOfWeek,
+  toDateInputValue,
 } from "./dates";
 import { isItemActive, isOverdue } from "./stack";
 import type { Item } from "./types";
@@ -100,6 +103,27 @@ export function dueThisWeekLabel(item: Item, now: Date): string {
   if (dueInWeek) return dueLabel(due!, now);
   if (expiresInWeek) return expiryLabel(expires!, now);
   return "";
+}
+
+export const REVIEW_DATE_SHORTCUTS = [
+  { id: "tomorrow", label: "Tomorrow" },
+  { id: "next-monday", label: "Next Monday" },
+  { id: "in-a-week", label: "In a week" },
+] as const;
+
+export type ReviewDateShortcut = (typeof REVIEW_DATE_SHORTCUTS)[number]["id"];
+
+/** Local date for a Week review shortcut: tomorrow, the next Monday, or one week from today. */
+export function reviewShortcutDate(shortcut: ReviewDateShortcut, now: Date): Date {
+  const today = startOfDay(now);
+  if (shortcut === "tomorrow") return addDays(today, 1);
+  if (shortcut === "next-monday") return nextWeekday(today, 1, false);
+  return addDays(today, 7);
+}
+
+/** The yyyy-mm-dd date key for a Week review shortcut. */
+export function reviewShortcutDateKey(shortcut: ReviewDateShortcut, now: Date): string {
+  return toDateInputValue(reviewShortcutDate(shortcut, now));
 }
 
 /** Returns an inline error for a reschedule date, or null when it is valid. */

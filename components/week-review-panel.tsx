@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Check } from "lucide-react";
 import { useApp } from "@/components/app-provider";
+import { ReviewMoveLog } from "@/components/review-move-log";
 import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
@@ -17,15 +18,24 @@ import {
 } from "@/lib/dates";
 import type { Item } from "@/lib/types";
 import {
+  REVIEW_DATE_SHORTCUTS,
   buildWeekReview,
   dueThisWeekLabel,
   overdueReason,
   rescheduleDateError,
+  reviewShortcutDateKey,
+  type ReviewDateShortcut,
   type ReviewDateSnapshot,
 } from "@/lib/week-review";
 
+function shortcutAriaLabel(title: string, shortcut: ReviewDateShortcut): string {
+  if (shortcut === "tomorrow") return `Move ${title} to tomorrow`;
+  if (shortcut === "next-monday") return `Move ${title} to next Monday`;
+  return `Move ${title} in a week`;
+}
+
 export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
-  const { moveReviewToToday, rescheduleReview, undoReviewMoves } = useApp();
+  const { moveReviewToToday, rescheduleReview, undoReviewMoves, reviewLog, clearReviewLog } = useApp();
   const { toast } = useToast();
   const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
   const [bulkError, setBulkError] = React.useState<string | null>(null);
@@ -131,6 +141,22 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
     }
     dropSelected([item.id]);
     showMoveToast(moved, "today");
+  };
+
+  const handleMoveShortcut = (item: Item, shortcut: ReviewDateShortcut) => {
+    const dateKey = reviewShortcutDateKey(shortcut, now);
+    const moved = rescheduleReview([item.id], dateKey);
+    const target = fromDateInputValue(dateKey);
+    if (!moved || moved.length === 0 || !target) {
+      toast({
+        title: "Could not move this card",
+        description: "It may have changed. Refresh the page and try again.",
+        tone: "danger",
+      });
+      return;
+    }
+    dropSelected([item.id]);
+    showMoveToast(moved, target);
   };
 
   const handleBulkToday = () => {
@@ -319,6 +345,19 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
                               >
                                 Move to today
                               </Button>
+                              {REVIEW_DATE_SHORTCUTS.map((shortcut) => (
+                                <Button
+                                  key={shortcut.id}
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => handleMoveShortcut(item, shortcut.id)}
+                                  aria-label={shortcutAriaLabel(item.title, shortcut.id)}
+                                  className="h-11 px-3 text-xs"
+                                >
+                                  {shortcut.label}
+                                </Button>
+                              ))}
                               <Button
                                 type="button"
                                 variant="ghost"
@@ -369,6 +408,8 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
               </ul>
             )}
           </div>
+
+          <ReviewMoveLog entries={reviewLog} onClear={clearReviewLog} />
 
           <div aria-labelledby="review-done-heading">
             <div className="flex items-center justify-between gap-2">
