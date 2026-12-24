@@ -127,3 +127,56 @@ export function recentFocusSessions(entries: FocusLogEntry[], limit = 10): Focus
 export function clearFocusHistory(entries: FocusLogEntry[], confirmed: boolean): FocusLogEntry[] {
   return confirmed ? [] : entries;
 }
+
+export interface FocusStreaks {
+  /** Consecutive local days with a session, ending today or yesterday. */
+  current: number;
+  /** Longest run of consecutive local days with a session in the whole log. */
+  longest: number;
+}
+
+const DAY_MS = 86_400_000;
+
+function localDayNumber(date: Date): number {
+  return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS);
+}
+
+/**
+ * Streaks count local calendar days with at least one finished focus session.
+ * The current streak counts back from today, or from yesterday when today has no
+ * session yet, so a streak stays alive until the end of the next day.
+ */
+export function focusStreaks(entries: FocusLogEntry[], now: Date): FocusStreaks {
+  const days = new Set<number>();
+  for (const entry of entries) {
+    const finished = parseIso(entry.finishedAt);
+    if (finished) days.add(localDayNumber(finished));
+  }
+  if (days.size === 0) return { current: 0, longest: 0 };
+
+  const sorted = [...days].sort((a, b) => a - b);
+  let longest = 1;
+  let run = 1;
+  for (let index = 1; index < sorted.length; index += 1) {
+    if (sorted[index] === sorted[index - 1] + 1) run += 1;
+    else run = 1;
+    if (run > longest) longest = run;
+  }
+
+  const today = localDayNumber(now);
+  let cursor: number | null = days.has(today) ? today : days.has(today - 1) ? today - 1 : null;
+  let current = 0;
+  while (cursor !== null && days.has(cursor)) {
+    current += 1;
+    cursor -= 1;
+  }
+  return { current, longest };
+}
+
+/**
+ * Restores the entries from the last clear, keeping any sessions logged after it.
+ * Current entries win on duplicate ids, and the result is sorted newest first.
+ */
+export function restoreFocusHistory(current: FocusLogEntry[], cleared: FocusLogEntry[]): FocusLogEntry[] {
+  return normalizeEntries([...current, ...cleared]);
+}

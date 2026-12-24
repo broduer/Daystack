@@ -29,6 +29,7 @@ import {
   clearFocusHistory,
   focusLogEntryForSession,
   parseFocusLog,
+  restoreFocusHistory,
   serializeFocusLog,
   type FocusLogEntry,
 } from "@/lib/focus-log";
@@ -54,6 +55,8 @@ interface FocusContextValue {
   setMinutes: (minutes: number) => void;
   setGoalMinutes: (minutes: number) => void;
   clearHistory: () => void;
+  /** Brings back the last cleared history and keeps newer sessions. Memory only. */
+  undoClearHistory: () => void;
   startFocus: (itemId: string, minutes?: number) => void;
   pauseOrResume: () => void;
   restartTimer: () => void;
@@ -78,8 +81,15 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
   const [goalMinutes, setGoalMinutesState] = React.useState(DEFAULT_FOCUS_GOAL_MINS);
   const [hydrated, setHydrated] = React.useState(false);
   const stateRef = React.useRef<FocusState>(state);
+  const historyRef = React.useRef<FocusLogEntry[]>([]);
+  const lastClearedHistoryRef = React.useRef<FocusLogEntry[]>([]);
   const itemsRef = React.useRef(items);
   itemsRef.current = items;
+
+  const replaceHistory = React.useCallback((next: FocusLogEntry[]) => {
+    historyRef.current = next;
+    setHistory(next);
+  }, []);
 
   const commit = React.useCallback((next: FocusState) => {
     stateRef.current = next;
@@ -97,9 +107,9 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
         options.early ? { ...session, completedAt: Date.now() } : session,
         itemTitle,
       );
-      setHistory((previous) => appendFocusLogEntry(previous, entry));
+      replaceHistory(appendFocusLogEntry(historyRef.current, entry));
     },
-    [],
+    [replaceHistory],
   );
 
   // Load the saved focus session and preferences once after mount.
@@ -118,7 +128,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     } catch {
       loadedHistory = [];
     }
-    setHistory(loadedHistory);
+    replaceHistory(loadedHistory);
     let loadedGoal = DEFAULT_FOCUS_GOAL_MINS;
     try {
       loadedGoal = parseFocusGoal(window.localStorage.getItem(FOCUS_GOAL_STORAGE_KEY));
@@ -127,7 +137,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     }
     setGoalMinutesState(loadedGoal);
     setHydrated(true);
-  }, []);
+  }, [replaceHistory]);
 
   // Persist on every change after hydration so navigation and reloads keep the session.
   React.useEffect(() => {
@@ -163,7 +173,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key === FOCUS_LOG_STORAGE_KEY) {
-        setHistory(parseFocusLog(event.newValue));
+        replaceHistory(parseFocusLog(event.newValue));
         return;
       }
       if (event.key === FOCUS_GOAL_STORAGE_KEY) {
@@ -177,7 +187,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, []);
+  }, [replaceHistory]);
 
   // Keep the running timer synced with the wall clock across the whole app.
   React.useEffect(() => {
@@ -283,8 +293,17 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const clearHistory = React.useCallback(() => {
-    setHistory((current) => clearFocusHistory(current, true));
-  }, []);
+    const snapshot = historyRef.current;
+    lastClearedHistoryRef.current = snapshot;
+    replaceHistory(clearFocusHistory(snapshot, true));
+  }, [replaceHistory]);
+
+  const undoClearHistory = React.useCallback(() => {
+    const cleared = lastClearedHistoryRef.current;
+    if (cleared.length === 0) return;
+    lastClearedHistoryRef.current = [];
+    replaceHistory(restoreFocusHistory(historyRef.current, cleared));
+  }, [replaceHistory]);
 
   const startFocus = React.useCallback(
     (itemId: string, overrideMinutes?: number) => {
@@ -432,6 +451,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
       setMinutes,
       setGoalMinutes,
       clearHistory,
+      undoClearHistory,
       startFocus,
       pauseOrResume,
       restartTimer,
@@ -451,6 +471,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
       setMinutes,
       setGoalMinutes,
       clearHistory,
+      undoClearHistory,
       startFocus,
       pauseOrResume,
       restartTimer,
