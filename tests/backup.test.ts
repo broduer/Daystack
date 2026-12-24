@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { BACKUP_VERSION, emptyReset, parseBackup, serializeBackup } from "../lib/storage";
+import {
+  BACKUP_VERSION,
+  emptyReset,
+  parseBackup,
+  parsePersisted,
+  serializeBackup,
+  serializePersisted,
+} from "../lib/storage";
 import {
   SAVED_SEARCHES_STORAGE_KEY,
   makeSavedSearch,
@@ -77,6 +84,16 @@ describe("backup version 2 with focus history and saved searches", () => {
     expect(parsed?.focusHistory?.[0].id).toBe("bill:1766000000001");
     expect(parsed?.focusHistory?.[1].id).toBe("milk:1766000000000");
     expect(parsed?.savedSearches).toEqual([BILLS_SEARCH]);
+  });
+
+  it("keeps a paused repeat through saved storage and backups", () => {
+    const items = createSeedItems(NOW).map((item, index) =>
+      index === 0 ? { ...item, repeatCycle: "weekly" as const, repeatPaused: true } : item,
+    );
+    const backup = parseBackup(serializeBackup({ items, reset: emptyReset(NOW) }, NOW), NOW);
+    expect(backup?.items[0].repeatPaused).toBe(true);
+    const persisted = parsePersisted(serializePersisted({ items, reset: emptyReset(NOW) }), NOW);
+    expect(persisted?.items[0].repeatPaused).toBe(true);
   });
 
   it("rejects a version 2 file with malformed new sections or duplicate cards", () => {

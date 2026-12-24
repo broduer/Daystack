@@ -13,6 +13,7 @@ import {
   MAX_EDIT_TITLE_LENGTH,
   MIN_EDIT_EFFORT_MINS,
   cardEditInputFromItem,
+  previewCardRepeat,
   validateCardEditInput,
   type CardEditErrors,
   type CardEditInput,
@@ -23,7 +24,13 @@ import {
   REPEAT_LABELS,
   type Item,
 } from "@/lib/types";
+import { formatShortDate, fromDateInputValue } from "@/lib/dates";
 import { cn } from "@/lib/utils";
+
+function repeatDateLabel(key: string): string {
+  const date = fromDateInputValue(key);
+  return date ? formatShortDate(date) : key;
+}
 
 function FieldError({ id, message }: { id: string; message?: string }) {
   if (!message) return null;
@@ -43,6 +50,7 @@ export function CardEditButton({ item, className }: { item: Item; className?: st
   const [errors, setErrors] = React.useState<CardEditErrors>({});
   const idPrefix = `card-edit-${React.useId().replace(/:/g, "")}`;
   const formId = `${idPrefix}-form`;
+  const repeatPreview = previewCardRepeat(item, input, new Date());
 
   const openSheet = () => {
     setInput(cardEditInputFromItem(item));
@@ -55,6 +63,28 @@ export function CardEditButton({ item, className }: { item: Item; className?: st
   const setField = <K extends keyof CardEditInput>(key: K, value: CardEditInput[K]) => {
     setInput((current) => ({ ...current, [key]: value }));
     setErrors((current) => ({ ...current, [key]: undefined }));
+  };
+
+  const handleRepeatChange = (value: string) => {
+    setInput((current) => ({
+      ...current,
+      repeatCycle: value,
+      repeatPaused: value === "none" ? false : current.repeatPaused,
+      skipNext: value === "none" ? false : current.skipNext,
+    }));
+    setErrors((current) => ({ ...current, repeatCycle: undefined }));
+  };
+
+  const togglePause = (paused: boolean) => {
+    setInput((current) => ({
+      ...current,
+      repeatPaused: paused,
+      skipNext: paused ? false : current.skipNext,
+    }));
+  };
+
+  const toggleSkip = () => {
+    setInput((current) => ({ ...current, skipNext: !current.skipNext }));
   };
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
@@ -259,7 +289,7 @@ export function CardEditButton({ item, className }: { item: Item; className?: st
                 <Select
                   id={`${idPrefix}-repeat`}
                   value={input.repeatCycle}
-                  onChange={(event) => setField("repeatCycle", event.target.value)}
+                  onChange={(event) => handleRepeatChange(event.target.value)}
                   className="h-11 rounded-2xl py-0 text-sm"
                   aria-invalid={Boolean(errors.repeatCycle)}
                   aria-describedby={errors.repeatCycle ? `${idPrefix}-repeat-error` : undefined}
@@ -273,6 +303,58 @@ export function CardEditButton({ item, className }: { item: Item; className?: st
                 <FieldError id={`${idPrefix}-repeat-error`} message={errors.repeatCycle} />
               </div>
             </div>
+            {input.repeatCycle !== "none" && repeatPreview ? (
+              <div className="rounded-2xl border border-line bg-canvas/35 p-3" aria-label="Repeat controls">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-faint">Repeat</p>
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-[10px] font-bold",
+                      repeatPreview.paused ? "bg-warn/15 text-warn" : "bg-accent/10 text-accent",
+                    )}
+                  >
+                    {repeatPreview.paused ? "Paused" : "Active"}
+                  </span>
+                </div>
+                <p className="mt-2 text-xs font-semibold text-ink" aria-live="polite">
+                  {repeatPreview.paused
+                    ? "Repeat paused. Completing this card will not make the next one."
+                    : repeatPreview.nextDateKey
+                      ? `Next date: ${repeatDateLabel(repeatPreview.nextDateKey)}`
+                      : "Next date: after you finish this card."}
+                </p>
+                {repeatPreview.skipDateKey ? (
+                  <p className="mt-1 text-[11px] leading-relaxed text-muted">
+                    Skip next moves due date to {repeatDateLabel(repeatPreview.skipDateKey)}.
+                  </p>
+                ) : null}
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => togglePause(!input.repeatPaused)}
+                    className="h-11 px-3.5 text-xs"
+                  >
+                    {input.repeatPaused ? "Resume repeat" : "Pause repeat"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant={input.skipNext ? "primary" : "ghost"}
+                    size="sm"
+                    disabled={Boolean(input.repeatPaused)}
+                    aria-pressed={Boolean(input.skipNext)}
+                    onClick={toggleSkip}
+                    className="h-11 px-3.5 text-xs"
+                  >
+                    Skip next
+                  </Button>
+                </div>
+                <p className="mt-2 text-[10px] leading-relaxed text-faint">
+                  Pause and skip next are saved with Save changes.
+                </p>
+              </div>
+            ) : null}
             <p className="text-[11px] leading-relaxed text-faint">
               Amount and expiry are optional. Leave the due date blank to clear it. Changing repeat moves an overdue
               due date, or fills a missing due date, with the next repeat date.

@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   applyCardEdit,
   cardEditInputFromItem,
+  previewCardRepeat,
   undoCardEdit,
   validateCardEditInput,
   type CardEditInput,
   type CardEditOutcome,
 } from "../lib/card-edit";
 import { fromDateInputValue, toDateInputValue } from "../lib/dates";
+import { nextRepeatDates, shouldSpawnRepeat } from "../lib/repeat";
 import type { Item } from "../lib/types";
 
 const NOW = new Date(2026, 11, 20, 9, 0, 0);
@@ -295,6 +297,166 @@ describe("saved card edits", () => {
     const undoneFirst = undoCardEdit(undoneSecond, first.previous);
     expect(undoneFirst).toEqual(original);
     expect(undoCardEdit(second.item, makeItem({ id: "other-card" }))).toEqual(second.item);
+  });
+
+  it("pauses and resumes a repeating card without moving its due date", () => {
+    const item = makeItem({
+      repeatCycle: "weekly",
+      dueAt: fromDateInputValue("2026-12-24")?.toISOString() ?? null,
+    });
+    expect(shouldSpawnRepeat(item)).toBe(true);
+
+    const paused = expectEdited(applyCardEdit(item, inputFor(item, { repeatPaused: true }), NOW));
+    expect(paused.item.repeatPaused).toBe(true);
+    expect(paused.item.dueAt).toBe(item.dueAt);
+    expect(paused.item.repeatCycle).toBe("weekly");
+    expect(shouldSpawnRepeat(paused.item)).toBe(false);
+    const pausedPreview = previewCardRepeat(item, inputFor(item, { repeatPaused: true }), NOW);
+    expect(pausedPreview).toMatchObject({ paused: true, nextDateKey: null, dueDateKey: "2026-12-24" });
+
+    const resumed = expectEdited(
+      applyCardEdit(paused.item, inputFor(paused.item, { repeatPaused: false }), NOW),
+    );
+    expect(resumed.item.repeatPaused).toBe(false);
+    expect(resumed.item.dueAt).toBe(item.dueAt);
+    expect(shouldSpawnRepeat(resumed.item)).toBe(true);
+    const resumedPreview = previewCardRepeat(paused.item, inputFor(paused.item, { repeatPaused: false }), NOW);
+    expect(resumedPreview).toMatchObject({ paused: false, nextDateKey: "2026-12-31" });
+
+    const cleared = expectEdited(
+      applyCardEdit(paused.item, inputFor(paused.item, { repeatCycle: "none", repeatPaused: true }), NOW),
+    );
+    expect(cleared.item.repeatCycle).toBe("none");
+    expect(cleared.item.repeatPaused).toBe(false);
+    expect(shouldSpawnRepeat(cleared.item)).toBe(false);
+    expect(previewCardRepeat(paused.item, inputFor(paused.item, { repeatCycle: "none" }), NOW)).toBeNull();
+  });
+
+  it("skips the next repeat and keeps the saved due date on the skip target", () => {
+    const item = makeItem({
+      repeatCycle: "weekly",
+      dueAt: fromDateInputValue("2026-12-24")?.toISOString() ?? null,
+      dueTime: "17:00",
+    });
+    const skipped = expectEdited(applyCardEdit(item, inputFor(item, { skipNext: true }), NOW));
+    expect(toDateInputValue(new Date(skipped.item.dueAt ?? ""))).toBe("2026-12-31");
+    expect(skipped.item.dueTime).toBe("17:00");
+    expect(skipped.item.repeatCycle).toBe("weekly");
+    expect(skipped.item.repeatPaused).toBe(false);
+
+    const preview = previewCardRepeat(item, inputFor(item, { skipNext: true }), NOW);
+    expect(preview).toMatchObject({
+      paused: false,
+      dueDateKey: "2026-12-31",
+      skipDateKey: "2026-12-31",
+      nextDateKey: "2027-01-07",
+    });
+
+    // On the due day itself, skip moves the card to the next weekly date.
+    const dueDay = new Date(2026, 11, 24, 9, 0, 0);
+    const skippedOnDueDay = expectEdited(applyCardEdit(item, inputFor(item, { skipNext: true }), dueDay));
+    expect(toDateInputValue(new Date(skippedOnDueDay.item.dueAt ?? ""))).toBe("2026-12-31");
+    const dueDayPreview = previewCardRepeat(item, inputFor(item, { skipNext: true }), dueDay);
+    expect(dueDayPreview?.skipDateKey).toBe("2026-12-31");
+    expect(dueDayPreview?.nextDateKey).toBe("2027-01-07");
+
+    // A skip on a paused card is ignored.
+    const pausedSkip = expectEdited(
+      applyCardEdit(item, inputFor(item, { repeatPaused: true, skipNext: true }), NOW),
+    );
+    expect(pausedSkip.item.dueAt).toBe(item.dueAt);
+    expect(pausedSkip.item.repeatPaused).toBe(true);
+
+    // An expiry-only repeating card skips its expiry date.
+    const expiring = makeItem({
+      dueAt: null,
+      dueTime: null,
+      expiresAt: fromDateInputValue("2026-12-26")?.toISOString() ?? null,
+      repeatCycle: "weekly",
+    });
+    const skippedExpiry = expectEdited(applyCardEdit(expiring, inputFor(expiring, { skipNext: true }), NOW));
+    expect(skippedExpiry.item.dueAt).toBeNull();
+    expect(toDateInputValue(new Date(skippedExpiry.item.expiresAt ?? ""))).toBe("2027-01-02");
+    expect(previewCardRepeat(expiring, inputFor(expiring, { skipNext: true }), NOW)?.skipDateKey).toBe(
+      "2027-01-02",
+    );
+  });
+
+  it("previews the next repeat date before saving", () => {
+    const item = makeItem({
+      repeatCycle: "weekly",
+      dueAt: fromDateInputValue("2026-12-24")?.toISOString() ?? null,
+    });
+    const normal = previewCardRepeat(item, inputFor(item), NOW);
+    expect(normal).toEqual({
+      cycle: "weekly",
+      paused: false,
+      dueDateKey: "2026-12-24",
+      expiryDateKey: null,
+      skipDateKey: null,
+      nextDateKey: "2026-12-31",
+    });
+
+    const changedCycle = previewCardRepeat(item, inputFor(item, { repeatCycle: "monthly" }), NOW);
+    expect(changedCycle?.nextDateKey).toBe("2027-01-24");
+
+    // Changing an overdue card to repeat rolls its due date before the preview.
+    const overdue = makeItem({
+      dueAt: fromDateInputValue("2026-12-15")?.toISOString() ?? null,
+      repeatCycle: "none",
+    });
+    const overduePreview = previewCardRepeat(overdue, inputFor(overdue, { repeatCycle: "weekly" }), NOW);
+    expect(overduePreview).toMatchObject({ dueDateKey: "2026-12-22", nextDateKey: "2026-12-29" });
+    const applied = expectEdited(applyCardEdit(overdue, inputFor(overdue, { repeatCycle: "weekly" }), NOW));
+    expect(toDateInputValue(new Date(applied.item.dueAt ?? ""))).toBe(overduePreview?.dueDateKey);
+
+    // An overdue expiry-only repeat previews the same date the next occurrence will save.
+    const thursdayNow = new Date(2026, 11, 24, 9, 0, 0);
+    const overdueExpiry = makeItem({
+      dueAt: null,
+      dueTime: null,
+      expiresAt: fromDateInputValue("2026-12-11")?.toISOString() ?? null,
+      repeatCycle: "weekly",
+    });
+    const expiryPreview = previewCardRepeat(overdueExpiry, inputFor(overdueExpiry), thursdayNow);
+    const spawned = nextRepeatDates(overdueExpiry, thursdayNow);
+    expect(expiryPreview?.nextDateKey).toBe("2026-12-31");
+    expect(spawned?.expiresAt).not.toBeNull();
+    expect(toDateInputValue(new Date(spawned?.expiresAt ?? ""))).toBe(expiryPreview?.nextDateKey);
+
+    const overdueSkipPreview = previewCardRepeat(
+      overdue,
+      inputFor(overdue, { repeatCycle: "weekly", skipNext: true }),
+      NOW,
+    );
+    expect(overdueSkipPreview).toMatchObject({
+      dueDateKey: "2026-12-29",
+      skipDateKey: "2026-12-29",
+      nextDateKey: "2027-01-05",
+    });
+    const appliedSkip = expectEdited(
+      applyCardEdit(overdue, inputFor(overdue, { repeatCycle: "weekly", skipNext: true }), NOW),
+    );
+    expect(toDateInputValue(new Date(appliedSkip.item.dueAt ?? ""))).toBe(overdueSkipPreview?.skipDateKey);
+  });
+
+  it("undoes pause and skip changes with the other edited fields", () => {
+    const original = makeItem({
+      repeatCycle: "weekly",
+      dueAt: fromDateInputValue("2026-12-24")?.toISOString() ?? null,
+    });
+    const paused = expectEdited(applyCardEdit(original, inputFor(original, { repeatPaused: true }), NOW));
+    const pausedUndone = undoCardEdit(paused.item, paused.previous);
+    expect(pausedUndone.repeatPaused).toBeUndefined();
+    expect(pausedUndone.dueAt).toBe(original.dueAt);
+
+    const skipped = expectEdited(applyCardEdit(original, inputFor(original, { skipNext: true }), NOW));
+    const changedLater: Item = { ...skipped.item, quantity: 3 };
+    const skippedUndone = undoCardEdit(changedLater, skipped.previous);
+    expect(skippedUndone.dueAt).toBe(original.dueAt);
+    expect(skippedUndone.title).toBe(original.title);
+    expect(skippedUndone.quantity).toBe(3);
+    expect(skippedUndone.repeatPaused).toBeUndefined();
   });
 
   it("keeps completion, snooze, and quantity changes made after an edit when undoing", () => {

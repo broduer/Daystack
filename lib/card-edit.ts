@@ -1,5 +1,5 @@
 import { fromDateInputValue, normalizeDueTime, parseIso, startOfDay, toDateInputValue } from "./dates";
-import { nextRepeatDate } from "./repeat";
+import { nextRepeatDate, nextRepeatDates } from "./repeat";
 import { isCategory, isRepeatCycle, type Category, type Item, type RepeatCycle } from "./types";
 
 export const MAX_EDIT_TITLE_LENGTH = 200;
@@ -17,6 +17,10 @@ export interface CardEditInput {
   effortMins: string;
   expiryDate: string;
   repeatCycle: string;
+  /** Draft pause state for a repeating card; saved with the edit. */
+  repeatPaused?: boolean;
+  /** Draft skip-next state; moves the due or expiry date one repeat forward when saved. */
+  skipNext?: boolean;
 }
 
 export interface CardEditErrors {
@@ -49,6 +53,98 @@ export function cardEditInputFromItem(item: Item): CardEditInput {
     effortMins: String(item.effortMins),
     expiryDate: expires ? toDateInputValue(expires) : "",
     repeatCycle: item.repeatCycle,
+    repeatPaused: Boolean(item.repeatPaused),
+    skipNext: false,
+  };
+}
+
+export interface RepeatPreview {
+  cycle: RepeatCycle;
+  paused: boolean;
+  /** Effective due and expiry date keys after applying the draft, including a skip. */
+  dueDateKey: string | null;
+  expiryDateKey: string | null;
+  /** Date the due or expiry date moves to when Skip next is on. */
+  skipDateKey: string | null;
+  /** Next repeat date after the saved schedule, or null while paused. */
+  nextDateKey: string | null;
+}
+
+interface ResolvedEditSchedule {
+  dueDate: Date | null;
+  expiry: Date | null;
+  repeatCycle: RepeatCycle;
+  paused: boolean;
+  skipDate: Date | null;
+}
+
+function resolveEditSchedule(item: Item, input: CardEditInput, now: Date): ResolvedEditSchedule {
+  const dueDateRaw = input.dueDate.trim();
+  let dueDate = dueDateRaw ? fromDateInputValue(dueDateRaw) : null;
+  const expiryRaw = input.expiryDate.trim();
+  let expiry = expiryRaw ? fromDateInputValue(expiryRaw) : null;
+  const repeatCycle = isRepeatCycle(input.repeatCycle) ? input.repeatCycle : item.repeatCycle;
+
+  if (repeatCycle !== item.repeatCycle && repeatCycle !== "none") {
+    const todayStart = startOfDay(now).getTime();
+    if (dueDate && dueDate.getTime() < todayStart) {
+      const next = nextRepeatDate(dueDate, repeatCycle, now);
+      dueDate = fromDateInputValue(toDateInputValue(next));
+    } else if (!dueDate && !expiry) {
+      const todayEnd = fromDateInputValue(toDateInputValue(now));
+      if (todayEnd) {
+        const next = nextRepeatDate(todayEnd, repeatCycle, now);
+        dueDate = fromDateInputValue(toDateInputValue(next));
+      }
+    }
+  }
+
+  const paused = repeatCycle !== "none" && input.repeatPaused === true;
+  let skipDate: Date | null = null;
+  if (repeatCycle !== "none" && !paused && input.skipNext === true) {
+    const base = dueDate ?? expiry;
+    if (base) {
+      const skipped = nextRepeatDate(base, repeatCycle, now);
+      const skippedDay = fromDateInputValue(toDateInputValue(skipped));
+      if (skippedDay) {
+        skipDate = skippedDay;
+        if (dueDate) dueDate = skippedDay;
+        else expiry = skippedDay;
+      }
+    }
+  }
+
+  return { dueDate, expiry, repeatCycle, paused, skipDate };
+}
+
+export function previewCardRepeat(
+  item: Item,
+  input: CardEditInput,
+  now: Date = new Date(),
+): RepeatPreview | null {
+  if (!isRepeatCycle(input.repeatCycle) || input.repeatCycle === "none") return null;
+  const schedule = resolveEditSchedule(item, input, now);
+  const toKey = (date: Date | null): string | null => (date ? toDateInputValue(date) : null);
+  let nextDateKey: string | null = null;
+  if (!schedule.paused) {
+    const next = nextRepeatDates(
+      {
+        dueAt: schedule.dueDate ? schedule.dueDate.toISOString() : null,
+        expiresAt: schedule.expiry ? schedule.expiry.toISOString() : null,
+        repeatCycle: schedule.repeatCycle,
+      },
+      now,
+    );
+    const nextDate = next?.dueAt ?? next?.expiresAt ?? null;
+    if (nextDate) nextDateKey = toDateInputValue(new Date(nextDate));
+  }
+  return {
+    cycle: schedule.repeatCycle,
+    paused: schedule.paused,
+    dueDateKey: toKey(schedule.dueDate),
+    expiryDateKey: toKey(schedule.expiry),
+    skipDateKey: toKey(schedule.skipDate),
+    nextDateKey,
   };
 }
 
@@ -154,28 +250,10 @@ export function applyCardEdit(item: Item, input: CardEditInput, now: Date = new 
   const errors = validateCardEditInput(input);
   if (Object.keys(errors).length > 0) return { ok: false, errors };
 
-  const dueDateRaw = input.dueDate.trim();
-  let dueDate = dueDateRaw ? fromDateInputValue(dueDateRaw) : null;
-  const expiryRaw = input.expiryDate.trim();
-  const expiry = expiryRaw ? fromDateInputValue(expiryRaw) : null;
   const amount = parseAmountInput(input.amount).amount;
   const effort = parseEffortInput(input.effortMins).effort;
-  const repeatCycle = input.repeatCycle as RepeatCycle;
-
-  if (repeatCycle !== item.repeatCycle && repeatCycle !== "none") {
-    const todayStart = startOfDay(now).getTime();
-    if (dueDate && dueDate.getTime() < todayStart) {
-      const next = nextRepeatDate(dueDate, repeatCycle, now);
-      dueDate = fromDateInputValue(toDateInputValue(next));
-    } else if (!dueDate && !expiry) {
-      const todayEnd = fromDateInputValue(toDateInputValue(now));
-      if (todayEnd) {
-        const next = nextRepeatDate(todayEnd, repeatCycle, now);
-        dueDate = fromDateInputValue(toDateInputValue(next));
-      }
-    }
-  }
-
+  const schedule = resolveEditSchedule(item, input, now);
+  const { dueDate, expiry, repeatCycle, paused: repeatPaused } = schedule;
   const dueTime = dueDate ? normalizeDueTime(input.dueTime) : null;
   const nextAction = cleanNextAction(input.nextAction);
   const updated: Item = {
@@ -189,6 +267,7 @@ export function applyCardEdit(item: Item, input: CardEditInput, now: Date = new 
     amount,
     effortMins: effort ?? item.effortMins,
     repeatCycle,
+    repeatPaused,
   };
   return { ok: true, item: updated, previous: item };
 }
@@ -211,6 +290,8 @@ export function undoCardEdit(current: Item, previous: Item): Item {
     expiresAt: previous.expiresAt,
     repeatCycle: previous.repeatCycle,
   };
+  if (previous.repeatPaused === undefined) delete restored.repeatPaused;
+  else restored.repeatPaused = previous.repeatPaused;
   if (previous.dueTime === undefined) delete restored.dueTime;
   else restored.dueTime = normalizeDueTime(previous.dueTime);
   return restored;
