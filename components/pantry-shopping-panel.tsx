@@ -8,6 +8,12 @@ import { Input } from "@/components/ui/input";
 import type { ShoppingItem } from "@/lib/pantry";
 import { quantityLabel } from "@/lib/pantry";
 import type { PantryShoppingState } from "@/components/use-pantry-shopping";
+import {
+  formatTripQuantity,
+  parseTripBoughtQuantity,
+  shoppingTripSummaryLine,
+  type ShoppingTripDraftRow,
+} from "@/lib/shopping-trip";
 import { cn } from "@/lib/utils";
 
 interface PantryShoppingPanelProps extends PantryShoppingState {
@@ -29,14 +35,17 @@ export function PantryShoppingPanel({
   handleMoveShoppingNextWeek,
   tripMode,
   tripCount,
-  tickExpiries,
+  tripRows,
+  tripTotalQuantity,
   tripHasInvalidExpiry,
+  tripHasInvalidQuantity,
   tripReady,
   tripSummary,
   startTrip,
   cancelTrip,
   toggleTripRow,
   changeTripExpiry,
+  changeTripAmount,
   completeTrip,
   undoTrip,
   onCompleteRestock,
@@ -86,9 +95,7 @@ export function PantryShoppingPanel({
             role="status"
             className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-accent/25 bg-accent/[0.07] px-3 py-2.5"
           >
-            <p className="text-xs font-semibold text-ink">
-              Shopping trip added {tripSummary.count} {tripSummary.count === 1 ? "row" : "rows"} to Pantry.
-            </p>
+            <p className="text-xs font-semibold text-ink">{shoppingTripSummaryLine(tripSummary)}</p>
             <Button
               ref={undoRef}
               type="button"
@@ -120,11 +127,15 @@ export function PantryShoppingPanel({
               </button>
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-muted">
-              Tick each bought row and pick a new expiry for it, then add every ticked row to Pantry at once.
+              Tick each bought row, edit its bought amount and pick a new expiry, then add every ticked row to
+              Pantry at once. Your draft stays here if you leave and come back.
             </p>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-semibold text-ink" aria-live="polite">
                 {tripCount} {tripCount === 1 ? "row" : "rows"} ticked
+                {tripCount > 0 && !tripHasInvalidQuantity
+                  ? ` · ${formatTripQuantity(tripTotalQuantity)} ${tripTotalQuantity === 1 ? "item" : "items"} total`
+                  : ""}
               </p>
               <Button
                 type="button"
@@ -148,6 +159,11 @@ export function PantryShoppingPanel({
             {tripCount > 0 && tripHasInvalidExpiry ? (
               <p role="alert" className="mt-1.5 text-[11px] font-semibold text-danger">
                 Pick today or a later date for every ticked row.
+              </p>
+            ) : null}
+            {tripCount > 0 && tripHasInvalidQuantity ? (
+              <p role="alert" className="mt-1.5 text-[11px] font-semibold text-danger">
+                Write a bought amount more than 0 and at most 999 for every ticked row.
               </p>
             ) : null}
           </section>
@@ -213,10 +229,11 @@ export function PantryShoppingPanel({
             onNotFoundShopping={handleShoppingNotFound}
             onMoveShoppingNextWeek={handleMoveShoppingNextWeek}
             tripMode={tripMode}
-            tickExpiries={tickExpiries}
+            tripRows={tripRows}
             today={today}
             onToggleTripRow={toggleTripRow}
             onChangeTripExpiry={changeTripExpiry}
+            onChangeTripAmount={changeTripAmount}
           />
         )}
 
@@ -263,10 +280,11 @@ function ShoppingGroups({
   onNotFoundShopping,
   onMoveShoppingNextWeek,
   tripMode,
-  tickExpiries,
+  tripRows,
   today,
   onToggleTripRow,
   onChangeTripExpiry,
+  onChangeTripAmount,
 }: {
   shopping: ShoppingItem[];
   onCompleteRestock?: (entry: ShoppingItem) => void;
@@ -275,10 +293,11 @@ function ShoppingGroups({
   onNotFoundShopping?: (entry: ShoppingItem) => void;
   onMoveShoppingNextWeek?: (entry: ShoppingItem) => void;
   tripMode: boolean;
-  tickExpiries: Record<string, string>;
+  tripRows: Record<string, ShoppingTripDraftRow>;
   today: string;
   onToggleTripRow: (entry: ShoppingItem) => void;
   onChangeTripExpiry: (key: string, value: string) => void;
+  onChangeTripAmount: (key: string, value: string) => void;
 }) {
   const restock = shopping.filter((entry) => entry.group === "restock");
   const low = shopping.filter((entry) => entry.group === "low");
@@ -288,10 +307,11 @@ function ShoppingGroups({
     onNotFoundShopping,
     onMoveShoppingNextWeek,
     tripMode,
-    tickExpiries,
+    tripRows,
     today,
     onToggleTripRow,
     onChangeTripExpiry,
+    onChangeTripAmount,
   };
   return (
     <div className="mt-4 space-y-3">
@@ -342,10 +362,11 @@ function ShoppingRow({
   onNotFoundShopping,
   onMoveShoppingNextWeek,
   tripMode = false,
-  tickExpiries = {},
+  tripRows = {},
   today = "",
   onToggleTripRow,
   onChangeTripExpiry,
+  onChangeTripAmount,
 }: {
   entry: ShoppingItem;
   onCompleteRestock?: (entry: ShoppingItem) => void;
@@ -354,14 +375,18 @@ function ShoppingRow({
   onNotFoundShopping?: (entry: ShoppingItem) => void;
   onMoveShoppingNextWeek?: (entry: ShoppingItem) => void;
   tripMode?: boolean;
-  tickExpiries?: Record<string, string>;
+  tripRows?: Record<string, ShoppingTripDraftRow>;
   today?: string;
   onToggleTripRow?: (entry: ShoppingItem) => void;
   onChangeTripExpiry?: (key: string, value: string) => void;
+  onChangeTripAmount?: (key: string, value: string) => void;
 }) {
   const isRestock = entry.group === "restock";
-  const tripTicked = !isRestock && tickExpiries[entry.key] !== undefined;
-  const tripExpiry = tripTicked ? tickExpiries[entry.key] : "";
+  const tripRow = !isRestock ? tripRows[entry.key] : undefined;
+  const tripTicked = tripRow !== undefined;
+  const tripQuantity = tripRow?.quantity ?? "";
+  const tripQuantityInvalid = tripTicked && parseTripBoughtQuantity(tripQuantity) === null;
+  const tripExpiry = tripRow?.newExpiry ?? "";
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line/60 px-3.5 py-3 last:border-b-0">
       {!isRestock && tripMode && onToggleTripRow ? (
@@ -410,20 +435,55 @@ function ShoppingRow({
             ) : null}
           </div>
         ) : null}
-        {!isRestock && tripMode && tripTicked && onChangeTripExpiry ? (
-          <div className="mt-2 flex w-full max-w-[13rem] flex-col gap-1">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-faint">New expiry</span>
-            <Input
-              type="date"
-              min={today}
-              value={tripExpiry}
-              onChange={(event) => onChangeTripExpiry(entry.key, event.target.value)}
-              aria-label={`New expiry for ${entry.title}`}
-              className={cn(
-                "h-11 rounded-xl py-0 text-sm",
-                tripExpiry && tripExpiry < today && "border-danger/50",
-              )}
-            />
+        {!isRestock && tripMode && tripTicked ? (
+          <div className="mt-2 grid w-full max-w-[26rem] gap-2 sm:grid-cols-2">
+            {onChangeTripAmount ? (
+              <div className="flex min-w-0 flex-col gap-1">
+                <label
+                  htmlFor={`trip-qty-${entry.key}`}
+                  className="text-[10px] font-semibold uppercase tracking-[0.1em] text-faint"
+                >
+                  Bought amount{entry.unit ? ` (${entry.unit})` : ""}
+                </label>
+                <Input
+                  id={`trip-qty-${entry.key}`}
+                  type="number"
+                  inputMode="decimal"
+                  min={0.01}
+                  max={999}
+                  step="0.01"
+                  value={tripQuantity}
+                  onChange={(event) => onChangeTripAmount(entry.key, event.target.value)}
+                  aria-label={`Bought amount for ${entry.title}`}
+                  className={cn(
+                    "h-11 rounded-xl py-0 text-sm",
+                    tripQuantityInvalid && "border-danger/50",
+                  )}
+                />
+              </div>
+            ) : null}
+            {onChangeTripExpiry ? (
+              <div className="flex min-w-0 flex-col gap-1">
+                <label
+                  htmlFor={`trip-expiry-${entry.key}`}
+                  className="text-[10px] font-semibold uppercase tracking-[0.1em] text-faint"
+                >
+                  New expiry
+                </label>
+                <Input
+                  id={`trip-expiry-${entry.key}`}
+                  type="date"
+                  min={today}
+                  value={tripExpiry}
+                  onChange={(event) => onChangeTripExpiry(entry.key, event.target.value)}
+                  aria-label={`New expiry for ${entry.title}`}
+                  className={cn(
+                    "h-11 rounded-xl py-0 text-sm",
+                    tripExpiry && tripExpiry < today && "border-danger/50",
+                  )}
+                />
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>

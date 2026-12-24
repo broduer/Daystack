@@ -109,6 +109,8 @@ export interface ShoppingTripEntryInput {
   entry: ShoppingItem;
   /** Local yyyy-mm-dd date for the new stock's expiry. */
   newExpiry: string;
+  /** Bought amount to add to stock; defaults to the shopping row amount. */
+  quantity?: number;
 }
 
 export interface ShoppingTripAddedRow {
@@ -143,6 +145,8 @@ export interface ShoppingTripUndoToken {
 
 export interface ShoppingTripCompleted {
   count: number;
+  /** Sum of the amounts added by every row, after any edits. */
+  totalQuantity: number;
   added: ShoppingTripAddedRow[];
   undo: ShoppingTripUndoToken;
 }
@@ -766,7 +770,7 @@ export function completeShoppingTrip(
 ): { data: PantryDataState; result: ShoppingTripCompleted } | null {
   if (entries.length === 0) return null;
   const seen = new Set<string>();
-  const plans: Array<{ entry: ShoppingItem; before: Item; after: Item }> = [];
+  const plans: Array<{ entry: ShoppingItem; before: Item; after: Item; quantity: number }> = [];
   for (const input of entries) {
     const entry = input.entry;
     if (entry.group === "restock" || seen.has(entry.key)) return null;
@@ -775,10 +779,16 @@ export function completeShoppingTrip(
     if (!before || before.category !== "Food" || !isItemActive(before, now)) return null;
     const expiry = fromDateInputValue(input.newExpiry);
     if (!expiry || expiry.getTime() < startOfDay(now).getTime()) return null;
-    const withStock = addShoppingQuantityToItem(before, entry.quantity);
+    const requested = input.quantity === undefined ? entry.quantity : input.quantity;
+    if (typeof requested !== "number" || !Number.isFinite(requested) || requested <= 0 || requested > 999) {
+      return null;
+    }
+    const quantity = Math.round(requested * 100) / 100;
+    if (quantity <= 0) return null;
+    const withStock = addShoppingQuantityToItem(before, quantity);
     if (!withStock) return null;
     const after: Item = { ...withStock, expiresAt: expiry.toISOString() };
-    plans.push({ entry, before, after });
+    plans.push({ entry, before, after, quantity });
   }
 
   let items = data.items;
@@ -800,7 +810,7 @@ export function completeShoppingTrip(
       itemId: plan.after.id,
       title: plan.after.title,
       unit: plan.after.unit ?? null,
-      quantityAdded: plan.entry.quantity,
+      quantityAdded: plan.quantity,
       quantityBefore: plan.before.quantity,
       quantityAfter: plan.after.quantity,
       expiryBefore: plan.before.expiresAt ?? null,
@@ -838,6 +848,7 @@ export function completeShoppingTrip(
     },
     result: {
       count: added.length,
+      totalQuantity: Math.round(added.reduce((sum, row) => sum + row.quantityAdded, 0) * 100) / 100,
       added,
       undo: {
         before: snapshotItems(plans.map((plan) => plan.before)),

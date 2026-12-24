@@ -383,6 +383,7 @@ describe("shopping trip mode", () => {
     expect(outcome).not.toBeNull();
     if (!outcome) return;
     expect(outcome.result.count).toBe(2);
+    expect(outcome.result.totalQuantity).toBe(4);
     expect(outcome.result.added.map((row) => [row.itemId, row.quantityBefore, row.quantityAfter])).toEqual([
       ["milk", 1, 2],
       ["pasta", 0, 3],
@@ -440,6 +441,43 @@ describe("shopping trip mode", () => {
     expect(view.offers).toEqual([]);
     expect(outcome?.data.itemHistory.filter((entry) => entry.itemId === "milk")).toHaveLength(2);
     expect(outcome?.data.itemHistory.filter((entry) => entry.itemId === "pasta")).toHaveLength(0);
+  });
+
+  it("edited bought amounts change stock, history, the total, and Undo", () => {
+    const state = makeData();
+    const milk = shoppingRow(state, "milk");
+    const pasta = shoppingRow(state, "pasta");
+    const outcome = completeShoppingTrip(
+      state,
+      [
+        { entry: milk, newExpiry: JAN_5, quantity: 2.5 },
+        { entry: pasta, newExpiry: JAN_10, quantity: 4 },
+      ],
+      NOW,
+      makeIds(),
+    );
+    expect(outcome).not.toBeNull();
+    if (!outcome) return;
+    expect(outcome.result.totalQuantity).toBe(6.5);
+    expect(outcome.result.added.map((row) => [row.itemId, row.quantityAdded, row.quantityBefore, row.quantityAfter])).toEqual([
+      ["milk", 2.5, 1, 3.5],
+      ["pasta", 4, 0, 4],
+    ]);
+    expect(outcome.data.items.find((entry) => entry.id === "milk")?.quantity).toBe(3.5);
+    expect(outcome.data.items.find((entry) => entry.id === "pasta")?.quantity).toBe(4);
+    expect(
+      outcome.data.itemHistory
+        .filter((entry) => entry.kind === "stock-edit")
+        .map((entry) => [entry.itemId, entry.quantityBefore, entry.quantityAfter])
+        .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    ).toEqual([
+      ["milk", 1, 3.5],
+      ["pasta", 0, 4],
+    ]);
+    const undone = undoShoppingTrip(outcome.data, outcome.result.undo);
+    expect(undone.restored).toBe(true);
+    expect(undone.data.items.find((entry) => entry.id === "milk")?.quantity).toBe(1);
+    expect(undone.data.items.find((entry) => entry.id === "pasta")?.quantity).toBe(0);
   });
 
   it("one Undo restores every row, stock value, expiry, history, and pre-trip mark", () => {
@@ -558,6 +596,11 @@ describe("shopping trip mode", () => {
     expect(completeShoppingTrip(state, [{ entry: milk, newExpiry: "2026-12-20" }], NOW, makeId)).toBeNull();
     expect(completeShoppingTrip(state, [{ entry: milk, newExpiry: "bad-date" }], NOW, makeId)).toBeNull();
     expect(completeShoppingTrip(state, [{ entry: milk, newExpiry: "" }], NOW, makeId)).toBeNull();
+    for (const quantity of [0, -2, 1000, Number.NaN, Number.POSITIVE_INFINITY, 0.001]) {
+      expect(
+        completeShoppingTrip(state, [{ entry: milk, newExpiry: JAN_5, quantity }], NOW, makeId),
+      ).toBeNull();
+    }
   });
 });
 

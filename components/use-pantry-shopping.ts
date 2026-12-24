@@ -6,16 +6,39 @@ import { useToast } from "@/components/ui/toast";
 import {
   quantityLabel,
   shoppingListText,
-  suggestedRestockExpiry,
   type ShoppingItem,
 } from "@/lib/pantry";
 import { buildPantryOffer, buildShoppingRows, type PantryOffer } from "@/lib/shopping";
-import type { ShoppingTripCompleted, ShoppingTripEntryInput } from "@/lib/pantry-actions";
-import { formatShortDate, fromDateInputValue, parseIso, toDateInputValue } from "@/lib/dates";
+import type { ShoppingTripCompleted } from "@/lib/pantry-actions";
+import {
+  SHOPPING_TRIP_DRAFT_RESET_EVENT,
+  SHOPPING_TRIP_STORAGE_KEY,
+  beginShoppingTripDraft,
+  emptyShoppingTripDraft,
+  evaluateShoppingTripDraft,
+  loadStoredShoppingTripDraft,
+  parseShoppingTripDraft,
+  persistStoredShoppingTripDraft,
+  pruneShoppingTripDraft,
+  toggleShoppingTripDraftRow,
+  tripDraftDefaults,
+  updateShoppingTripDraftRow,
+  type ShoppingTripDraft,
+} from "@/lib/shopping-trip";
+import { formatShortDate, parseIso, toDateInputValue } from "@/lib/dates";
 
 export interface PantryOfferView {
   entry: ShoppingItem;
   offer: PantryOffer;
+}
+
+function persistTripDraft(draft: ShoppingTripDraft): void {
+  if (typeof window === "undefined") return;
+  try {
+    persistStoredShoppingTripDraft(window.localStorage, draft);
+  } catch (error) {
+    console.warn("[daystack] Could not save the shopping trip draft.", error);
+  }
 }
 
 async function copyToClipboard(value: string): Promise<boolean> {
@@ -45,11 +68,13 @@ async function copyToClipboard(value: string): Promise<boolean> {
 
 /**
  * Shopping list panel state and actions: copy, row marks with Undo, Pantry
- * offers, and trip mode with one shared Undo token.
+ * offers, and a kept trip draft with edited bought amounts and one shared
+ * Undo token.
  */
 export function usePantryShopping(now: Date) {
   const {
     items,
+    hydrated,
     restockState,
     shoppingState,
     gotShoppingItem,
@@ -64,9 +89,12 @@ export function usePantryShopping(now: Date) {
   } = useApp();
   const { toast } = useToast();
   const [copied, setCopied] = React.useState(false);
-  const [tripMode, setTripMode] = React.useState(false);
-  const [tickExpiries, setTickExpiries] = React.useState<Record<string, string>>({});
+  const [tripDraft, setTripDraft] = React.useState<ShoppingTripDraft>(emptyShoppingTripDraft);
+  const [tripDraftLoaded, setTripDraftLoaded] = React.useState(false);
   const [tripSummary, setTripSummary] = React.useState<ShoppingTripCompleted | null>(null);
+  const tripDraftRef = React.useRef(tripDraft);
+  const tripDraftLoadedRef = React.useRef(false);
+  tripDraftRef.current = tripDraft;
 
   const view = React.useMemo(
     () => buildShoppingRows(items, now, restockState, shoppingState),
@@ -82,23 +110,77 @@ export function usePantryShopping(now: Date) {
     return list;
   }, [items, now, view.offers]);
   const today = React.useMemo(() => toDateInputValue(now), [now]);
-  const tripDefaultExpiry = React.useMemo(() => suggestedRestockExpiry(now), [now]);
 
-  const tripSelections = React.useMemo<ShoppingTripEntryInput[]>(() => {
-    const byKey = new Map(shopping.map((entry) => [entry.key, entry]));
-    const rows: ShoppingTripEntryInput[] = [];
-    for (const [key, newExpiry] of Object.entries(tickExpiries)) {
-      const entry = byKey.get(key);
-      if (entry && entry.group !== "restock") rows.push({ entry, newExpiry });
+  const applyTripDraft = React.useCallback((next: ShoppingTripDraft) => {
+    tripDraftRef.current = next;
+    setTripDraft(next);
+    if (tripDraftLoadedRef.current) persistTripDraft(next);
+  }, []);
+
+  // Bring back a kept trip draft after a screen change or reload.
+  React.useEffect(() => {
+    let stored: ShoppingTripDraft | null = null;
+    try {
+      stored = loadStoredShoppingTripDraft(window.localStorage);
+    } catch {
+      stored = null;
     }
-    return rows;
-  }, [shopping, tickExpiries]);
-  const tripCount = tripSelections.length;
-  const tripHasInvalidExpiry = tripSelections.some((selection) => {
-    const parsed = fromDateInputValue(selection.newExpiry);
-    return !parsed || selection.newExpiry < today;
-  });
-  const tripReady = tripCount > 0 && !tripHasInvalidExpiry;
+    tripDraftRef.current = stored ?? emptyShoppingTripDraft();
+    if (stored) setTripDraft(stored);
+    tripDraftLoadedRef.current = true;
+    setTripDraftLoaded(true);
+  }, []);
+
+  // Reset All, Load Demo, and backup restore clear the kept draft and any open trip.
+  React.useEffect(() => {
+    const onReset = () => {
+      applyTripDraft(emptyShoppingTripDraft());
+      setTripSummary(null);
+    };
+    window.addEventListener(SHOPPING_TRIP_DRAFT_RESET_EVENT, onReset);
+    return () => window.removeEventListener(SHOPPING_TRIP_DRAFT_RESET_EVENT, onReset);
+  }, [applyTripDraft]);
+
+  // Keep multiple tabs on the same kept draft.
+  React.useEffect(() => {
+    if (!tripDraftLoaded) return;
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== SHOPPING_TRIP_STORAGE_KEY) return;
+      const next = parseShoppingTripDraft(event.newValue) ?? emptyShoppingTripDraft();
+      tripDraftRef.current = next;
+      setTripDraft(next);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [tripDraftLoaded]);
+
+  // Drop ticked rows that are no longer on the normal shopping list, and end a trip with no rows.
+  React.useEffect(() => {
+    if (!tripDraftLoaded || !hydrated) return;
+    const normalRows = shopping.filter((entry) => entry.group !== "restock");
+    const current = tripDraftRef.current;
+    if (normalRows.length === 0) {
+      if (current.active || Object.keys(current.rows).length > 0) {
+        applyTripDraft(emptyShoppingTripDraft());
+      }
+      return;
+    }
+    const validKeys = new Set(normalRows.map((entry) => entry.key));
+    const next = pruneShoppingTripDraft(current, validKeys);
+    if (next === current) return;
+    applyTripDraft(next);
+  }, [hydrated, shopping, tripDraftLoaded, applyTripDraft]);
+
+  const evaluation = React.useMemo(
+    () => evaluateShoppingTripDraft(tripDraft, shopping, today),
+    [tripDraft, shopping, today],
+  );
+  const tripMode = tripDraft.active;
+  const tripCount = evaluation.count;
+  const tripTotalQuantity = evaluation.totalQuantity;
+  const tripHasInvalidExpiry = evaluation.hasInvalidExpiry;
+  const tripHasInvalidQuantity = evaluation.hasInvalidQuantity;
+  const tripReady = evaluation.ready;
 
   const handleCopy = async () => {
     const ok = await copyToClipboard(shoppingListText(shopping));
@@ -197,45 +279,41 @@ export function usePantryShopping(now: Date) {
   };
 
   const startTrip = () => {
-    setTripMode(true);
-    setTickExpiries({});
+    applyTripDraft(beginShoppingTripDraft(tripDraftRef.current));
     setTripSummary(null);
   };
 
   const cancelTrip = () => {
-    setTripMode(false);
-    setTickExpiries({});
+    applyTripDraft(emptyShoppingTripDraft());
   };
 
   const toggleTripRow = (entry: ShoppingItem) => {
     if (entry.group === "restock") return;
-    setTickExpiries((current) => {
-      if (current[entry.key] !== undefined) {
-        const next = { ...current };
-        delete next[entry.key];
-        return next;
-      }
-      return { ...current, [entry.key]: tripDefaultExpiry };
-    });
+    const defaults = tripDraftDefaults(entry, now);
+    applyTripDraft(toggleShoppingTripDraftRow(tripDraftRef.current, entry.key, defaults));
   };
 
   const changeTripExpiry = (key: string, value: string) => {
-    setTickExpiries((current) => (current[key] === undefined ? current : { ...current, [key]: value }));
+    applyTripDraft(updateShoppingTripDraftRow(tripDraftRef.current, key, "newExpiry", value));
+  };
+
+  const changeTripAmount = (key: string, value: string) => {
+    applyTripDraft(updateShoppingTripDraftRow(tripDraftRef.current, key, "quantity", value));
   };
 
   const completeTrip = () => {
-    if (!tripReady) return;
-    const completed = completeShoppingTrip(tripSelections);
+    if (!evaluation.ready) return;
+    const completed = completeShoppingTrip(evaluation.selections);
     if (!completed) {
       toast({
         title: "Could not add trip",
-        description: "Every ticked row needs an active Pantry item and today or a later expiry date.",
+        description:
+          "Every ticked row needs an active Pantry item, a bought amount up to 999, and today or a later expiry date.",
         tone: "danger",
       });
       return;
     }
-    setTripMode(false);
-    setTickExpiries({});
+    applyTripDraft(emptyShoppingTripDraft());
     setTripSummary(completed);
   };
 
@@ -249,8 +327,7 @@ export function usePantryShopping(now: Date) {
       });
       return;
     }
-    setTripMode(false);
-    setTickExpiries({});
+    applyTripDraft(emptyShoppingTripDraft());
     setTripSummary(null);
   };
 
@@ -267,14 +344,17 @@ export function usePantryShopping(now: Date) {
     handleMoveShoppingNextWeek,
     tripMode,
     tripCount,
-    tickExpiries,
+    tripRows: tripDraft.rows,
+    tripTotalQuantity,
     tripHasInvalidExpiry,
+    tripHasInvalidQuantity,
     tripReady,
     tripSummary,
     startTrip,
     cancelTrip,
     toggleTripRow,
     changeTripExpiry,
+    changeTripAmount,
     completeTrip,
     undoTrip,
   };
