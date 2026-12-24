@@ -1,0 +1,215 @@
+"use client";
+
+import * as React from "react";
+import { Download, Upload } from "lucide-react";
+import { useApp } from "@/components/app-provider";
+import { useToast } from "@/components/ui/toast";
+import { Button } from "@/components/ui/button";
+import { Modal } from "@/components/ui/modal";
+import { BACKUP_MAX_BYTES, backupFilename, parsePersisted } from "@/lib/storage";
+
+interface PendingRestore {
+  raw: string;
+  count: number;
+  name: string;
+}
+
+function cardCount(count: number): string {
+  return count === 1 ? "1 card" : `${count} cards`;
+}
+
+/**
+ * Local-only backup and restore. Export downloads a JSON file. Restore checks
+ * the file with the storage schema and asks before replacing local data.
+ */
+export function BackupControls({ variant = "card" }: { variant?: "card" | "compact" }) {
+  const { items, hydrated, exportBackup, importBackup } = useApp();
+  const { toast } = useToast();
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const [pending, setPending] = React.useState<PendingRestore | null>(null);
+
+  const handleExport = () => {
+    if (!hydrated) return;
+    const filename = backupFilename();
+    const blob = new Blob([exportBackup()], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast({
+      title: "Backup downloaded",
+      description: `${cardCount(items.length)} saved to ${filename}.`,
+      tone: "success",
+    });
+  };
+
+  const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    // Reset the input so the same file can be picked again after an edit.
+    event.target.value = "";
+    if (!file) return;
+
+    if (file.size > BACKUP_MAX_BYTES) {
+      toast({
+        title: "That backup is too large",
+        description: "Choose a Daystack backup file up to 5 MB.",
+        tone: "danger",
+      });
+      return;
+    }
+
+    let raw = "";
+    try {
+      raw = await file.text();
+    } catch {
+      toast({
+        title: "Could not read that file",
+        description: "Choose a Daystack backup JSON file made with Export backup.",
+        tone: "danger",
+      });
+      return;
+    }
+
+    const parsed = parsePersisted(raw, new Date());
+    if (!parsed) {
+      toast({
+        title: "Could not restore that file",
+        description: "Choose a Daystack backup JSON file made with Export backup.",
+        tone: "danger",
+      });
+      return;
+    }
+
+    setPending({ raw, count: parsed.items.length, name: file.name });
+  };
+
+  const confirmRestore = () => {
+    if (!pending) return;
+    const count = importBackup(pending.raw);
+    setPending(null);
+    if (count === null) {
+      toast({
+        title: "Could not restore that backup",
+        description: "The file did not match the Daystack schema. Nothing was changed.",
+        tone: "danger",
+      });
+      return;
+    }
+    toast({
+      title: "Backup restored",
+      description: `${cardCount(count)} ${count === 1 ? "is" : "are"} back on this device.`,
+      tone: "success",
+    });
+  };
+
+  const fileInput = (
+    <input
+      ref={fileInputRef}
+      type="file"
+      accept=".json,application/json"
+      className="sr-only"
+      tabIndex={-1}
+      aria-hidden="true"
+      onChange={(event) => void handleFileChange(event)}
+    />
+  );
+
+  const restoreDialog = (
+    <Modal
+      open={pending !== null}
+      onClose={() => setPending(null)}
+      title="Restore this backup?"
+      description={
+        pending
+          ? `${pending.name} has ${cardCount(pending.count)}. Restoring replaces the cards and Sunday Reset checklist on this device. This cannot be undone.`
+          : ""
+      }
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => setPending(null)}>
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={confirmRestore}>
+            Restore backup
+          </Button>
+        </>
+      }
+    />
+  );
+
+  if (variant === "compact") {
+    return (
+      <>
+        {fileInput}
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={!hydrated}
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-line bg-surface-2/60 px-2.5 text-[11.5px] font-semibold text-muted transition hover:border-line-strong hover:bg-surface-2 hover:text-ink disabled:opacity-50"
+          >
+            <Download className="h-3.5 w-3.5" strokeWidth={1.9} />
+            Export
+          </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={!hydrated}
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-line bg-surface-2/60 px-2.5 text-[11.5px] font-semibold text-muted transition hover:border-line-strong hover:bg-surface-2 hover:text-ink disabled:opacity-50"
+          >
+            <Upload className="h-3.5 w-3.5" strokeWidth={1.9} />
+            Restore
+          </button>
+        </div>
+        {restoreDialog}
+      </>
+    );
+  }
+
+  return (
+    <>
+      {fileInput}
+      <section aria-labelledby="backup-title" className="rounded-3xl border border-line bg-surface/60 p-4 sm:p-5">
+        <div className="flex items-center justify-between gap-3">
+          <h2 id="backup-title" className="text-[11px] font-bold uppercase tracking-[0.17em] text-faint">
+            Backup
+          </h2>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-canvas/50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.08em] text-muted">
+            <span className="h-1.5 w-1.5 rounded-full bg-faint" aria-hidden="true" />
+            On this device
+          </span>
+        </div>
+        <p className="mt-2 text-xs leading-relaxed text-faint">
+          Saved only in this browser. Download a JSON copy to keep your stack safe or move it later.
+        </p>
+        <div className="mt-3.5 grid grid-cols-2 gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={handleExport}
+            disabled={!hydrated}
+            className="h-11 px-3 text-[12.5px]"
+          >
+            <Download className="h-4 w-4" strokeWidth={2} />
+            Export backup
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={!hydrated}
+            className="h-11 px-3 text-[12.5px]"
+          >
+            <Upload className="h-4 w-4" strokeWidth={2} />
+            Restore
+          </Button>
+        </div>
+      </section>
+      {restoreDialog}
+    </>
+  );
+}

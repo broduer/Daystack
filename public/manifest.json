@@ -1,0 +1,65 @@
+{
+  "id": "/",
+  "name": "Daystack",
+  "short_name": "Daystack",
+  "description": "Dump everything. Do the next thing. Daystack turns messy life admin into a calm, sorted stack.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "background_color": "#080907",
+  "theme_color": "#080907",
+  "lang": "en-US",
+  "dir": "ltr",
+  "categories": ["productivity", "lifestyle", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Dump something",
+      "short_name": "Dump",
+      "description": "Turn a note, receipt, or voice note into cards.",
+      "url": "/dump",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Pantry",
+      "short_name": "Pantry",
+      "description": "Use food before it expires and copy the shopping list.",
+      "url": "/pantry",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Vault",
+      "short_name": "Vault",
+      "description": "Bills, renewals, and what is due this month.",
+      "url": "/vault",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Week",
+      "short_name": "Week",
+      "description": "The seven-day view and Sunday Reset checklist.",
+      "url": "/week",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}
