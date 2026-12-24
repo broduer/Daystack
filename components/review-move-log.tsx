@@ -6,6 +6,7 @@ import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { formatShortDate, formatTime, fromDateInputValue, parseIso } from "@/lib/dates";
+import type { KeptClearUndoInfo } from "@/lib/kept-undo";
 import type { ReviewMoveLogEntry } from "@/lib/review-log";
 
 /** Last twenty Week review moves with a clear action that asks first. */
@@ -13,10 +14,13 @@ export function ReviewMoveLog({
   entries,
   onClear,
   onUndoClear,
+  keptUndo = null,
 }: {
   entries: ReviewMoveLogEntry[];
   onClear: (confirmed: boolean) => void;
-  onUndoClear: () => void;
+  onUndoClear: () => boolean;
+  /** Last cleared log, kept for Undo for up to 24 hours. */
+  keptUndo?: KeptClearUndoInfo | null;
 }) {
   const { toast } = useToast();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
@@ -26,25 +30,35 @@ export function ReviewMoveLog({
     setConfirmOpen(false);
   };
 
+  const handleUndoClear = () => {
+    const restored = onUndoClear();
+    toast(
+      restored
+        ? {
+            title: "Move log restored",
+            description: "The cleared moves are back. Newer moves stay too.",
+            tone: "success",
+          }
+        : {
+            title: "Could not undo clear",
+            description: "The 24-hour Undo copy has expired. The move log stays cleared.",
+            tone: "danger",
+          },
+    );
+  };
+
   const handleConfirm = () => {
     const count = entries.length;
     onClear(true);
     setConfirmOpen(false);
     toast({
       title: "Move log cleared",
-      description: `${count === 1 ? "1 move is" : `${count} moves are`} hidden for now. Undo is open for a few seconds.`,
+      description: `${count === 1 ? "1 move is" : `${count} moves are`} hidden for now. Undo is kept for 24 hours.`,
       tone: "success",
       duration: 7000,
       action: {
         label: "Undo",
-        onClick: () => {
-          onUndoClear();
-          toast({
-            title: "Move log restored",
-            description: "The cleared moves are back. Newer moves stay too.",
-            tone: "success",
-          });
-        },
+        onClick: handleUndoClear,
       },
     });
   };
@@ -65,7 +79,9 @@ export function ReviewMoveLog({
         </p>
         {entries.length === 0 ? (
           <p className="mt-2 rounded-2xl border border-dashed border-line-strong bg-canvas/30 px-3.5 py-3 text-xs leading-relaxed text-faint">
-            No review moves yet. Move an overdue card and it shows here.
+            {keptUndo
+              ? "Move log cleared. The last clear is kept for Undo below."
+              : "No review moves yet. Move an overdue card and it shows here."}
           </p>
         ) : (
           <>
@@ -112,6 +128,25 @@ export function ReviewMoveLog({
             </Button>
           </>
         )}
+        {keptUndo ? (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line/70 bg-canvas/30 px-3 py-2">
+            <p className="text-[11px] font-semibold leading-relaxed text-muted">
+              {keptUndo.count === 1
+                ? "1 cleared move is"
+                : `${keptUndo.count} cleared moves are`}{" "}
+              kept for Undo for 24 hours.
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handleUndoClear}
+              className="h-11 px-3 text-xs"
+            >
+              Undo clear
+            </Button>
+          </div>
+        ) : null}
       </div>
 
       <Modal

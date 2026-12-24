@@ -3,28 +3,11 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
+import { useToastState } from "@/components/use-toast-state";
 import { cn } from "@/lib/utils";
+import type { ToastOptions, ToastRecord } from "@/lib/toast-state";
 
-export type ToastTone = "default" | "success" | "danger";
-
-export interface ToastAction {
-  label: string;
-  onClick: () => void;
-}
-
-export interface ToastOptions {
-  title: string;
-  description?: string;
-  tone?: ToastTone;
-  action?: ToastAction;
-  /** Several buttons shown under the message, such as snooze choices. */
-  actions?: ToastAction[];
-  duration?: number;
-}
-
-interface ToastRecord extends ToastOptions {
-  id: number;
-}
+export type { ToastAction, ToastOptions, ToastTone } from "@/lib/toast-state";
 
 interface ToastContextValue {
   toast: (options: ToastOptions) => number;
@@ -39,45 +22,13 @@ export function useToast(): ToastContextValue {
   return context;
 }
 
-const MAX_VISIBLE = 3;
-
 export function ToastProvider({ children }: { children: React.ReactNode }) {
-  const [toasts, setToasts] = React.useState<ToastRecord[]>([]);
+  const { toasts, toast, dismiss } = useToastState();
   const [mounted, setMounted] = React.useState(false);
-  const timers = React.useRef(new Map<number, ReturnType<typeof setTimeout>>());
-  const counter = React.useRef(0);
 
   React.useEffect(() => {
     setMounted(true);
-    const map = timers.current;
-    return () => {
-      for (const timer of map.values()) clearTimeout(timer);
-      map.clear();
-    };
   }, []);
-
-  const dismiss = React.useCallback((id: number) => {
-    const timer = timers.current.get(id);
-    if (timer) clearTimeout(timer);
-    timers.current.delete(id);
-    setToasts((previous) => previous.filter((entry) => entry.id !== id));
-  }, []);
-
-  const toast = React.useCallback(
-    (options: ToastOptions) => {
-      counter.current += 1;
-      const id = counter.current;
-      setToasts((previous) => [...previous.slice(-(MAX_VISIBLE - 1)), { ...options, id }]);
-      const hasActions = Boolean(options.action) || (options.actions?.length ?? 0) > 0;
-      const duration = options.duration ?? (hasActions ? 6500 : 4200);
-      if (duration > 0) {
-        const timer = setTimeout(() => dismiss(id), duration);
-        timers.current.set(id, timer);
-      }
-      return id;
-    },
-    [dismiss],
-  );
 
   const value = React.useMemo(() => ({ toast, dismiss }), [toast, dismiss]);
 

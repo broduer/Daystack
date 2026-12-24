@@ -18,7 +18,15 @@ import {
 import { REMINDER_HISTORY_LIMIT } from "@/lib/reminder-history";
 
 export function SettingsView() {
-  const { hydrated, reminderHistory, clearReminderHistory, undoClearReminderHistory } = useApp();
+  const {
+    hydrated,
+    reminderHistory,
+    reminderHistoryUndo,
+    clearReminderHistory,
+    undoClearReminderHistory,
+    restoreUndo,
+    undoRestore,
+  } = useApp();
   const { notify, toggleNotify } = useFocus();
   const { toast } = useToast();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
@@ -67,25 +75,53 @@ export function SettingsView() {
               ? "Unavailable"
               : "On";
 
+  const handleUndoClearReminderHistory = () => {
+    const restored = undoClearReminderHistory();
+    toast(
+      restored
+        ? {
+            title: "Reminder history restored",
+            description: "The cleared reminders are back. Newer ones stay too.",
+            tone: "success",
+          }
+        : {
+            title: "Could not undo clear",
+            description: "The 24-hour Undo copy has expired. Reminder history stays cleared.",
+            tone: "danger",
+          },
+    );
+  };
+
+  const handleUndoRestore = () => {
+    const undone = undoRestore();
+    toast(
+      undone
+        ? {
+            title: "Restore undone",
+            description:
+              "Your cards, checklist, and saved sections are back as they were before the restore.",
+            tone: "success",
+          }
+        : {
+            title: "Could not undo restore",
+            description: "The 24-hour Undo copy has expired or is no longer available.",
+            tone: "danger",
+          },
+    );
+  };
+
   const handleConfirm = () => {
     const count = reminderHistory.length;
     clearReminderHistory(true);
     setConfirmOpen(false);
     toast({
       title: "Reminder history cleared",
-      description: `${count === 1 ? "1 reminder is" : `${count} reminders are`} hidden for now. Undo is open for a few seconds.`,
+      description: `${count === 1 ? "1 reminder is" : `${count} reminders are`} hidden for now. Undo is kept for 24 hours in Settings.`,
       tone: "success",
       duration: 7000,
       action: {
         label: "Undo",
-        onClick: () => {
-          undoClearReminderHistory();
-          toast({
-            title: "Reminder history restored",
-            description: "The cleared reminders are back. Newer ones stay too.",
-            tone: "success",
-          });
-        },
+        onClick: handleUndoClearReminderHistory,
       },
     });
   };
@@ -101,6 +137,48 @@ export function SettingsView() {
         }
         description="Turn on background reminders and see what Daystack reminded you about, and when. The last 20 reminders on this device, newest first."
       />
+
+      {restoreUndo ? (
+        <section
+          aria-labelledby="settings-restore-undo-title"
+          className="mt-7 rounded-[2rem] border border-accent/25 bg-surface/80 p-4 shadow-card sm:p-6"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-faint">
+                Restore undo
+              </p>
+              <h2
+                id="settings-restore-undo-title"
+                className="mt-2 font-display text-2xl font-semibold leading-tight tracking-[-0.02em] text-ink"
+              >
+                Undo the last restore.
+              </h2>
+            </div>
+            <span className="rounded-full border border-line bg-canvas/45 px-2.5 py-1 text-[11px] font-bold text-muted">
+              {restoreUndo.cardCount} {restoreUndo.cardCount === 1 ? "card" : "cards"}
+            </span>
+          </div>
+          <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
+            The cards, Sunday Reset checklist, and every saved section from before the last restore are
+            kept for 24 hours. Undo works once and clears the saved copy.
+          </p>
+          <div className="mt-4 rounded-2xl border border-line/70 bg-canvas/30 p-3">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handleUndoRestore}
+              className="h-11 px-3.5 text-xs"
+            >
+              Undo restore
+            </Button>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
+              A second restore replaces this saved copy.
+            </p>
+          </div>
+        </section>
+      ) : null}
 
       <section
         aria-labelledby="settings-background-reminders-title"
@@ -194,6 +272,25 @@ export function SettingsView() {
             ariaLabel="Reminder history"
           />
         </div>
+        {reminderHistoryUndo ? (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line/70 bg-canvas/30 px-3 py-2">
+            <p className="text-[11px] font-semibold leading-relaxed text-muted">
+              {reminderHistoryUndo.count === 1
+                ? "1 cleared reminder is"
+                : `${reminderHistoryUndo.count} cleared reminders are`}{" "}
+              kept for Undo for 24 hours.
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handleUndoClearReminderHistory}
+              className="h-11 px-3 text-xs"
+            >
+              Undo clear
+            </Button>
+          </div>
+        ) : null}
         {reminderHistory.length > 0 ? (
           <div className="mt-4 rounded-2xl border border-line/70 bg-canvas/30 p-3">
             <Button
@@ -207,7 +304,7 @@ export function SettingsView() {
               Clear history
             </Button>
             <p className="mt-1.5 text-[11px] leading-relaxed text-faint">
-              Removes the list on this device. It asks first, and Undo lasts a few seconds.
+              Removes the list on this device. It asks first, and Undo is kept for 24 hours.
             </p>
           </div>
         ) : null}

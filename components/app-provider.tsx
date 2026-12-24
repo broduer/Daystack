@@ -4,17 +4,23 @@ import * as React from "react";
 import type { Item, ItemDraft, ItemSource, RepeatCycle } from "@/lib/types";
 import {
   STORAGE_KEY,
-  emptyReset,
   parsePersisted,
   serializePersisted,
   type ParsedBackup,
   type PersistedState,
   type ResetState,
 } from "@/lib/storage";
+import { emptyPersistedState } from "@/lib/reset-demo";
+import type { KeptClearUndoInfo } from "@/lib/kept-undo";
+import type { RestoreUndoSummary } from "@/lib/restore-undo";
 import { usePantryStore } from "@/components/use-pantry-store";
 import { useReviewStore } from "@/components/use-review-store";
 import { useReminderStore } from "@/components/use-reminder-store";
 import { useBackupTools } from "@/components/use-backup-tools";
+import { usePantryActions } from "@/components/use-pantry-actions";
+import { useKeptClearUndos } from "@/components/use-kept-clear-undos";
+import { useRestoreUndo } from "@/components/use-restore-undo";
+import { useResetAndDemo } from "@/components/use-reset-and-demo";
 import type { RestoreChoices } from "@/lib/backup-restore";
 import type { BackupRestoreSession } from "@/lib/backup-restore-session";
 import {
@@ -25,17 +31,11 @@ import {
   loadStoredShoppingTripSummary,
   shoppingTripSummaryExpiresAt,
 } from "@/lib/shopping-trip";
-import { addDays, parseIso, startOfDay, weekKey } from "@/lib/dates";
+import { parseIso, weekKey } from "@/lib/dates";
 import { nextRepeatDate } from "@/lib/repeat";
+import type { DueReminderSnoozeAction } from "@/lib/due-reminders";
 import {
-  DUE_REMINDER_ACTION_SNOOZE,
-  snoozeDueReminderItem,
-  type DueReminderSnoozeAction,
-} from "@/lib/due-reminders";
-import {
-  clearReminderHistory as clearReminderHistoryEntries,
   recordReminderEvents as applyReminderHistoryEvents,
-  restoreReminderHistory,
   type ReminderHistoryEntry,
   type ReminderHistoryEvent,
 } from "@/lib/reminder-history";
@@ -47,46 +47,15 @@ import {
 } from "@/lib/pantry";
 import type { ItemHistoryEntry } from "@/lib/item-history";
 import type { ShoppingState, ShoppingUndoToken } from "@/lib/shopping";
-import {
-  addPantryShoppingItem,
-  adjustPantryQuantity,
-  buyPantryRestock,
-  changePantryQuickRepeatCycle,
-  clearPantryShoppingNotFound,
-  completePantryItem,
-  completePantryRestock,
-  completeShoppingTrip as applyShoppingTrip,
-  deletePantryItem,
-  dismissPantryShoppingOffer,
-  editPantryRestock,
-  gotPantryShoppingRow,
-  laterPantryRestock,
-  markPantryShoppingNotFound,
-  movePantryShoppingToNextWeek,
-  pausePantryQuickRepeat,
-  quickRepeatPantryItem,
-  removePantryRestock,
-  recordAddedFoodHistory,
-  restorePantryItem,
-  splitPantryItem,
-  undoCompletePantryItem,
-  undoPantryRestock,
-  undoPantryShoppingChange,
-  undoShoppingTrip as applyUndoTrip,
-  undoSplitPantryItem,
-  updatePantryItem,
-  type CompleteResult,
-  type PantryAddResult,
-  type PantryDataState,
-  type RestockCompleted,
-  type ShoppingTripCompleted,
-  type ShoppingTripEntryInput,
-  type ShoppingTripUndoToken,
-  type SplitResult,
+import type {
+  CompleteResult,
+  PantryAddResult,
+  RestockCompleted,
+  ShoppingTripCompleted,
+  ShoppingTripEntryInput,
+  ShoppingTripUndoToken,
+  SplitResult,
 } from "@/lib/pantry-actions";
-import { normalizeDrafts } from "@/lib/parser";
-import { createSeedItems } from "@/lib/seed";
-import { notifyConnectorEvent } from "@/lib/connectors";
 import { uid } from "@/lib/utils";
 import type { CardEditInput, CardEditOutcome } from "@/lib/card-edit";
 import {
@@ -105,8 +74,6 @@ import {
 import {
   appendReviewMoveLogEntries,
   buildReviewMoveLogEntries,
-  clearReviewMoveLog,
-  restoreReviewMoveLog,
   type ReviewMoveLogEntry,
 } from "@/lib/review-log";
 
@@ -143,14 +110,18 @@ interface AppContextValue {
   rescheduleReview: (ids: string[], dateKey: string) => ReviewDateSnapshot[] | null;
   undoReviewMoves: (snapshots: ReviewDateSnapshot[]) => void;
   reviewLog: ReviewMoveLogEntry[];
+  /** The last cleared move log is kept for Undo for up to 24 hours. */
+  reviewLogUndo: KeptClearUndoInfo | null;
   clearReviewLog: (confirmed?: boolean) => void;
   /** Restores the last cleared log and keeps moves made after the clear. */
-  undoClearReviewLog: () => void;
+  undoClearReviewLog: () => boolean;
   reminderHistory: ReminderHistoryEntry[];
+  /** The last cleared reminder history is kept for Undo for up to 24 hours. */
+  reminderHistoryUndo: KeptClearUndoInfo | null;
   recordReminderEvents: (events: ReminderHistoryEvent[]) => void;
   clearReminderHistory: (confirmed?: boolean) => void;
   /** Restores the last cleared reminder history and keeps newer reminders. */
-  undoClearReminderHistory: () => void;
+  undoClearReminderHistory: () => boolean;
   restockState: RestockState;
   itemHistory: ItemHistoryEntry[];
   shoppingState: ShoppingState;
@@ -191,6 +162,10 @@ interface AppContextValue {
   createRestoreSession: (parsed: ParsedBackup, choices?: RestoreChoices) => BackupRestoreSession;
   /** Applies an open restore session once; returns the card count or null. */
   applyRestore: (session: BackupRestoreSession) => number | null;
+  /** The pre-restore state is kept for Undo for up to 24 hours. */
+  restoreUndo: RestoreUndoSummary | null;
+  /** Restores every section from just before the last restore and clears the copy. */
+  undoRestore: () => boolean;
 }
 
 const AppContext = React.createContext<AppContextValue | null>(null);
@@ -201,25 +176,8 @@ export function useApp(): AppContextValue {
   return context;
 }
 
-function initialState(): PersistedState {
-  return { items: [], reset: emptyReset(new Date()) };
-}
-
-function buildItemFromDraft(draft: ItemDraft, source: ItemSource, createdAt: string): Item {
-  return {
-    ...draft,
-    id: uid(),
-    status: "open",
-    source,
-    createdAt,
-    completedAt: null,
-    snoozedUntil: null,
-    firstStepOf: null,
-  };
-}
-
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = React.useState<PersistedState>(initialState);
+  const [state, setState] = React.useState<PersistedState>(() => emptyPersistedState());
   const [hydrated, setHydrated] = React.useState(false);
   const {
     restockState,
@@ -245,17 +203,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearLocal: clearReminderLocal,
   } = useReminderStore();
   const stateRef = React.useRef<PersistedState>(state);
-  const lastClearedReviewLogRef = React.useRef<ReviewMoveLogEntry[]>([]);
-  const lastClearedReminderHistoryRef = React.useRef<ReminderHistoryEntry[]>([]);
 
   const commit = React.useCallback((next: PersistedState) => {
     stateRef.current = next;
     setState(next);
   }, []);
-  const clearUndoSnapshots = React.useCallback(() => {
-    lastClearedReviewLogRef.current = [];
-    lastClearedReminderHistoryRef.current = [];
-  }, []);
+  const {
+    reviewLogUndo,
+    reminderHistoryUndo,
+    clearReviewLog,
+    undoClearReviewLog,
+    clearReminderHistory,
+    undoClearReminderHistory,
+    clearKeptUndos,
+  } = useKeptClearUndos({
+    getReviewEntries: getReviewLogEntries,
+    setReviewEntries: setReviewLogEntries,
+    getReminderEntries,
+    setReminderEntries,
+  });
+  const {
+    info: restoreUndo,
+    capture: captureRestoreUndo,
+    save: saveRestoreUndo,
+    clear: clearRestoreUndo,
+    undo: undoRestore,
+  } = useRestoreUndo({
+    stateRef,
+    commit,
+    getPantrySections,
+    setPantrySections,
+    getReminderEntries,
+    setReminderEntries,
+    getReviewEntries: getReviewLogEntries,
+    setReviewEntries: setReviewLogEntries,
+    clearKeptUndos,
+  });
   const { exportBackup, createRestoreSession, applyRestore } = useBackupTools({
     stateRef,
     commit,
@@ -265,7 +248,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setReminderEntries,
     getReviewEntries: getReviewLogEntries,
     setReviewEntries: setReviewLogEntries,
-    clearUndoSnapshots,
+    clearKeptUndos,
+    captureRestoreUndo,
+    saveRestoreUndo,
+  });
+  const pantryActions = usePantryActions({
+    stateRef,
+    commit,
+    getPantrySections,
+    setPantrySections,
   });
 
   // Load once from local storage after mount, so server and client HTML match.
@@ -276,7 +267,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } catch {
       loaded = null;
     }
-    const next = loaded ?? initialState();
+    const next = loaded ?? emptyPersistedState();
     stateRef.current = next;
     setState(next);
     hydrateReviewLog();
@@ -398,209 +389,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(timer);
   }, [hydrated, commit]);
 
-  const readPantryData = React.useCallback(
-    (): PantryDataState => ({
-      items: stateRef.current.items,
-      ...getPantrySections(),
-    }),
-    [getPantrySections],
-  );
-
-  const applyPantryData = React.useCallback(
-    (next: PantryDataState) => {
-      const current = stateRef.current;
-      if (next.items !== current.items) commit({ ...current, items: next.items });
-      setPantrySections({
-        restockState: next.restockState,
-        itemHistory: next.itemHistory,
-        shoppingState: next.shoppingState,
-      });
-    },
-    [commit, setPantrySections],
-  );
-
-  const addItems = React.useCallback(
-    (drafts: ItemDraft[], source: ItemSource): Item[] => {
-      const now = new Date();
-      const createdAt = now.toISOString();
-      const cleanDrafts = normalizeDrafts(drafts);
-      const created = cleanDrafts.map((draft) => buildItemFromDraft(draft, source, createdAt));
-      if (created.length === 0) return [];
-      const current = stateRef.current;
-      commit({ ...current, items: [...created, ...current.items] });
-      const sections = getPantrySections();
-      const nextHistory = recordAddedFoodHistory(sections.itemHistory, created, now, uid);
-      if (nextHistory !== sections.itemHistory) setPantrySections({ itemHistory: nextHistory });
-      for (const item of created) notifyConnectorEvent("item.created", item, now);
-      return created;
-    },
-    [commit, getPantrySections, setPantrySections],
-  );
-
-  const completeItem = React.useCallback(
-    (id: string): CompleteResult | null => {
-      const now = new Date();
-      const outcome = completePantryItem(readPantryData(), id, now, uid);
-      if (!outcome.result) return null;
-      applyPantryData(outcome.data);
-      notifyConnectorEvent("item.completed", outcome.result.completedItem, now);
-      return {
-        title: outcome.result.title,
-        spawnedId: outcome.result.spawnedId,
-        nextDate: outcome.result.nextDate,
-        historyEntryId: outcome.result.historyEntryId,
-        spawnedHistoryEntryId: outcome.result.spawnedHistoryEntryId,
-      };
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const snoozeDueReminder = React.useCallback(
-    (id: string, choice: DueReminderSnoozeAction | number = DUE_REMINDER_ACTION_SNOOZE): Item | null => {
-      const current = stateRef.current;
-      const target = current.items.find((item) => item.id === id);
-      if (!target) return null;
-      const now = new Date();
-      const updated = snoozeDueReminderItem(target, now, choice);
-      if (!updated) return null;
-      const items = current.items.map((item) => (item.id === id ? updated : item));
-      commit({ ...current, items });
-      notifyConnectorEvent("item.snoozed", updated, now);
-      return updated;
-    },
-    [commit],
-  );
-
-  const undoComplete = React.useCallback(
-    (
-      id: string,
-      spawnedId: string | null,
-      historyEntryId?: string | null,
-      spawnedHistoryEntryId?: string | null,
-    ) => {
-      applyPantryData(
-        undoCompletePantryItem(
-          readPantryData(),
-          id,
-          spawnedId,
-          historyEntryId,
-          spawnedHistoryEntryId,
-        ),
-      );
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const snoozeItem = React.useCallback(
-    (id: string): string | null => {
-      const current = stateRef.current;
-      const target = current.items.find((item) => item.id === id);
-      if (!target || target.status === "done") return null;
-      const now = new Date();
-      const until = addDays(startOfDay(now), 1);
-      until.setHours(8, 0, 0, 0);
-      const items = current.items.map((item) =>
-        item.id === id
-          ? { ...item, status: "snoozed" as const, snoozedUntil: until.toISOString() }
-          : item,
-      );
-      commit({ ...current, items });
-      notifyConnectorEvent("item.snoozed", { ...target, status: "snoozed", snoozedUntil: until.toISOString() }, now);
-      return until.toISOString();
-    },
-    [commit],
-  );
-
-  const wakeItem = React.useCallback(
-    (id: string) => {
-      const current = stateRef.current;
-      const items = current.items.map((item) =>
-        item.id === id && item.status === "snoozed"
-          ? { ...item, status: "open" as const, snoozedUntil: null }
-          : item,
-      );
-      commit({ ...current, items });
-    },
-    [commit],
-  );
-
-  const splitItem = React.useCallback(
-    (id: string): SplitResult | null => {
-      const outcome = splitPantryItem(readPantryData(), id, new Date(), uid);
-      if (!outcome.result) return null;
-      applyPantryData(outcome.data);
-      return outcome.result;
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const undoSplit = React.useCallback(
-    (
-      originalId: string,
-      firstStepId: string,
-      previousEffort: number,
-      historyEntryId?: string | null,
-    ) => {
-      applyPantryData(
-        undoSplitPantryItem(
-          readPantryData(),
-          originalId,
-          firstStepId,
-          previousEffort,
-          historyEntryId,
-        ),
-      );
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const updateItem = React.useCallback(
-    (id: string, input: CardEditInput): CardEditOutcome | null => {
-      const outcome = updatePantryItem(readPantryData(), id, input, new Date(), uid);
-      if (!outcome.outcome) return null;
-      if (outcome.outcome.ok) applyPantryData(outcome.data);
-      return outcome.outcome;
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const restoreItem = React.useCallback(
-    (previous: Item, historyEntryIds: string[] = []) => {
-      applyPantryData(restorePantryItem(readPantryData(), previous, historyEntryIds, new Date()));
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const quickRepeatAction = React.useCallback(
-    (id: string, action: QuickRepeatAction): QuickRepeatResult | null => {
-      const outcome = quickRepeatPantryItem(readPantryData(), id, action, new Date(), uid);
-      if (!outcome.result) return null;
-      applyPantryData(outcome.data);
-      return outcome.result;
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const changeQuickRepeatCycle = React.useCallback(
-    (id: string, cycle: RepeatCycle): (QuickRepeatCycleResult & { historyEntryIds: string[] }) | null => {
-      const outcome = changePantryQuickRepeatCycle(readPantryData(), id, cycle, new Date(), uid);
-      if (!outcome.result) return null;
-      applyPantryData(outcome.data);
-      return outcome.result;
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const pauseQuickRepeatUntil = React.useCallback(
-    (id: string, dateKey: string): QuickRepeatPauseResult | null => {
-      const outcome = pausePantryQuickRepeat(readPantryData(), id, dateKey, new Date());
-      if (!outcome.result) return null;
-      applyPantryData(outcome.data);
-      return outcome.result;
-    },
-    [applyPantryData, readPantryData],
-  );
-
   const appendReviewLog = React.useCallback(
     (beforeItems: Item[], afterItems: Item[], snapshots: ReviewDateSnapshot[], now: Date) => {
       const entries = buildReviewMoveLogEntries(beforeItems, afterItems, snapshots, now.toISOString(), () => uid());
@@ -649,24 +437,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [commit],
   );
 
-  const clearReviewLog = React.useCallback(
-    (confirmed = true) => {
-      const current = getReviewLogEntries();
-      const next = clearReviewMoveLog(current, confirmed);
-      if (next === current) return;
-      lastClearedReviewLogRef.current = current;
-      setReviewLogEntries(next);
-    },
-    [getReviewLogEntries, setReviewLogEntries],
-  );
-
-  const undoClearReviewLog = React.useCallback(() => {
-    const cleared = lastClearedReviewLogRef.current;
-    if (cleared.length === 0) return;
-    lastClearedReviewLogRef.current = [];
-    setReviewLogEntries(restoreReviewMoveLog(getReviewLogEntries(), cleared));
-  }, [getReviewLogEntries, setReviewLogEntries]);
-
   const recordReminderEvents = React.useCallback(
     (events: ReminderHistoryEvent[]) => {
       if (events.length === 0) return;
@@ -678,326 +448,80 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [getReminderEntries, setReminderEntries],
   );
 
-  const clearReminderHistory = React.useCallback(
-    (confirmed = true) => {
-      const current = getReminderEntries();
-      const next = clearReminderHistoryEntries(current, confirmed);
-      if (next === current) return;
-      lastClearedReminderHistoryRef.current = current;
-      setReminderEntries(next);
-    },
-    [getReminderEntries, setReminderEntries],
-  );
-
-  const undoClearReminderHistory = React.useCallback(() => {
-    const cleared = lastClearedReminderHistoryRef.current;
-    if (cleared.length === 0) return;
-    lastClearedReminderHistoryRef.current = [];
-    setReminderEntries(restoreReminderHistory(getReminderEntries(), cleared));
-  }, [getReminderEntries, setReminderEntries]);
-
-  const buyRestock = React.useCallback(
-    (itemId: string, newExpiry: string, quantity?: number): RestockPurchase | null => {
-      const outcome = buyPantryRestock(readPantryData(), itemId, newExpiry, quantity, new Date(), uid);
-      if (!outcome.purchase) return null;
-      applyPantryData(outcome.data);
-      return outcome.purchase;
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const laterRestock = React.useCallback(
-    (itemId: string): string | null => {
-      const outcome = laterPantryRestock(readPantryData(), itemId, new Date());
-      if (!outcome.until) return null;
-      applyPantryData(outcome.data);
-      return outcome.until;
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const removeRestockPurchase = React.useCallback(
-    (purchaseId: string) => {
-      applyPantryData(removePantryRestock(readPantryData(), purchaseId));
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const editRestockPurchase = React.useCallback(
-    (purchaseId: string, input: RestockPurchaseEdit): boolean => {
-      const outcome = editPantryRestock(readPantryData(), purchaseId, input, new Date());
-      if (!outcome.saved) return false;
-      applyPantryData(outcome.data);
-      return true;
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const completeRestockPurchase = React.useCallback(
-    (purchaseId: string): RestockCompleted | null => {
-      const outcome = completePantryRestock(readPantryData(), purchaseId, new Date(), uid);
-      applyPantryData(outcome.data);
-      return outcome.completed;
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const undoRestockCompletion = React.useCallback(
-    (completed: RestockCompleted): boolean => {
-      const outcome = undoPantryRestock(readPantryData(), completed, new Date());
-      if (outcome.restored) applyPantryData(outcome.data);
-      return outcome.restored;
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const gotShoppingItem = React.useCallback(
-    (entry: ShoppingItem): ShoppingUndoToken | null => {
-      const outcome = gotPantryShoppingRow(readPantryData(), entry, new Date());
-      if (!outcome.undo) return null;
-      applyPantryData(outcome.data);
-      return outcome.undo;
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const markShoppingNotFound = React.useCallback(
-    (entry: ShoppingItem): ShoppingUndoToken | null => {
-      const outcome = markPantryShoppingNotFound(readPantryData(), entry, new Date());
-      if (!outcome.undo) return null;
-      applyPantryData(outcome.data);
-      return outcome.undo;
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const clearShoppingNotFound = React.useCallback(
-    (entry: ShoppingItem): ShoppingUndoToken | null => {
-      const outcome = clearPantryShoppingNotFound(readPantryData(), entry);
-      if (!outcome.undo) return null;
-      applyPantryData(outcome.data);
-      return outcome.undo;
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const moveShoppingToNextWeek = React.useCallback(
-    (entry: ShoppingItem): { undo: ShoppingUndoToken; until: string } | null => {
-      const outcome = movePantryShoppingToNextWeek(readPantryData(), entry, new Date());
-      if (!outcome.undo || !outcome.until) return null;
-      applyPantryData(outcome.data);
-      return { undo: outcome.undo, until: outcome.until };
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const undoShoppingChange = React.useCallback(
-    (token: ShoppingUndoToken) => {
-      applyPantryData(undoPantryShoppingChange(readPantryData(), token));
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const addShoppingItemToPantry = React.useCallback(
-    (entry: ShoppingItem): PantryAddResult | null => {
-      const outcome = addPantryShoppingItem(readPantryData(), entry, new Date(), uid);
-      if (!outcome.result) return null;
-      applyPantryData(outcome.data);
-      return outcome.result;
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const dismissShoppingOffer = React.useCallback(
-    (entry: ShoppingItem): boolean => {
-      const outcome = dismissPantryShoppingOffer(readPantryData(), entry, new Date());
-      if (!outcome.dismissed) return false;
-      applyPantryData(outcome.data);
-      return true;
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const completeShoppingTrip = React.useCallback(
-    (entries: ShoppingTripEntryInput[]): ShoppingTripCompleted | null => {
-      const outcome = applyShoppingTrip(readPantryData(), entries, new Date(), uid);
-      if (!outcome) return null;
-      applyPantryData(outcome.data);
-      return outcome.result;
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const undoShoppingTrip = React.useCallback(
-    (token: ShoppingTripUndoToken): boolean => {
-      const outcome = applyUndoTrip(readPantryData(), token);
-      if (!outcome.restored) return false;
-      applyPantryData(outcome.data);
-      return true;
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const adjustQuantity = React.useCallback(
-    (id: string, delta: number) => {
-      applyPantryData(adjustPantryQuantity(readPantryData(), id, delta, new Date(), uid));
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const deleteItem = React.useCallback(
-    (id: string): boolean => {
-      const outcome = deletePantryItem(readPantryData(), id, new Date(), uid);
-      if (!outcome.deleted) return false;
-      applyPantryData(outcome.data);
-      return true;
-    },
-    [applyPantryData, readPantryData],
-  );
-
-  const toggleResetStep = React.useCallback(
-    (stepId: string) => {
-      const current = stateRef.current;
-      const key = weekKey(new Date());
-      const base = current.reset.weekKey === key ? current.reset.done : [];
-      const done = base.includes(stepId) ? base.filter((entry) => entry !== stepId) : [...base, stepId];
-      commit({ ...current, reset: { weekKey: key, done } });
-    },
-    [commit],
-  );
-
   const clearLocalLogs = React.useCallback((options?: { keepItemHistory?: boolean }) => {
-    lastClearedReviewLogRef.current = [];
+    clearKeptUndos();
+    clearRestoreUndo();
     clearReviewLogLocal();
-    lastClearedReminderHistoryRef.current = [];
     clearReminderLocal();
     clearPantryLocal(options);
     clearStoredShoppingTripDraft();
     clearStoredShoppingTripSummary();
-  }, [clearReviewLogLocal, clearReminderLocal, clearPantryLocal]);
+  }, [clearKeptUndos, clearRestoreUndo, clearReviewLogLocal, clearReminderLocal, clearPantryLocal]);
 
-  const loadDemo = React.useCallback((): number => {
-    const now = new Date();
-    const items = createSeedItems(now);
-    commit({ items, reset: emptyReset(now) });
-    clearLocalLogs();
-    return items.length;
-  }, [commit, clearLocalLogs]);
-
-  const resetAll = React.useCallback(() => {
-    const now = new Date();
-    commit({ items: [], reset: emptyReset(now) });
-    clearLocalLogs();
-  }, [commit, clearLocalLogs]);
+  const { toggleResetStep, loadDemo, resetAll } = useResetAndDemo({
+    stateRef,
+    commit,
+    clearLocalData: clearLocalLogs,
+  });
 
   const value = React.useMemo<AppContextValue>(
     () => ({
       items: state.items,
       reset: state.reset,
       hydrated,
-      addItems,
-      completeItem,
-      undoComplete,
-      snoozeDueReminder,
-      snoozeItem,
-      wakeItem,
-      splitItem,
-      undoSplit,
-      updateItem,
-      restoreItem,
-      deleteItem,
-      quickRepeatAction,
-      changeQuickRepeatCycle,
-      pauseQuickRepeatUntil,
+      ...pantryActions,
       moveReviewToToday,
       rescheduleReview,
       undoReviewMoves,
       reviewLog,
+      reviewLogUndo,
       clearReviewLog,
       undoClearReviewLog,
       reminderHistory,
+      reminderHistoryUndo,
       recordReminderEvents,
       clearReminderHistory,
       undoClearReminderHistory,
       restockState,
       itemHistory,
       shoppingState,
-      gotShoppingItem,
-      markShoppingNotFound,
-      clearShoppingNotFound,
-      moveShoppingToNextWeek,
-      undoShoppingChange,
-      addShoppingItemToPantry,
-      dismissShoppingOffer,
-      completeShoppingTrip,
-      undoShoppingTrip,
-      buyRestock,
-      laterRestock,
-      removeRestockPurchase,
-      editRestockPurchase,
-      completeRestockPurchase,
-      undoRestockCompletion,
-      adjustQuantity,
       toggleResetStep,
       loadDemo,
       resetAll,
       exportBackup,
       createRestoreSession,
       applyRestore,
+      restoreUndo,
+      undoRestore,
     }),
     [
       state.items,
       state.reset,
       hydrated,
-      addItems,
-      completeItem,
-      undoComplete,
-      snoozeDueReminder,
-      snoozeItem,
-      wakeItem,
-      splitItem,
-      undoSplit,
-      updateItem,
-      restoreItem,
-      deleteItem,
-      quickRepeatAction,
-      changeQuickRepeatCycle,
-      pauseQuickRepeatUntil,
+      pantryActions,
       moveReviewToToday,
       rescheduleReview,
       undoReviewMoves,
       reviewLog,
+      reviewLogUndo,
       clearReviewLog,
       undoClearReviewLog,
       reminderHistory,
+      reminderHistoryUndo,
       recordReminderEvents,
       clearReminderHistory,
       undoClearReminderHistory,
       restockState,
       itemHistory,
       shoppingState,
-      gotShoppingItem,
-      markShoppingNotFound,
-      clearShoppingNotFound,
-      moveShoppingToNextWeek,
-      undoShoppingChange,
-      addShoppingItemToPantry,
-      dismissShoppingOffer,
-      completeShoppingTrip,
-      undoShoppingTrip,
-      buyRestock,
-      laterRestock,
-      removeRestockPurchase,
-      editRestockPurchase,
-      completeRestockPurchase,
-      undoRestockCompletion,
-      adjustQuantity,
       toggleResetStep,
       loadDemo,
       resetAll,
       exportBackup,
       createRestoreSession,
       applyRestore,
+      restoreUndo,
+      undoRestore,
     ],
   );
 

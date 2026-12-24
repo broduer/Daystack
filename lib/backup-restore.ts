@@ -241,41 +241,40 @@ export function resolveBackupRestore(
   const absent = BACKUP_SECTION_IDS.filter((id) => statuses[id] === "absent");
 
   const storageWrites: BackupStorageWrite[] = [];
-  if (statuses.focusHistory === "replaced") {
-    storageWrites.push({
-      key: FOCUS_LOG_STORAGE_KEY,
-      value: serializeFocusLog(sections.focusHistory),
-    });
-  }
-  if (statuses.savedSearches === "replaced") {
-    storageWrites.push({
-      key: SAVED_SEARCHES_STORAGE_KEY,
-      value: serializeSavedSearches(sections.savedSearches),
-    });
-  }
-  if (statuses.focusGoalMinutes === "replaced") {
-    storageWrites.push({
-      key: FOCUS_GOAL_STORAGE_KEY,
-      value: serializeFocusGoal(sections.focusGoalMinutes),
-    });
-  }
-  if (statuses.heatmapRange === "replaced") {
-    storageWrites.push({
-      key: FOCUS_HEATMAP_STORAGE_KEY,
-      value: serializeFocusHeatmapRange(sections.heatmapRange),
-    });
-  }
-  if (statuses.calendarReminderMinutes === "replaced") {
-    storageWrites.push({
-      key: CALENDAR_STORAGE_KEY,
-      value: serializeCalendarSettings({
-        version: 1,
-        reminderMinutes: sections.calendarReminderMinutes,
-      }),
-    });
+  for (const id of BACKUP_SECTION_IDS) {
+    if (statuses[id] !== "replaced") continue;
+    const write = backupStorageWriteForSection(id, sections);
+    if (write) storageWrites.push(write);
   }
 
   return { sections, statuses, replaced, kept, absent, storageWrites };
+}
+
+/** Storage write for the five sections stored outside AppProvider state. */
+export function backupStorageWriteForSection(
+  id: BackupSectionId,
+  sections: LocalBackupState,
+): BackupStorageWrite | null {
+  switch (id) {
+    case "focusHistory":
+      return { key: FOCUS_LOG_STORAGE_KEY, value: serializeFocusLog(sections.focusHistory) };
+    case "savedSearches":
+      return { key: SAVED_SEARCHES_STORAGE_KEY, value: serializeSavedSearches(sections.savedSearches) };
+    case "focusGoalMinutes":
+      return { key: FOCUS_GOAL_STORAGE_KEY, value: serializeFocusGoal(sections.focusGoalMinutes) };
+    case "heatmapRange":
+      return { key: FOCUS_HEATMAP_STORAGE_KEY, value: serializeFocusHeatmapRange(sections.heatmapRange) };
+    case "calendarReminderMinutes":
+      return {
+        key: CALENDAR_STORAGE_KEY,
+        value: serializeCalendarSettings({
+          version: 1,
+          reminderMinutes: sections.calendarReminderMinutes,
+        }),
+      };
+    default:
+      return null;
+  }
 }
 
 function quantityLabel(count: number, singular: string, plural: string): string {

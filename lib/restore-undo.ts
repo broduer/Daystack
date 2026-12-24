@@ -1,0 +1,263 @@
+import { z } from "zod";
+import {
+  backupExtrasFromLocal,
+  backupStorageWriteForSection,
+  type BackupStorageWrite,
+  type LocalBackupState,
+} from "./backup-restore";
+import {
+  isKeptUndoActive,
+  keptUndoExpiresAt,
+  readStoredKeptUndo,
+  removeStoredKeptUndo,
+  type KeptUndoStorage,
+} from "./kept-undo";
+import {
+  parseBackup,
+  serializeBackup,
+  type ParsedBackup,
+  type PersistedState,
+  type ResetState,
+} from "./storage";
+import type { Item } from "./types";
+
+export const RESTORE_UNDO_STORAGE_KEY = "daystack:restore-undo:v1";
+
+export interface RestoreUndoSnapshot {
+  items: Item[];
+  reset: ResetState;
+  sections: LocalBackupState;
+}
+
+export interface RestoreUndoKeptUndos {
+  /** Raw cleared-log Undo copies from just before the restore, or null when none existed. */
+  reviewLog: string | null;
+  reminderHistory: string | null;
+}
+
+export interface RestoreUndoRecord {
+  /** ISO time just before the confirmed restore. The kept Undo lasts 24 hours. */
+  savedAt: string;
+  snapshot: RestoreUndoSnapshot;
+  keptUndos: RestoreUndoKeptUndos;
+}
+
+export interface RestoreUndoSummary {
+  savedAt: string;
+  expiresAt: number;
+  cardCount: number;
+}
+
+export interface RestoreUndoApplyHooks {
+  applyMain(items: Item[], reset: ResetState): void;
+  applySections(sections: LocalBackupState): void;
+  writeStorage(key: string, value: string): void;
+  /** Restores the cleared-log Undo copies that existed before the restore. */
+  applyKeptUndos?(keptUndos: RestoreUndoKeptUndos): void;
+}
+
+const EMPTY_KEPT_UNDOS: RestoreUndoKeptUndos = { reviewLog: null, reminderHistory: null };
+
+const isoString = z.string().refine((value) => !Number.isNaN(new Date(value).getTime()), {
+  message: "Invalid date",
+});
+
+const keptUndoRawSchema = z.string().max(200_000).nullable();
+
+const restoreUndoFileSchema = z.object({
+  version: z.literal(1),
+  savedAt: isoString,
+  backup: z.unknown(),
+  keptUndos: z
+    .object({ reviewLog: keptUndoRawSchema, reminderHistory: keptUndoRawSchema })
+    .optional(),
+});
+
+function fullSectionsFromBackup(parsed: ParsedBackup): LocalBackupState | null {
+  if (
+    parsed.focusHistory === null ||
+    parsed.savedSearches === null ||
+    parsed.itemHistory === null ||
+    parsed.reminderHistory === null ||
+    parsed.restockState === null ||
+    parsed.shoppingState === null ||
+    parsed.reviewMoveLog === null ||
+    parsed.focusGoalMinutes === null ||
+    parsed.heatmapRange === null ||
+    parsed.calendarReminderMinutes === null
+  ) {
+    return null;
+  }
+  return {
+    focusHistory: parsed.focusHistory,
+    savedSearches: parsed.savedSearches,
+    itemHistory: parsed.itemHistory,
+    reminderHistory: parsed.reminderHistory,
+    restockState: parsed.restockState,
+    shoppingState: parsed.shoppingState,
+    reviewMoveLog: parsed.reviewMoveLog,
+    focusGoalMinutes: parsed.focusGoalMinutes,
+    heatmapRange: parsed.heatmapRange,
+    calendarReminderMinutes: parsed.calendarReminderMinutes,
+  };
+}
+
+/** Captures the complete state just before a confirmed restore. */
+export function createRestoreUndoRecord(
+  state: PersistedState,
+  sections: LocalBackupState,
+  now: Date = new Date(),
+  keptUndos: RestoreUndoKeptUndos = EMPTY_KEPT_UNDOS,
+): RestoreUndoRecord {
+  const savedAt = now.toISOString();
+  const raw = serializeBackup(
+    { items: state.items, reset: state.reset },
+    now,
+    backupExtrasFromLocal(sections),
+  );
+  const parsed = parseBackup(raw, now);
+  const allSections = parsed ? fullSectionsFromBackup(parsed) : null;
+  if (!parsed || !allSections) {
+    throw new Error("Could not build the restore Undo snapshot.");
+  }
+  return {
+    savedAt,
+    snapshot: {
+      items: JSON.parse(JSON.stringify(parsed.items)) as Item[],
+      reset: JSON.parse(JSON.stringify(parsed.reset)) as ResetState,
+      sections: JSON.parse(JSON.stringify(allSections)) as LocalBackupState,
+    },
+    keptUndos: {
+      reviewLog: keptUndos.reviewLog,
+      reminderHistory: keptUndos.reminderHistory,
+    },
+  };
+}
+
+export function restoreUndoExpiresAt(record: Pick<RestoreUndoRecord, "savedAt">): number {
+  return keptUndoExpiresAt(record.savedAt);
+}
+
+export function isRestoreUndoActive(record: Pick<RestoreUndoRecord, "savedAt">, now: Date): boolean {
+  return isKeptUndoActive(record.savedAt, now);
+}
+
+export function restoreUndoSummary(record: RestoreUndoRecord): RestoreUndoSummary {
+  return {
+    savedAt: record.savedAt,
+    expiresAt: restoreUndoExpiresAt(record),
+    cardCount: record.snapshot.items.length,
+  };
+}
+
+export function serializeRestoreUndo(record: RestoreUndoRecord): string {
+  const savedAt = new Date(record.savedAt);
+  if (Number.isNaN(savedAt.getTime())) throw new Error("Invalid restore Undo time.");
+  const backup = JSON.parse(
+    serializeBackup(
+      { items: record.snapshot.items, reset: record.snapshot.reset },
+      savedAt,
+      backupExtrasFromLocal(record.snapshot.sections),
+    ),
+  ) as unknown;
+  return JSON.stringify({
+    version: 1,
+    savedAt: savedAt.toISOString(),
+    backup,
+    keptUndos: record.keptUndos,
+  });
+}
+
+/** Parses a stored restore-Undo snapshot and returns null when it is bad or older than 24 hours. */
+export function parseRestoreUndo(
+  raw: string | null,
+  now: Date = new Date(),
+): RestoreUndoRecord | null {
+  if (!raw) return null;
+  try {
+    const parsed = restoreUndoFileSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) return null;
+    if (!isKeptUndoActive(parsed.data.savedAt, now)) return null;
+    const backup = parseBackup(JSON.stringify(parsed.data.backup), now);
+    const sections = backup ? fullSectionsFromBackup(backup) : null;
+    if (!backup || !sections) return null;
+    const record: RestoreUndoRecord = {
+      savedAt: new Date(parsed.data.savedAt).toISOString(),
+      snapshot: {
+        items: backup.items,
+        reset: backup.reset,
+        sections,
+      },
+      keptUndos: parsed.data.keptUndos ?? EMPTY_KEPT_UNDOS,
+    };
+    return isRestoreUndoActive(record, now) ? record : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Reads a kept restore-Undo record and removes a malformed or expired value from storage. */
+export function loadStoredRestoreUndo(
+  storage: Pick<KeptUndoStorage, "getItem" | "removeItem"> | null,
+  now: Date = new Date(),
+): RestoreUndoRecord | null {
+  return readStoredKeptUndo(storage, RESTORE_UNDO_STORAGE_KEY, parseRestoreUndo, now);
+}
+
+/** Saves a pre-restore snapshot. A later restore overwrites any earlier saved copy. */
+export function persistStoredRestoreUndo(
+  storage: Pick<KeptUndoStorage, "setItem"> | null,
+  record: RestoreUndoRecord,
+): void {
+  if (!storage) return;
+  storage.setItem(RESTORE_UNDO_STORAGE_KEY, serializeRestoreUndo(record));
+}
+
+export function clearStoredRestoreUndo(
+  storage: Pick<KeptUndoStorage, "removeItem"> | null | undefined,
+): void {
+  removeStoredKeptUndo(storage, RESTORE_UNDO_STORAGE_KEY);
+}
+
+/** Storage writes for the five sections kept outside AppProvider state. */
+export function restoreUndoStorageWrites(sections: LocalBackupState): BackupStorageWrite[] {
+  const ids = [
+    "focusHistory",
+    "savedSearches",
+    "focusGoalMinutes",
+    "heatmapRange",
+    "calendarReminderMinutes",
+  ] as const;
+  const writes: BackupStorageWrite[] = [];
+  for (const id of ids) {
+    const write = backupStorageWriteForSection(id, sections);
+    if (write) writes.push(write);
+  }
+  return writes;
+}
+
+/** Applies every card, checklist, and section in a restore-Undo snapshot. */
+export function applyRestoreUndoRecord(record: RestoreUndoRecord, hooks: RestoreUndoApplyHooks): void {
+  hooks.applyMain(record.snapshot.items, record.snapshot.reset);
+  hooks.applySections(record.snapshot.sections);
+  for (const write of restoreUndoStorageWrites(record.snapshot.sections)) {
+    hooks.writeStorage(write.key, write.value);
+  }
+  hooks.applyKeptUndos?.(record.keptUndos);
+}
+
+/**
+ * Undoes the last confirmed restore when its saved copy is still inside the
+ * 24-hour window, then clears that saved copy.
+ */
+export function undoStoredRestore(
+  storage: Pick<KeptUndoStorage, "getItem" | "removeItem"> | null,
+  hooks: RestoreUndoApplyHooks,
+  now: Date = new Date(),
+): boolean {
+  const record = loadStoredRestoreUndo(storage, now);
+  if (!record) return false;
+  applyRestoreUndoRecord(record, hooks);
+  clearStoredRestoreUndo(storage);
+  return true;
+}

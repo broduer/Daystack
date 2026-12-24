@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
 import { useApp } from "@/components/app-provider";
+import { useShellDialogs } from "@/components/use-shell-dialogs";
 import { usePwa } from "@/components/pwa-provider";
 import { cn } from "@/lib/utils";
 import { pageHeadingForPath } from "@/lib/page-headings";
@@ -81,34 +82,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { items, hydrated, loadDemo, resetAll } = useApp();
   const { toast } = useToast();
   const { isStandalone, install, canInstall } = usePwa();
-  const [demoDialogOpen, setDemoDialogOpen] = React.useState(false);
-  const [clearDialogOpen, setClearDialogOpen] = React.useState(false);
   const navRef = React.useRef<HTMLElement>(null);
   const hasData = items.length > 0;
-
-  const loadDemoNow = React.useCallback(() => {
-    const count = loadDemo();
-    setDemoDialogOpen(false);
-    toast({
-      title: "Demo mode loaded",
-      description: `${count} cards are ready across Today, Pantry, Vault, and Week.`,
-      tone: "success",
-    });
-    if (pathname !== "/") router.push("/");
-  }, [loadDemo, pathname, router, toast]);
-
-  const handleDemoClick = React.useCallback(() => {
-    if (!hydrated) return;
-    if (hasData) setDemoDialogOpen(true);
-    else loadDemoNow();
-  }, [hydrated, hasData, loadDemoNow]);
-
-  const confirmClear = React.useCallback(() => {
-    resetAll();
-    setClearDialogOpen(false);
-    toast({ title: "Local data cleared", description: "Daystack is empty again. Dump something or load demo mode." });
-    if (pathname !== "/") router.push("/");
-  }, [resetAll, pathname, router, toast]);
+  const push = React.useCallback((href: string) => router.push(href), [router]);
+  const {
+    demoDialogOpen,
+    clearDialogOpen,
+    closeDialog,
+    loadDemoNow,
+    handleDemoClick,
+    openClearDialog,
+    confirmClear,
+  } = useShellDialogs({
+    hydrated,
+    hasData,
+    pathname,
+    push,
+    loadDemo,
+    resetAll,
+    toast,
+  });
 
   // Move keyboard focus to the active tab in the bottom bar after navigation.
   React.useEffect(() => {
@@ -282,7 +275,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {hasData ? (
               <button
                 type="button"
-                onClick={() => setClearDialogOpen(true)}
+                onClick={openClearDialog}
                 className="rounded-full px-2 py-1 font-semibold text-faint transition hover:bg-white/[0.05] hover:text-muted"
               >
                 Clear
@@ -352,12 +345,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <Modal
         open={demoDialogOpen}
-        onClose={() => setDemoDialogOpen(false)}
+        onClose={closeDialog}
         title="Load demo mode?"
         description="This replaces the cards on this device with the Daystack demo stack. Your current items will be removed."
         footer={
           <>
-            <Button variant="ghost" onClick={() => setDemoDialogOpen(false)}>
+            <Button variant="ghost" onClick={closeDialog}>
               Keep my data
             </Button>
             <Button variant="primary" onClick={loadDemoNow}>
@@ -370,12 +363,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <Modal
         open={clearDialogOpen}
-        onClose={() => setClearDialogOpen(false)}
+        onClose={closeDialog}
         title="Clear all local data?"
         description="This removes every card and checklist item saved in this browser. It cannot be undone."
         footer={
           <>
-            <Button variant="ghost" onClick={() => setClearDialogOpen(false)}>
+            <Button variant="ghost" onClick={closeDialog}>
               Cancel
             </Button>
             <Button variant="danger" onClick={confirmClear}>

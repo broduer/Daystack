@@ -72,7 +72,7 @@ function restoreOutcomeText(
  * for every section, and asks before replacing local data.
  */
 export function BackupControls({ variant = "card" }: { variant?: "card" | "compact" }) {
-  const { items, hydrated, exportBackup, createRestoreSession, applyRestore } = useApp();
+  const { items, hydrated, exportBackup, createRestoreSession, applyRestore, undoRestore } = useApp();
   const { toast } = useToast();
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [pending, setPending] = React.useState<PendingRestore | null>(null);
@@ -154,6 +154,24 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     });
   };
 
+  const handleUndoRestore = () => {
+    const undone = undoRestore();
+    toast(
+      undone
+        ? {
+            title: "Restore undone",
+            description:
+              "Your cards, checklist, and saved sections are back as they were before the restore.",
+            tone: "success",
+          }
+        : {
+            title: "Could not undo restore",
+            description: "The 24-hour Undo copy has expired or is no longer available.",
+            tone: "danger",
+          },
+    );
+  };
+
   const confirmRestore = () => {
     if (!pending) return;
     const restoring = pending;
@@ -176,8 +194,13 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       .join(" ");
     toast({
       title: "Backup restored",
-      description: `${cardCount(count)} ${count === 1 ? "is" : "are"} back on this device.${sectionText ? ` ${sectionText}` : ""}`,
+      description: `${cardCount(count)} ${count === 1 ? "is" : "are"} back on this device.${sectionText ? ` ${sectionText}` : ""} Undo is kept for 24 hours in Settings.`,
       tone: "success",
+      duration: 9000,
+      action: {
+        label: "Undo",
+        onClick: handleUndoRestore,
+      },
     });
   };
 
