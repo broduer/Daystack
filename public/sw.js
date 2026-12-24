@@ -1,5 +1,5 @@
 /* Daystack service worker: offline app shell for the web/PWA build. */
-const CACHE_NAME = "daystack-shell-v4";
+const CACHE_NAME = "daystack-shell-v5";
 const SHARE_CACHE = "daystack-share-v1";
 const SHARE_META_KEY = "/__daystack-share-meta__";
 const SHARE_IMAGE_KEY = "/__daystack-share-image__";
@@ -20,6 +20,8 @@ const CORE_ASSETS = [
   "/vault/",
   "/week",
   "/week/",
+  "/search",
+  "/search/",
 ];
 const OFFLINE_HTML =
   "<!doctype html><title>Daystack is offline</title><body style='background:#080907;color:#f4f3ea;font-family:system-ui;padding:2rem'><h1>Daystack is offline</h1><p>Open the app once while online to save the shell for offline use.</p></body>";
@@ -80,7 +82,7 @@ async function cacheAsset(cache, url, seen) {
 
   const type = response.headers.get("content-type") ?? "";
   const pathname = url.split("?")[0];
-  const isHtml = /text\/html/i.test(type) || pathname === "/" || /^\/(?:dump|pantry|vault|week)\/?$/.test(pathname);
+  const isHtml = /text\/html/i.test(type) || pathname === "/" || /^\/(?:dump|pantry|vault|week|search)\/?$/.test(pathname);
   const isCss = /text\/css/i.test(type) || pathname.endsWith(".css");
 
   await cache.put(url, response.clone());

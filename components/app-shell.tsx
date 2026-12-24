@@ -9,6 +9,7 @@ import {
   Inbox,
   ListTodo,
   Plus,
+  Search as SearchIcon,
   ShieldCheck,
   Sparkles,
   Utensils,
@@ -61,6 +62,12 @@ const NAV_ITEMS: NavItem[] = [
     label: "Week",
     icon: CalendarDays,
     isActive: (pathname) => pathname === "/week" || pathname.startsWith("/week/"),
+  },
+  {
+    href: "/search",
+    label: "Search",
+    icon: SearchIcon,
+    isActive: (pathname) => pathname === "/search" || pathname.startsWith("/search/"),
   },
 ];
 
@@ -268,7 +275,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         aria-label="Main navigation"
         className="pb-safe-bar fixed inset-x-0 bottom-0 z-40 border-t border-line/80 bg-surface/92 backdrop-blur-xl lg:hidden"
       >
-        <ul className="mx-auto grid h-[4.25rem] max-w-lg grid-cols-5 px-2">
+        <ul className="mx-auto grid h-[4.25rem] max-w-lg grid-cols-6 px-2">
           {NAV_ITEMS.map((item) => {
             const active = item.isActive(pathname);
             const Icon = item.icon;
