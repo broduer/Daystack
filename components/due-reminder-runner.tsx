@@ -23,7 +23,18 @@ import {
   type DueReminderAction,
 } from "@/lib/due-reminders";
 import { formatDueTime, formatShortDate } from "@/lib/dates";
-import { getFocusNotificationPermission } from "@/lib/focus";
+import {
+  collectFiredDueScheduleEntries,
+  firedDueScheduleEvents,
+} from "@/lib/due-schedule";
+import { getFocusNotificationPermission, type FocusNotificationPermission } from "@/lib/focus";
+import {
+  getNativeReminderPlatform,
+  subscribeNativeReminderActions,
+  syncNativeDueReminders,
+  type NativeReminderActionEvent,
+  type NativeReminderPlatform,
+} from "@/lib/native-reminders";
 import { collectMissedReminderEvents } from "@/lib/reminder-history";
 
 const CHECK_INTERVAL_MS = 10_000;
@@ -92,7 +103,11 @@ async function showDueReminderNotification(reminder: DueReminder): Promise<boole
   return false;
 }
 
-/** Watches timed cards while the app is open and alerts once per card and due time. */
+/**
+ * Watches timed cards and alerts once per card and due time. On the web it
+ * alerts while the app is open. In the phone app, the same cards are also
+ * scheduled with the OS so they fire while the app is closed.
+ */
 export function DueReminderRunner() {
   const {
     items,
@@ -109,6 +124,13 @@ export function DueReminderRunner() {
   toastRef.current = toast;
   const historyRef = React.useRef(reminderHistory);
   historyRef.current = reminderHistory;
+  const hydratedRef = React.useRef(false);
+  const focusHydratedRef = React.useRef(false);
+  const pendingNativeEventsRef = React.useRef<NativeReminderActionEvent[]>([]);
+  const [nativePlatform, setNativePlatform] = React.useState<
+    NativeReminderPlatform | null | undefined
+  >(undefined);
+  const [nativeReady, setNativeReady] = React.useState(false);
 
   const applyReminderAction = React.useCallback(
     (action: DueReminderAction, itemId: string) => {
@@ -179,6 +201,109 @@ export function DueReminderRunner() {
   const applyActionRef = React.useRef(applyReminderAction);
   applyActionRef.current = applyReminderAction;
 
+  const handleNativeEvent = React.useCallback(
+    (event: NativeReminderActionEvent) => {
+      if (event.reminderKey) {
+        saveSentKeys(appendDueReminderKeys(readSentKeys(), [event.reminderKey]));
+      }
+      if (event.action) {
+        applyActionRef.current(event.action, event.itemId);
+        return;
+      }
+      if (event.itemTitle && event.dueAt) {
+        recordReminderEvents([
+          {
+            itemId: event.itemId,
+            itemTitle: event.itemTitle,
+            dueAt: event.dueAt,
+            outcome: "shown",
+            occurredAt: new Date().toISOString(),
+          },
+        ]);
+      }
+      requestOpenCard(event.itemId);
+    },
+    [recordReminderEvents],
+  );
+  const handleNativeEventRef = React.useRef(handleNativeEvent);
+  handleNativeEventRef.current = handleNativeEvent;
+
+  React.useEffect(() => {
+    setNativePlatform(getNativeReminderPlatform());
+  }, []);
+
+  React.useEffect(() => {
+    if (!nativePlatform) return;
+    return subscribeNativeReminderActions((event) => {
+      if (hydratedRef.current && focusHydratedRef.current) {
+        handleNativeEventRef.current(event);
+      } else {
+        pendingNativeEventsRef.current.push(event);
+      }
+    });
+  }, [nativePlatform]);
+
+  React.useEffect(() => {
+    hydratedRef.current = hydrated;
+    focusHydratedRef.current = focusHydrated;
+    if (!hydrated || !focusHydrated) return;
+    const queued = pendingNativeEventsRef.current.splice(0);
+    for (const event of queued) handleNativeEventRef.current(event);
+  }, [hydrated, focusHydrated]);
+
+  // In the phone app, hand future timed cards to the OS scheduler. When the
+  // app opens or returns, mark reminders that fired while closed as shown.
+  React.useEffect(() => {
+    if (!hydrated || !focusHydrated || !nativePlatform) return;
+    let cancelled = false;
+    let running = false;
+
+    const sync = async () => {
+      if (cancelled || running) return;
+      running = true;
+      try {
+        setNativeReady(false);
+        const now = new Date();
+        const result = await syncNativeDueReminders({
+          items,
+          now,
+          notify,
+          sentKeys: readSentKeys(),
+        });
+        if (cancelled) return;
+        const fired = collectFiredDueScheduleEntries(
+          result.fired,
+          now,
+          historyRef.current,
+          readSentKeys(),
+        );
+        if (fired.length > 0) {
+          saveSentKeys(appendDueReminderKeys(readSentKeys(), fired.map((entry) => entry.key)));
+          recordReminderEvents(firedDueScheduleEvents(fired));
+        }
+        setNativeReady(result.ready);
+      } catch (error) {
+        console.warn("[daystack] Could not sync background reminders.", error);
+        if (!cancelled) setNativeReady(false);
+      } finally {
+        running = false;
+      }
+    };
+
+    void sync();
+    const onFocus = () => void sync();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void sync();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [items, notify, hydrated, focusHydrated, nativePlatform, recordReminderEvents]);
+
   React.useEffect(() => {
     if (!hydrated) return;
     const fromUrl = dueReminderActionFromLocation(window.location.search);
@@ -212,6 +337,10 @@ export function DueReminderRunner() {
 
   React.useEffect(() => {
     if (!hydrated || !focusHydrated || !notify) return;
+    if (nativePlatform === undefined) return;
+    // On a phone, wait for the OS schedule to sync before the open-app runner
+    // takes over the same reminders.
+    if (nativePlatform !== null && !nativeReady) return;
     let cancelled = false;
     let running = false;
 
@@ -220,7 +349,8 @@ export function DueReminderRunner() {
       running = true;
       try {
         const now = new Date();
-        const permission = getFocusNotificationPermission();
+        const permission: FocusNotificationPermission =
+          nativePlatform !== null ? "granted" : getFocusNotificationPermission();
         const due = collectDueReminders({
           items,
           now,
@@ -235,7 +365,9 @@ export function DueReminderRunner() {
           const latest = readSentKeys();
           if (latest.includes(reminder.key)) continue;
           saveSentKeys(appendDueReminderKeys(latest, [reminder.key]));
-          const shown = await showDueReminderNotification(reminder);
+          // The phone notification is already scheduled with the OS.
+          const shown =
+            nativePlatform !== null ? true : await showDueReminderNotification(reminder);
           if (cancelled) return;
           if (!shown) {
             saveSentKeys(readSentKeys().filter((key) => key !== reminder.key));
@@ -294,7 +426,7 @@ export function DueReminderRunner() {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [items, hydrated, focusHydrated, notify, recordReminderEvents]);
+  }, [items, hydrated, focusHydrated, notify, recordReminderEvents, nativePlatform, nativeReady]);
 
   return null;
 }

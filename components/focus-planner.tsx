@@ -21,21 +21,38 @@ import {
   normalizeFocusMinutes,
 } from "@/lib/focus";
 import { formatMinutes, formatShortDate, formatTime } from "@/lib/dates";
+import { getNativeReminderPlatform } from "@/lib/native-reminders";
 import type { ScoredItem } from "@/lib/stack";
 import type { Item } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const TONE_MAP = { danger: "danger", warn: "warn", accent: "accent", neutral: "neutral" } as const;
 
-function NotifyToggle({ notify, onToggle }: { notify: boolean; onToggle: () => void }) {
+function NotifyToggle({
+  notify,
+  native,
+  onToggle,
+}: {
+  notify: boolean;
+  native: boolean;
+  onToggle: () => void;
+}) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={notify}
-      aria-label="Notify for due times and timer ends"
+      aria-label={native ? "Notify for due times" : "Notify for due times and timer ends"}
       onClick={onToggle}
-      title={notify ? "Due-time and timer alerts are on" : "Turn on due-time and timer alerts"}
+      title={
+        native
+          ? notify
+            ? "Due-time reminders are on, even while Daystack is closed"
+            : "Turn on due-time reminders, even while Daystack is closed"
+          : notify
+            ? "Due-time and timer alerts are on"
+            : "Turn on due-time and timer alerts"
+      }
       className={cn(
         "inline-flex h-9 items-center gap-2 rounded-full border px-3 text-[11px] font-semibold transition",
         notify
@@ -83,6 +100,11 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
   const { toast } = useToast();
   const [customDraft, setCustomDraft] = React.useState(() => (isFocusChoice(minutes) ? "" : String(minutes)));
   const editingCustomRef = React.useRef(false);
+  const [nativeReminders, setNativeReminders] = React.useState(false);
+
+  React.useEffect(() => {
+    setNativeReminders(getNativeReminderPlatform() !== null);
+  }, []);
 
   React.useEffect(() => {
     if (editingCustomRef.current) return;
@@ -175,7 +197,7 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <NotifyToggle notify={notify} onToggle={() => void toggleNotify()} />
+              <NotifyToggle notify={notify} native={nativeReminders} onToggle={() => void toggleNotify()} />
               <Button variant="ghost" size="sm" className="h-9 px-3 text-xs" onClick={exitFocus}>
                 <X className="h-3.5 w-3.5" strokeWidth={2} />
                 End focus
@@ -345,7 +367,7 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
                   <span className="text-[11px] text-faint">min</span>
                 </label>
               </div>
-              <NotifyToggle notify={notify} onToggle={() => void toggleNotify()} />
+              <NotifyToggle notify={notify} native={nativeReminders} onToggle={() => void toggleNotify()} />
             </div>
           </div>
 

@@ -40,6 +40,10 @@ import {
   parseFocusGoal,
   serializeFocusGoal,
 } from "@/lib/focus-goal";
+import {
+  getNativeReminderPlatform,
+  requestNativeReminderPermission,
+} from "@/lib/native-reminders";
 
 interface FocusContextValue {
   hydrated: boolean;
@@ -372,13 +376,47 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
 
   const toggleNotify = React.useCallback(async () => {
     const current = stateRef.current;
+    const native = getNativeReminderPlatform() !== null;
     if (current.notify) {
       commit({ ...current, notify: false });
       toast({
         title: "Reminders off",
-        description: "Timed card notifications and the timer alert are off. The in-app focus reminder still shows.",
+        description: native
+          ? "Timed card notifications are off. In-app reminders still show."
+          : "Timed card notifications and the timer alert are off. The in-app focus reminder still shows.",
         tone: "default",
       });
+      return;
+    }
+    if (native) {
+      const nativePermission = await requestNativeReminderPermission();
+      if (nativePermission === "granted") {
+        commit({ ...stateRef.current, notify: true });
+        toast({
+          title: "Reminders on",
+          description: "Daystack will alert you when a timed card is due, even when the app is closed.",
+          tone: "success",
+        });
+      } else if (nativePermission === "denied") {
+        toast({
+          title: "Notifications are blocked",
+          description: "Allow notifications for Daystack in your phone settings, or keep the in-app reminder.",
+          tone: "danger",
+        });
+      } else if (nativePermission === "default") {
+        toast({
+          title: "Notification prompt dismissed",
+          description:
+            "Turn the switch on again and choose Allow to get due-time reminders, even when Daystack is closed.",
+          tone: "default",
+        });
+      } else {
+        toast({
+          title: "Notifications are not supported",
+          description: "This device did not allow local notifications. In-app reminders still show.",
+          tone: "danger",
+        });
+      }
       return;
     }
     const permission: FocusNotificationPermission = getFocusNotificationPermission();

@@ -1,21 +1,71 @@
 "use client";
 
 import * as React from "react";
-import { BellRing, Trash2 } from "lucide-react";
+import { BellRing, Smartphone, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
 import { useApp } from "@/components/app-provider";
+import { useFocus } from "@/components/focus-provider";
 import { ReminderHistoryList } from "@/components/reminder-history-list";
+import type { FocusNotificationPermission } from "@/lib/focus";
+import {
+  getNativeReminderPermission,
+  getNativeReminderPlatform,
+  type NativeReminderPlatform,
+} from "@/lib/native-reminders";
 import { REMINDER_HISTORY_LIMIT } from "@/lib/reminder-history";
 
 export function SettingsView() {
   const { hydrated, reminderHistory, clearReminderHistory, undoClearReminderHistory } = useApp();
+  const { notify, toggleNotify } = useFocus();
   const { toast } = useToast();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
+  const [nativePlatform] = React.useState<NativeReminderPlatform | null>(() =>
+    getNativeReminderPlatform(),
+  );
+  const [nativePermission, setNativePermission] =
+    React.useState<FocusNotificationPermission | null>(null);
+
+  React.useEffect(() => {
+    if (!nativePlatform) return;
+    let cancelled = false;
+    const refresh = () => {
+      void getNativeReminderPermission().then((permission) => {
+        if (!cancelled) setNativePermission(permission);
+      });
+    };
+    setNativePermission(null);
+    refresh();
+    const onFocus = () => refresh();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [nativePlatform, notify]);
 
   if (!hydrated) return null;
+
+  const backgroundStatus = !nativePlatform
+    ? "Phone app only"
+    : !notify
+      ? "Off"
+      : nativePermission === null
+        ? "Checking…"
+        : nativePermission === "denied"
+          ? "Not allowed"
+          : nativePermission === "default"
+            ? "Needs permission"
+            : nativePermission === "unsupported"
+              ? "Unavailable"
+              : "On";
 
   const handleConfirm = () => {
     const count = reminderHistory.length;
@@ -49,8 +99,69 @@ export function SettingsView() {
             Reminders<span className="text-accent">, sorted.</span>
           </>
         }
-        description="See what Daystack reminded you about, and when. The last 20 reminders on this device, newest first."
+        description="Turn on background reminders and see what Daystack reminded you about, and when. The last 20 reminders on this device, newest first."
       />
+
+      <section
+        aria-labelledby="settings-background-reminders-title"
+        className="mt-7 rounded-[2rem] border border-line bg-surface/80 p-4 shadow-card sm:p-6"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.18em] text-faint">
+              <Smartphone className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
+              Background reminders
+            </p>
+            <h2
+              id="settings-background-reminders-title"
+              className="mt-2 font-display text-2xl font-semibold leading-tight tracking-[-0.02em] text-ink"
+            >
+              Reminders while the app is closed
+            </h2>
+          </div>
+          <span className="rounded-full border border-line bg-canvas/45 px-2.5 py-1 text-[11px] font-bold text-muted">
+            {backgroundStatus}
+          </span>
+        </div>
+        {nativePlatform ? (
+          <>
+            <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
+              Your phone schedules timed cards with the system, so due reminders still fire when
+              Daystack is closed. Done and the three snooze choices in the notification open
+              Daystack and update the card and history.
+            </p>
+            {notify && nativePermission && nativePermission !== "granted" ? (
+              <p className="mt-2 max-w-xl text-xs leading-relaxed text-danger">
+                {nativePermission === "denied"
+                  ? "Notifications are blocked for Daystack. Allow them in your phone settings so reminders can fire."
+                  : nativePermission === "default"
+                    ? "Notification permission is missing. Turn background reminders off, then on again to allow it."
+                    : "This device did not allow local notifications. In-app reminders still show."}
+              </p>
+            ) : null}
+            <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-line/70 bg-canvas/30 p-3">
+              <Button
+                type="button"
+                variant={notify ? "secondary" : "primary"}
+                size="sm"
+                onClick={() => void toggleNotify()}
+                className="h-11 px-3.5 text-xs"
+              >
+                {notify ? "Turn off background reminders" : "Turn on background reminders"}
+              </Button>
+              <p className="text-[11px] leading-relaxed text-faint">
+                Daystack schedules up to 60 upcoming timers. Your phone must allow notifications
+                for Daystack.
+              </p>
+            </div>
+          </>
+        ) : (
+          <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
+            Browsers cannot schedule local notifications, so closed-app reminders need the Daystack
+            phone app. While Daystack is open, timed cards still alert when alerts are on.
+          </p>
+        )}
+      </section>
 
       <section
         aria-labelledby="settings-reminder-history-title"
