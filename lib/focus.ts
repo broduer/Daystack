@@ -52,19 +52,37 @@ export interface FocusSession {
   durationSec: number;
   secondsLeft: number;
   status: FocusSessionStatus;
+  /** Wall-clock end time while running, so throttled tabs and sleep do not stretch the timer. */
+  endsAt: number | null;
 }
 
-export function createFocusSession(itemId: string, minutes: number): FocusSession {
+export function createFocusSession(itemId: string, minutes: number, nowMs = Date.now()): FocusSession {
   const durationSec = Number.isFinite(minutes) ? Math.max(0, Math.round(minutes * 60)) : 0;
   return {
     itemId,
     durationSec,
     secondsLeft: durationSec,
     status: durationSec === 0 ? "complete" : "running",
+    endsAt: durationSec === 0 ? null : nowMs + durationSec * 1000,
   };
 }
 
-/** Advances a running timer. It stops at zero and becomes complete. Paused or complete timers do not change. */
+/**
+ * Resyncs a running timer with the wall clock. This is what the UI calls on ticks,
+ * focus, and visibility changes, so delayed intervals still show the real time left.
+ */
+export function syncFocusSession(session: FocusSession, nowMs: number): FocusSession {
+  if (session.status !== "running" || session.endsAt === null) return session;
+  const remainingMs = session.endsAt - nowMs;
+  if (remainingMs <= 0) {
+    return { ...session, secondsLeft: 0, status: "complete", endsAt: null };
+  }
+  const secondsLeft = Math.ceil(remainingMs / 1000);
+  if (secondsLeft === session.secondsLeft) return session;
+  return { ...session, secondsLeft, endsAt: session.endsAt };
+}
+
+/** Advances a running timer by elapsed seconds. It stops at zero and becomes complete. Paused or complete timers do not change. */
 export function focusTick(session: FocusSession, elapsedSec = 1): FocusSession {
   if (session.status !== "running") return session;
   const elapsed = Number.isFinite(elapsedSec) ? Math.max(0, Math.floor(elapsedSec)) : 0;
@@ -74,12 +92,17 @@ export function focusTick(session: FocusSession, elapsedSec = 1): FocusSession {
     ...session,
     secondsLeft,
     status: secondsLeft === 0 ? "complete" : "running",
+    endsAt: secondsLeft === 0 || session.endsAt === null ? null : session.endsAt,
   };
 }
 
-export function toggleFocusPause(session: FocusSession): FocusSession {
-  if (session.status === "running") return { ...session, status: "paused" };
-  if (session.status === "paused") return { ...session, status: "running" };
+/** Pauses from the remaining time, or resumes with a fresh wall-clock deadline. */
+export function toggleFocusPause(session: FocusSession, nowMs = Date.now()): FocusSession {
+  if (session.status === "running") return { ...session, status: "paused", endsAt: null };
+  if (session.status === "paused") {
+    if (session.secondsLeft <= 0) return { ...session, status: "complete", endsAt: null };
+    return { ...session, status: "running", endsAt: nowMs + session.secondsLeft * 1000 };
+  }
   return session;
 }
 

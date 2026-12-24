@@ -13,6 +13,7 @@ import {
   type ShareCache,
   type ShareCacheStorage,
 } from "@/lib/share";
+import { GET as shareTargetGet, POST as shareTargetPost } from "@/app/share-target/route";
 
 function imageFile(type = "image/png", size = 1024, name = "receipt.png"): File {
   return new File([new Uint8Array(size)], name, { type });
@@ -206,5 +207,58 @@ describe("service worker share payload", () => {
   it("returns null when no share is waiting", async () => {
     const { storage } = fakeCacheStorage({});
     expect(await takeSharedPayload({ cacheStorage: storage })).toBeNull();
+  });
+});
+
+describe("server share-target fallback", () => {
+  function shareRequest(fields: Record<string, string>, image?: File): Request {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) form.set(key, value);
+    if (image) form.set("image", image);
+    return new Request("http://localhost/share-target", { method: "POST", body: form });
+  }
+
+  it("redirects GET /share-target to Dump", async () => {
+    const response = await shareTargetGet(new Request("http://localhost/share-target"));
+    expect(response.status).toBe(303);
+    expect(new URL(response.headers.get("location")!).pathname).toBe("/dump");
+  });
+
+  it("passes a text share through the redirect to Dump", async () => {
+    const response = await shareTargetPost(
+      shareRequest({ title: "Electric bill", text: "Electric bill $142 due Friday", url: "https://example.com/bill" }),
+    );
+    expect(response.status).toBe(303);
+    const target = new URL(response.headers.get("location")!);
+    expect(target.pathname).toBe("/dump");
+    expect(target.searchParams.get("shareTitle")).toBe("Electric bill");
+    expect(target.searchParams.get("shareText")).toBe("Electric bill $142 due Friday");
+    expect(target.searchParams.get("shareUrl")).toBe("https://example.com/bill");
+    expect(target.searchParams.get("shareError")).toBeNull();
+  });
+
+  it("keeps the caption and note when a photo share hits the server fallback", async () => {
+    const image = new File([new Uint8Array([137, 80, 78, 71])], "receipt.png", { type: "image/png" });
+    const response = await shareTargetPost(
+      shareRequest({ text: "Receipt from corner shop", url: "https://example.com" }, image),
+    );
+    expect(response.status).toBe(303);
+    const target = new URL(response.headers.get("location")!);
+    expect(target.pathname).toBe("/dump");
+    expect(target.searchParams.get("shareError")).toBe("photo");
+    expect(target.searchParams.get("shareText")).toBe("Receipt from corner shop");
+    expect(target.searchParams.get("shareUrl")).toBe("https://example.com");
+  });
+
+  it("marks a photo-only share with the photo fallback and an empty share as a read error", async () => {
+    const image = new File([new Uint8Array([137, 80, 78, 71])], "receipt.png", { type: "image/png" });
+    const photoResponse = await shareTargetPost(shareRequest({}, image));
+    const photoTarget = new URL(photoResponse.headers.get("location")!);
+    expect(photoTarget.searchParams.get("shareError")).toBe("photo");
+    expect(photoTarget.searchParams.get("shareText")).toBeNull();
+
+    const emptyResponse = await shareTargetPost(shareRequest({}));
+    const emptyTarget = new URL(emptyResponse.headers.get("location")!);
+    expect(emptyTarget.searchParams.get("shareError")).toBe("read");
   });
 });

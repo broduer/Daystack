@@ -114,7 +114,14 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
+      .then((keys) =>
+        Promise.all(
+          keys
+            // Keep an unread share waiting in its own cache when a new worker activates.
+            .filter((key) => key !== CACHE_NAME && key !== SHARE_CACHE)
+            .map((key) => caches.delete(key)),
+        ),
+      )
       .then(() => self.clients.claim()),
   );
 });
@@ -161,6 +168,7 @@ async function handleShareTarget(request) {
   } catch {
     meta.error = "Could not read the shared item. Try pasting it in Dump instead.";
   }
+  let stored = false;
   try {
     const cache = await caches.open(SHARE_CACHE);
     await cache.delete(SHARE_META_KEY);
@@ -175,10 +183,12 @@ async function handleShareTarget(request) {
       SHARE_META_KEY,
       new Response(JSON.stringify(meta), { headers: { "Content-Type": "application/json" } }),
     );
+    stored = true;
   } catch {
-    // If storage is unavailable, Dump still opens so the user can paste instead.
+    // If storage is unavailable, send the user to Dump with a clear read error.
   }
-  return Response.redirect(new URL("/dump?shared=1", self.location.origin).href, 303);
+  const destination = stored ? "/dump?shared=1" : "/dump?shareError=read";
+  return Response.redirect(new URL(destination, self.location.origin).href, 303);
 }
 
 self.addEventListener("fetch", (event) => {

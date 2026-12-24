@@ -274,9 +274,16 @@ export function DumpView() {
         if (shareError === "photo") {
           toast({
             title: "Photo share needs the installed app",
-            description: "Install Daystack for offline photo sharing, or paste the screenshot into Dump.",
+            description: directText
+              ? "The note was still sent to review. Install Daystack for offline photo sharing, or paste the photo."
+              : "Install Daystack for offline photo sharing, or paste the screenshot into Dump.",
             tone: "danger",
           });
+          if (directText) {
+            const clipped = directText.slice(0, MAX_TEXT_CHARS);
+            setText(clipped);
+            void runParse({ text: clipped, image: null });
+          }
         } else if (shareError === "read") {
           toast({
             title: "Could not read that share",
@@ -301,6 +308,12 @@ export function DumpView() {
             } else if (!payload.error) {
               toast({ title: "Nothing to share", description: "Share a note or a photo first.", tone: "default" });
             }
+          } else {
+            toast({
+              title: "Shared item was not found",
+              description: "The share was not saved. Paste the note or photo into Dump instead.",
+              tone: "danger",
+            });
           }
         }
       } catch {

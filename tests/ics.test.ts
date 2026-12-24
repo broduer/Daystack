@@ -191,7 +191,7 @@ describe("ICS card scope", () => {
       effortMins: 15,
       amount: 1200,
       dueAt: onDay(3), // Thu Jun 18
-      expiresAt: onDay(30), // Wed Jul 15
+      expiresAt: onDay(15), // Tue Jun 30 (DTEND crosses into July)
       nextAction: "Sign and send the copy.",
     });
     const file = buildIcsForScope([], { kind: "card", item }, now);
@@ -210,8 +210,8 @@ describe("ICS card scope", () => {
     expect(lines).toContain("UID:daystack-lease-1-expires@daystack.local");
     expect(lines).toContain("DTSTART;VALUE=DATE:20260618");
     expect(lines).toContain("DTEND;VALUE=DATE:20260619");
-    expect(lines).toContain("DTSTART;VALUE=DATE:20260715");
-    expect(lines).toContain("DTEND;VALUE=DATE:20260716");
+    expect(lines).toContain("DTSTART;VALUE=DATE:20260630");
+    expect(lines).toContain("DTEND;VALUE=DATE:20260701");
     expect(lines).toContain("SUMMARY:Due: Lease renewal");
     expect(lines).toContain("SUMMARY:Expires: Lease renewal");
     expect(lines).toContain(`DTSTAMP:${dtstamp(now)}`);

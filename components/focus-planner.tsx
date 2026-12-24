@@ -13,9 +13,9 @@ import {
   buildFocusPlan,
   createFocusSession,
   focusProgress,
-  focusTick,
   formatFocusClock,
   nextFocusEntry,
+  syncFocusSession,
   toggleFocusPause,
   type FocusChoice,
   type FocusSession,
@@ -34,44 +34,66 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
   const [minutes, setMinutes] = React.useState<FocusChoice>(15);
   const [active, setActive] = React.useState(false);
   const [session, setSession] = React.useState<FocusSession | null>(null);
-  const [focusId, setFocusId] = React.useState<string | null>(null);
   const [cleared, setCleared] = React.useState(false);
   const completeToastRef = React.useRef<string | null>(null);
 
   const plan = React.useMemo(() => buildFocusPlan(items, minutes, now), [items, minutes, now]);
-  const focused = active ? (plan.eligible.find((entry) => entry.item.id === focusId) ?? plan.eligible[0] ?? null) : null;
+  const focused = active && session
+    ? (plan.eligible.find((entry) => entry.item.id === session.itemId) ?? plan.eligible[0] ?? null)
+    : null;
+  const sessionStatus = session?.status ?? null;
+  const sessionItemId = session?.itemId ?? null;
 
   React.useEffect(() => {
-    if (!active || !session || session.status !== "running") return;
-    const timer = window.setInterval(() => {
-      setSession((prev) => (prev && prev.status === "running" ? focusTick(prev) : prev));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [active, session?.status]);
+    if (!active || sessionStatus !== "running") return;
+    const sync = () => setSession((prev) => (prev ? syncFocusSession(prev, Date.now()) : prev));
+    const timer = window.setInterval(sync, 250);
+    window.addEventListener("focus", sync);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", sync);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [active, sessionStatus]);
 
   React.useEffect(() => {
-    if (!active || !session || session.status !== "complete" || !focused) return;
-    if (completeToastRef.current === session.itemId) return;
-    completeToastRef.current = session.itemId;
+    if (!active || sessionStatus !== "complete" || !sessionItemId || !focused) return;
+    if (completeToastRef.current === sessionItemId) return;
+    completeToastRef.current = sessionItemId;
     toast({
       title: "Time's up",
       description: `Finish ${focused.item.title} or snooze it for tomorrow.`,
       tone: "default",
     });
-  }, [active, session, focused, toast]);
+  }, [active, sessionStatus, sessionItemId, focused, toast]);
+
+  // If the focused card disappears (for example, another tab closes or snoozes it),
+  // move the timer to the next fitting card, or end the session when none remain.
+  React.useEffect(() => {
+    if (!active || !sessionItemId) return;
+    if (plan.eligible.some((entry) => entry.item.id === sessionItemId)) return;
+    const next = plan.eligible[0] ?? null;
+    completeToastRef.current = null;
+    if (next) {
+      setSession(createFocusSession(next.item.id, minutes));
+    } else {
+      setActive(false);
+      setSession(null);
+      setCleared(true);
+    }
+  }, [active, sessionItemId, plan, minutes]);
 
   const startFocus = (entry: ScoredItem) => {
     completeToastRef.current = null;
     setCleared(false);
     setActive(true);
-    setFocusId(entry.item.id);
     setSession(createFocusSession(entry.item.id, minutes));
   };
 
   const exitFocus = () => {
     setActive(false);
     setSession(null);
-    setFocusId(null);
     completeToastRef.current = null;
   };
 
@@ -91,7 +113,6 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
     if (!result) return;
     if (next) {
       completeToastRef.current = null;
-      setFocusId(next.item.id);
       setSession(createFocusSession(next.item.id, minutes));
     } else {
       exitFocus();
@@ -112,7 +133,6 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
     });
     if (next) {
       completeToastRef.current = null;
-      setFocusId(next.item.id);
       setSession(createFocusSession(next.item.id, minutes));
     } else {
       exitFocus();
@@ -241,7 +261,13 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => setSession((prev) => (prev ? toggleFocusPause(prev) : prev))}
+                  onClick={() =>
+                    setSession((prev) => {
+                      if (!prev) return prev;
+                      const synced = syncFocusSession(prev, Date.now());
+                      return toggleFocusPause(synced, Date.now());
+                    })
+                  }
                   className="h-11 px-3.5 text-[13px]"
                 >
                   {session.status === "paused" ? (

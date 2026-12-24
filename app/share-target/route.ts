@@ -10,18 +10,21 @@ export async function POST(request: Request) {
   try {
     const form = await request.formData();
     const image = form.get("image");
-    if (image && typeof image !== "string" && image.size > 0) {
-      target.searchParams.set("shareError", "photo");
-      return NextResponse.redirect(target, 303);
-    }
+    const hasImage = Boolean(image && typeof image !== "string" && image.size > 0);
     const title = typeof form.get("title") === "string" ? (form.get("title") as string) : "";
     const text = typeof form.get("text") === "string" ? (form.get("text") as string) : "";
     const url = typeof form.get("url") === "string" ? (form.get("url") as string) : "";
-    if (title.trim() || text.trim() || url.trim()) {
+    const hasText = Boolean(title.trim() || text.trim() || url.trim());
+
+    if (hasText) {
       target.searchParams.set("shareTitle", title);
       target.searchParams.set("shareText", text);
       target.searchParams.set("shareUrl", url);
-    } else {
+    }
+    if (hasImage) {
+      // Keep any caption or note; Dump shows the photo message and still sends the text to review.
+      target.searchParams.set("shareError", "photo");
+    } else if (!hasText) {
       target.searchParams.set("shareError", "read");
     }
   } catch {

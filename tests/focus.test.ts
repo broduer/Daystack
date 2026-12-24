@@ -8,6 +8,7 @@ import {
   formatFocusClock,
   isFocusChoice,
   nextFocusEntry,
+  syncFocusSession,
   toggleFocusPause,
 } from "../lib/focus";
 import { addDays, endOfDay } from "../lib/dates";
@@ -237,6 +238,43 @@ describe("focus timer done path", () => {
   it("wraps back to the first fitting card after the last one finishes", () => {
     const plan = buildFocusPlan(sampleItems(), 15, now);
     expect(nextFocusEntry(plan, "woke-up")?.item.id).toBe("urgent");
+  });
+
+  it("resyncs with the wall clock when ticks are delayed", () => {
+    const start = 1_000_000;
+    let session = createFocusSession("urgent", 15, start);
+    expect(session.endsAt).toBe(start + 900_000);
+
+    // A throttled tab that missed five minutes should still show ten minutes left.
+    session = syncFocusSession(session, start + 300_000);
+    expect(session.secondsLeft).toBe(600);
+    expect(session.status).toBe("running");
+    expect(syncFocusSession(session, start + 300_000)).toBe(session);
+
+    session = syncFocusSession(session, start + 900_000);
+    expect(session.secondsLeft).toBe(0);
+    expect(session.status).toBe("complete");
+    expect(session.endsAt).toBeNull();
+    expect(syncFocusSession(session, start + 2_000_000)).toBe(session);
+  });
+
+  it("pauses on the remaining time and resumes with a fresh deadline", () => {
+    const start = 2_000_000;
+    let session = syncFocusSession(createFocusSession("bill", 5, start), start + 61_000);
+    expect(session.secondsLeft).toBe(239);
+
+    session = toggleFocusPause(session, start + 61_000);
+    expect(session.status).toBe("paused");
+    expect(session.endsAt).toBeNull();
+    expect(session.secondsLeft).toBe(239);
+    // A paused timer ignores wall-clock time passing.
+    expect(syncFocusSession(session, start + 600_000)).toBe(session);
+
+    session = toggleFocusPause(session, start + 600_000);
+    expect(session.status).toBe("running");
+    expect(session.endsAt).toBe(start + 600_000 + 239_000);
+    expect(syncFocusSession(session, start + 600_000 + 238_000).secondsLeft).toBe(1);
+    expect(syncFocusSession(session, start + 600_000 + 239_000).status).toBe("complete");
   });
 });
 

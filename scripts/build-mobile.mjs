@@ -18,6 +18,7 @@ const tempDir = path.join(root, ".api-route-temp");
 const shareTargetDir = path.join(root, "app", "share-target");
 const tempShareTargetDir = path.join(root, ".share-target-route-temp");
 const apiTestFile = path.join(root, "tests", "api.test.ts");
+const shareTestFile = path.join(root, "tests", "share.test.ts");
 const tempTestDir = path.join(root, ".api-route-temp-tests");
 const nextBin = path.join(root, "node_modules", "next", "dist", "bin", "next");
 
@@ -32,7 +33,7 @@ async function exists(target) {
 
 let moved = false;
 let movedShareTarget = false;
-let movedTest = false;
+const movedTests = [];
 let exitCode = 0;
 
 try {
@@ -49,11 +50,16 @@ try {
     await rename(shareTargetDir, tempShareTargetDir);
     movedShareTarget = true;
   }
-  // The API test imports the route that is moved aside for the static export.
-  if (await exists(apiTestFile)) {
-    await mkdir(tempTestDir, { recursive: true });
-    await rename(apiTestFile, path.join(tempTestDir, "api.test.ts"));
-    movedTest = true;
+  // These tests import server routes that are moved aside for the static export.
+  await mkdir(tempTestDir, { recursive: true });
+  for (const [source, name] of [
+    [apiTestFile, "api.test.ts"],
+    [shareTestFile, "share.test.ts"],
+  ]) {
+    if (await exists(source)) {
+      await rename(source, path.join(tempTestDir, name));
+      movedTests.push(name);
+    }
   }
   console.log("Building static Daystack bundle for Capacitor…");
   const result = spawnSync(process.execPath, [nextBin, "build"], {
@@ -75,13 +81,15 @@ try {
   console.error(error);
   exitCode = 1;
 } finally {
-  if (movedTest) {
+  if (movedTests.length > 0) {
     try {
       await mkdir(path.join(root, "tests"), { recursive: true });
-      await rename(path.join(tempTestDir, "api.test.ts"), apiTestFile);
+      for (const name of movedTests) {
+        await rename(path.join(tempTestDir, name), path.join(root, "tests", name));
+      }
       await rm(tempTestDir, { recursive: true, force: true });
     } catch (error) {
-      console.error("Could not restore tests/api.test.ts. Move it back from .api-route-temp-tests.", error);
+      console.error("Could not restore a test file. Move it back from .api-route-temp-tests.", error);
       exitCode = 1;
     }
   }
