@@ -517,6 +517,25 @@ Result: PASSED — 9 checks passed (7 page routes, 2 endpoints).
 
 This round passed `npm run typecheck`, `npx tsc --noEmit --strict --noUnusedLocals --noUnusedParameters`, `npm test` (**536 tests** in 64 suites), `npm run test:browser` (14 Playwright tests at 390px on a fresh production build, 14 passed in 58.8s), `npm run build`, `npm run build:mobile`, and `npm run ios:sync` (Capacitor copied `out/` and wrote `@capacitor/local-notifications@9.0.1` into `Package.swift`). Production was inspected after the deploy: `published: true`, deployed at `2026-12-24T22:29:22.218Z`. The browser checks above ran on the local production build of the same commit; the live route check covered the deployed site. Commits: `8ea3d05` per-copy Recovery Undo, shared notices, and newest-copy command; `00ed08c` unit tests; `374ef99` browser tests; `e17cc4d` README. The audit fix added the stored-copy freshness check so a stale click cannot clear a newer copy from another tab.
 
+**Live verification for the shared restore/trip notices, reason-aware clear-log refusals, and all-slot coverage deploy (`2026-12-24T23:03:42Z`):** The deploy succeeded and production is published at [https://daystack.freebuff.site](https://daystack.freebuff.site); inspect showed `published: true` and deployed at `2026-12-24T23:03:42.055Z`. `npm run check:live` passed all nine checks after the deploy:
+
+```text
+Daystack live check — https://daystack.freebuff.site
+Route          Status     Time       Bytes  Result
+/               200     1.10s     42444 B  OK
+/dump           200     0.30s     42869 B  OK
+/pantry         200     0.23s     42922 B  OK
+/vault          200     0.25s     42654 B  OK
+/week           200     0.22s     42908 B  OK
+/search         200     0.21s     42727 B  OK
+/settings       200     0.38s     42674 B  OK
+/api/parse      400     0.06s        40 B  OK (expected 400)
+/share-target   303     0.35s         0 B  OK (redirects to /dump)
+Result: PASSED — 9 checks passed (7 page routes, 2 endpoints).
+```
+
+This round passed `npm run typecheck`, `npx tsc --noEmit --strict --noUnusedLocals --noUnusedParameters`, `npm test` (**595 tests** in 66 suites), `npm run test:browser` (51 Playwright tests at 390px on a fresh production build, 51 passed in 1.4m), `npm run build`, `npm run build:mobile`, and `npm run ios:sync` (Capacitor copied `out/` and wrote `@capacitor/local-notifications@9.0.1` into `Package.swift`). Production was inspected after the deploy: `published: true`, deployed at `2026-12-24T23:03:42.055Z`. The browser checks above ran on the local production build of the same commit; the live route check covered the deployed site. Commits: `b91822e` shared restore/trip notices and reason-aware clear-log refusals; `f02f6b0` unit tests; `d532b57` browser tests; `64f849e` README; `01487c4` fresh-notice clock fix from audit; `4c95e5a` key coverage and real restore/trip browser flows; `2d1f322` README test records. The audit fix makes the shared notice recompute its clock when copies change and clamp against the copy start time, so a new copy shows `24h left` and never `24h 1m left`.
+
 ### Live route check
 
 `npm run check:live` loads every page route on the live site with a fresh request, checks each route's heading, and checks `POST /api/parse` and `GET /share-target`. Each request adds a unique `live-check` query value, sends `Cache-Control: no-cache`, and uses `cache: "no-store"`.
