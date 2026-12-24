@@ -349,6 +349,23 @@ The first run at `2026-12-24T15:21:56Z`, four seconds after deploy completion, s
 
 The seven page responses each include the route's real `h1` heading, even before hydration: the AppShell boot screen renders the route heading from `lib/page-headings.ts`, and a unit test keeps that map aligned with `LIVE_ROUTES`. The `/api/parse` POST returned its expected 400 validation error, and `/share-target` returned a 303 redirect to `/dump`. The 2026-12-24 closed-app reminder deploy (`2026-12-24T14:09:09Z`) and the earlier restock deploy also succeeded. The phone-side reminder behavior still needs the checks in [`docs/PHONE-CHECKS.md`](docs/PHONE-CHECKS.md) on a real phone.
 
+**Live verification for the Pantry action layer, trip mode, and backup version 4 deploy (`2026-12-24T15:53:18Z`):** The deploy succeeded and production is published at [https://daystack.freebuff.site](https://daystack.freebuff.site). `npm run check:live` passed all nine checks at `2026-12-24T15:53:35Z` with a fresh request each:
+
+```text
+Daystack live check — https://daystack.freebuff.site
+Route          Status     Time       Bytes  Result
+/               200     0.69s     42444 B  OK
+/dump           200     0.26s     42869 B  OK
+/pantry         200     0.19s     42922 B  OK
+/vault          200     0.16s     42654 B  OK
+/week           200     0.19s     42908 B  OK
+/search         200     0.18s     42727 B  OK
+/settings       200     0.17s     42674 B  OK
+/api/parse      400     0.08s        40 B  OK (expected 400)
+/share-target   303     0.06s         0 B  OK (redirects to /dump)
+Result: PASSED — 9 checks passed (7 page routes, 2 endpoints).
+```
+
 ### Live route check
 
 `npm run check:live` loads every page route on the live site with a fresh request, checks each route's heading, and checks `POST /api/parse` and `GET /share-target`. Each request adds a unique `live-check` query value, sends `Cache-Control: no-cache`, and uses `cache: "no-store"`.
