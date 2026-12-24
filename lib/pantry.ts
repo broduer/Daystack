@@ -359,6 +359,11 @@ export function hideRestockCard(state: RestockState, itemId: string, now: Date):
   return { ...state, hiddenUntil: { ...state.hiddenUntil, [itemId]: hiddenUntil } };
 }
 
+function cleanRestockQuantity(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
+  return Math.min(999, Math.round(value * 100) / 100);
+}
+
 /** Builds the shopping-list purchase for a bought restock card. */
 export function buildRestockPurchase(
   item: Item,
@@ -369,10 +374,7 @@ export function buildRestockPurchase(
 ): RestockPurchase | null {
   const card = restockCardCandidate(item, now);
   if (!card) return null;
-  const safeQuantity =
-    typeof quantity === "number" && Number.isFinite(quantity) && quantity > 0
-      ? Math.min(999, Math.round(quantity * 100) / 100)
-      : card.suggestedQuantity;
+  const safeQuantity = cleanRestockQuantity(quantity) ?? card.suggestedQuantity;
   return {
     id,
     itemId: item.id,
@@ -397,6 +399,92 @@ export function removeRestockPurchase(state: RestockState, purchaseId: string): 
   const purchases = state.purchases.filter((entry) => entry.id !== purchaseId);
   if (purchases.length === state.purchases.length) return state;
   return { ...state, purchases };
+}
+
+export interface RestockPurchaseEdit {
+  quantity?: number;
+  newExpiry?: string;
+}
+
+/**
+ * Edits one field or both fields of a Restock row. Untouched fields keep their
+ * current value. Invalid amounts or dates leave the state unchanged.
+ */
+export function updateRestockPurchase(
+  state: RestockState,
+  purchaseId: string,
+  edit: RestockPurchaseEdit,
+  now: Date,
+): RestockState {
+  const target = state.purchases.find((entry) => entry.id === purchaseId);
+  if (!target) return state;
+  let quantity = target.quantity;
+  if (edit.quantity !== undefined) {
+    const clean = cleanRestockQuantity(edit.quantity);
+    if (clean === null) return state;
+    quantity = clean;
+  }
+  let newExpiry = target.newExpiry;
+  if (edit.newExpiry !== undefined) {
+    const parsed = fromDateInputValue(edit.newExpiry);
+    if (!parsed || parsed.getTime() < startOfDay(now).getTime()) return state;
+    newExpiry = edit.newExpiry;
+  }
+  if (quantity === target.quantity && newExpiry === target.newExpiry) return state;
+  return {
+    ...state,
+    purchases: state.purchases.map((entry) =>
+      entry.id === purchaseId ? { ...entry, quantity, newExpiry } : entry,
+    ),
+  };
+}
+
+export interface RestockCompletion {
+  purchase: RestockPurchase;
+  before: Item;
+  after: Item;
+}
+
+export interface RestockCompletionOutcome {
+  /** State after dropping the completed or stale purchase. */
+  state: RestockState;
+  /** Null when the purchase or its active Pantry item is missing or stale. */
+  completion: RestockCompletion | null;
+}
+
+/**
+ * Completes one Restock row: adds its amount to the item's Pantry stock and sets
+ * the item's expiry to the row's new expiry. A missing or inactive item, or an
+ * item already raised above its purchase quantity, drops the stale row and
+ * leaves stock unchanged.
+ */
+export function completeRestockPurchase(
+  state: RestockState,
+  purchaseId: string,
+  items: Item[],
+  now: Date,
+): RestockCompletionOutcome {
+  const purchase = state.purchases.find((entry) => entry.id === purchaseId);
+  if (!purchase) return { state, completion: null };
+  const nextState = removeRestockPurchase(state, purchaseId);
+  const before = items.find((item) => item.id === purchase.itemId);
+  if (!before || before.category !== "Food" || !isItemActive(before, now)) {
+    return { state: nextState, completion: null };
+  }
+  if (before.quantity > purchase.stockAtPurchase) {
+    return { state: nextState, completion: null };
+  }
+  const expiry = fromDateInputValue(purchase.newExpiry);
+  const added = cleanRestockQuantity(purchase.quantity);
+  if (!expiry || added === null) {
+    return { state: nextState, completion: null };
+  }
+  const after: Item = {
+    ...before,
+    quantity: Math.min(999, Math.round((before.quantity + added) * 100) / 100),
+    expiresAt: expiry.toISOString(),
+  };
+  return { state: nextState, completion: { purchase, before, after } };
 }
 
 export function quantityLabel(item: Pick<Item, "quantity" | "unit">): string {

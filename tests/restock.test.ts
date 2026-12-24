@@ -7,6 +7,7 @@ import {
   buildRestockCards,
   buildRestockPurchase,
   buildShoppingList,
+  completeRestockPurchase,
   emptyRestockState,
   hideRestockCard,
   parseRestockState,
@@ -16,6 +17,7 @@ import {
   shoppingListText,
   suggestedRestockExpiry,
   suggestedRestockQuantity,
+  updateRestockPurchase,
   type RestockState,
 } from "../lib/pantry";
 import { addDays, endOfDay, fromDateInputValue } from "../lib/dates";
@@ -299,5 +301,93 @@ describe("pantry restock cards", () => {
       ),
     ).toEqual(emptyRestockState());
     expect(fromDateInputValue("2027-01-05")).not.toBeNull();
+  });
+
+  it("applies a completed Restock row to stock and sets the new expiry", () => {
+    const items = pantryFixture();
+    const milk = items.find((entry) => entry.id === "milk") as Item;
+    const state = addRestockPurchase(
+      emptyRestockState(),
+      buildRestockPurchase(milk, NOW, "buy-milk", "2027-01-05")!,
+    );
+    const outcome = completeRestockPurchase(state, "buy-milk", items, NOW);
+    expect(outcome.state.purchases).toEqual([]);
+    expect(outcome.completion).not.toBeNull();
+    if (!outcome.completion) return;
+    expect(outcome.completion.before).toEqual(milk);
+    expect(outcome.completion.after).toMatchObject({
+      id: "milk",
+      title: "Milk",
+      quantity: 2,
+      unit: "L",
+      expiresAt: fromDateInputValue("2027-01-05")?.toISOString(),
+    });
+    // The input items are not changed in place.
+    expect(milk.quantity).toBe(1);
+    expect(milk.expiresAt).toBe(expiryIn(1));
+    // The Restock row is gone after completion and cannot be completed twice.
+    expect(buildShoppingList(items, NOW, outcome.state).some((entry) => entry.group === "restock")).toBe(false);
+    const again = completeRestockPurchase(outcome.state, "buy-milk", items, NOW);
+    expect(again.completion).toBeNull();
+    expect(again.state).toBe(outcome.state);
+  });
+
+  it("applies a partly edited Restock row and keeps its untouched field", () => {
+    const items = pantryFixture();
+    const milk = items.find((entry) => entry.id === "milk") as Item;
+    const milkState = addRestockPurchase(
+      emptyRestockState(),
+      buildRestockPurchase(milk, NOW, "buy-milk")!,
+    );
+    // Default amount 1 L and default expiry 2026-12-30. Edit only the amount.
+    const editedQuantity = updateRestockPurchase(milkState, "buy-milk", { quantity: 3 }, NOW);
+    expect(editedQuantity.purchases[0]).toMatchObject({ quantity: 3, newExpiry: "2026-12-30" });
+    expect(updateRestockPurchase(editedQuantity, "buy-milk", { quantity: 0 }, NOW)).toBe(editedQuantity);
+    expect(updateRestockPurchase(editedQuantity, "buy-milk", { newExpiry: "2026-12-20" }, NOW)).toBe(
+      editedQuantity,
+    );
+    const milkOutcome = completeRestockPurchase(editedQuantity, "buy-milk", items, NOW);
+    expect(milkOutcome.completion?.after).toMatchObject({
+      quantity: 4,
+      expiresAt: fromDateInputValue("2026-12-30")?.toISOString(),
+    });
+
+    // Pasta starts at the suggested 3 boxes with no expiry. Edit only the expiry.
+    const pasta = items.find((entry) => entry.id === "pasta") as Item;
+    const pastaState = addRestockPurchase(
+      emptyRestockState(),
+      buildRestockPurchase(pasta, NOW, "buy-pasta")!,
+    );
+    expect(pastaState.purchases[0]).toMatchObject({ quantity: 3, newExpiry: "2026-12-30" });
+    const editedExpiry = updateRestockPurchase(pastaState, "buy-pasta", { newExpiry: "2027-01-05" }, NOW);
+    expect(editedExpiry.purchases[0]).toMatchObject({ quantity: 3, newExpiry: "2027-01-05" });
+    const pastaOutcome = completeRestockPurchase(editedExpiry, "buy-pasta", items, NOW);
+    expect(pastaOutcome.completion?.before.expiresAt).toBeNull();
+    expect(pastaOutcome.completion?.after).toMatchObject({
+      quantity: 3,
+      expiresAt: fromDateInputValue("2027-01-05")?.toISOString(),
+    });
+  });
+
+  it("drops a stale Restock row without changing stock when the item no longer exists", () => {
+    const items = pantryFixture();
+    const milk = items.find((entry) => entry.id === "milk") as Item;
+    const state = addRestockPurchase(
+      emptyRestockState(),
+      buildRestockPurchase(milk, NOW, "buy-milk", "2027-01-05")!,
+    );
+    const withoutMilk = items.filter((entry) => entry.id !== "milk");
+    const missing = completeRestockPurchase(state, "buy-milk", withoutMilk, NOW);
+    expect(missing.completion).toBeNull();
+    expect(missing.state.purchases).toEqual([]);
+    expect(missing.state.hiddenUntil).toEqual(state.hiddenUntil);
+    expect(withoutMilk).toEqual(items.filter((entry) => entry.id !== "milk"));
+    expect(buildShoppingList(withoutMilk, NOW, missing.state).some((entry) => entry.group === "restock")).toBe(false);
+
+    // An item raised above its purchase amount is treated as already restocked.
+    const raised = items.map((entry) => (entry.id === "milk" ? { ...entry, quantity: 5 } : entry));
+    const stale = completeRestockPurchase(state, "buy-milk", raised, NOW);
+    expect(stale.completion).toBeNull();
+    expect(stale.state.purchases).toEqual([]);
   });
 });

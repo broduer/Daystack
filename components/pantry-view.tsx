@@ -9,6 +9,7 @@ import {
   Copy,
   Info,
   Minus,
+  Pencil,
   Plus,
   RefreshCw,
   ShoppingCart,
@@ -23,6 +24,7 @@ import { CardEditButton } from "@/components/card-edit-button";
 import { RepeatQuickMenu, RepeatSummaryLine } from "@/components/repeat-quick-menu";
 import { Modal } from "@/components/ui/modal";
 import { FieldLabel, Input } from "@/components/ui/input";
+import { ItemHistoryList } from "@/components/item-history-list";
 import { useApp } from "@/components/app-provider";
 import { useCompletion } from "@/components/use-completion";
 import { useToast } from "@/components/ui/toast";
@@ -44,8 +46,10 @@ import {
   useSoonItems,
   type ExpiryState,
   type RestockCard as RestockCardModel,
+  type RestockPurchase,
   type ShoppingItem,
 } from "@/lib/pantry";
+import type { ItemHistoryEntry } from "@/lib/item-history";
 import {
   addDays,
   formatMinutes,
@@ -100,14 +104,19 @@ export function PantryView() {
     addItems,
     loadDemo,
     restockState,
+    itemHistory,
     buyRestock,
     laterRestock,
     removeRestockPurchase,
+    editRestockPurchase,
+    completeRestockPurchase,
+    undoRestockCompletion,
   } = useApp();
   const complete = useCompletion();
   const { toast } = useToast();
   const now = useNow();
   const [addOpen, setAddOpen] = React.useState(false);
+  const [editingRestock, setEditingRestock] = React.useState<RestockPurchase | null>(null);
   const [ideaIndex, setIdeaIndex] = React.useState(0);
   const [copied, setCopied] = React.useState(false);
 
@@ -181,14 +190,68 @@ export function PantryView() {
     });
   };
 
-  const handleRestockGotIt = (entry: ShoppingItem) => {
+  const handleRestockComplete = (entry: ShoppingItem) => {
     if (!entry.purchaseId) return;
-    removeRestockPurchase(entry.purchaseId);
+    const completed = completeRestockPurchase(entry.purchaseId);
+    if (!completed) {
+      toast({
+        title: "Restock row removed",
+        description: `“${entry.title}” is no longer an active Pantry item, so stock did not change.`,
+        tone: "default",
+      });
+      return;
+    }
+    const expiry = parseIso(completed.expiresAt);
+    const added = quantityLabel({ quantity: completed.quantityAdded, unit: completed.unit });
+    const after = quantityLabel({ quantity: completed.quantityAfter, unit: completed.unit });
     toast({
-      title: "Restock row removed",
-      description: `“${entry.title}” is off the list. Its restock card returns if it is still low or expiring.`,
-      tone: "default",
+      title: `Restocked · ${completed.title}`,
+      description: `+${added} added to stock (now ${after}).${
+        expiry ? ` New expiry ${formatShortDate(expiry)}.` : ""
+      }`,
+      tone: "success",
+      action: {
+        label: "Undo",
+        onClick: () => {
+          if (!undoRestockCompletion(completed)) {
+            toast({
+              title: "Could not undo restock",
+              description: "The item changed or was removed after this restock.",
+              tone: "danger",
+            });
+          }
+        },
+      },
     });
+  };
+
+  const handleRestockEditOpen = (entry: ShoppingItem) => {
+    if (!entry.purchaseId) return;
+    const purchase = restockState.purchases.find((item) => item.id === entry.purchaseId);
+    if (!purchase) {
+      toast({
+        title: "Restock row is gone",
+        description: "It may have been completed or removed already.",
+        tone: "danger",
+      });
+      return;
+    }
+    setEditingRestock(purchase);
+  };
+
+  const handleRestockEditSave = (quantity: number, newExpiry: string): boolean => {
+    if (!editingRestock) return false;
+    if (!editRestockPurchase(editingRestock.id, { quantity, newExpiry })) return false;
+    const expiry = fromDateInputValue(newExpiry);
+    toast({
+      title: "Restock row updated",
+      description: `${editingRestock.title} ×${quantity}${editingRestock.unit ? ` ${editingRestock.unit}` : ""}${
+        expiry ? ` with new expiry ${formatShortDate(expiry)}` : ""
+      }.`,
+      tone: "success",
+    });
+    setEditingRestock(null);
+    return true;
   };
 
   const handleRestockLater = (card: RestockCardModel) => {
@@ -397,6 +460,7 @@ export function PantryView() {
                       key={item.id}
                       item={item}
                       now={now}
+                      history={itemHistory.filter((entry) => entry.itemId === item.id)}
                       onAdjust={(delta) => adjustQuantity(item.id, delta)}
                       onDone={() => handleDone(item)}
                     />
@@ -437,7 +501,11 @@ export function PantryView() {
                     </p>
                   </div>
                 ) : (
-                  <ShoppingGroups shopping={shopping} onRemoveRestock={handleRestockGotIt} />
+                  <ShoppingGroups
+                    shopping={shopping}
+                    onCompleteRestock={handleRestockComplete}
+                    onEditRestock={handleRestockEditOpen}
+                  />
                 )}
 
                 <Button
@@ -475,6 +543,16 @@ export function PantryView() {
           </div>
         </>
       )}
+
+      {editingRestock ? (
+        <EditRestockDialog
+          key={editingRestock.id}
+          purchase={editingRestock}
+          today={toDateInputValue(now)}
+          onClose={() => setEditingRestock(null)}
+          onSave={handleRestockEditSave}
+        />
+      ) : null}
 
       <AddPantryDialog
         open={addOpen}
@@ -621,11 +699,13 @@ export function PantryRow({
   now,
   onAdjust,
   onDone,
+  history = [],
 }: {
   item: Item;
   now: Date;
   onAdjust: (delta: number) => void;
   onDone: () => void;
+  history?: ItemHistoryEntry[];
 }) {
   const info = expiryInfo(item, now);
   const low = isLowStock(item);
@@ -634,7 +714,8 @@ export function PantryRow({
   const threshold = item.lowStockThreshold ?? 1;
 
   return (
-    <div className="flex flex-col gap-3 border-b border-line/60 px-4 py-4 last:border-b-0 sm:flex-row sm:items-center sm:gap-4 sm:px-5">
+    <div className="border-b border-line/60 last:border-b-0">
+      <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:gap-4 sm:px-5">
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/[0.06] bg-white/[0.045] text-ink">
           <Utensils className="h-[18px] w-[18px]" strokeWidth={1.8} />
@@ -719,16 +800,29 @@ export function PantryRow({
           Used
         </Button>
       </div>
+      </div>
+      {history.length > 0 ? (
+        <details className="mx-4 mb-4 rounded-2xl border border-line/70 bg-canvas/25 px-3.5 py-2.5 sm:mx-5">
+          <summary className="cursor-pointer select-none text-xs font-semibold text-muted">
+            Item history ({history.length})
+          </summary>
+          <div className="mt-2.5">
+            <ItemHistoryList entries={history} ariaLabel={`Item history for ${item.title}`} />
+          </div>
+        </details>
+      ) : null}
     </div>
   );
 }
 
 function ShoppingGroups({
   shopping,
-  onRemoveRestock,
+  onCompleteRestock,
+  onEditRestock,
 }: {
   shopping: ShoppingItem[];
-  onRemoveRestock?: (entry: ShoppingItem) => void;
+  onCompleteRestock?: (entry: ShoppingItem) => void;
+  onEditRestock?: (entry: ShoppingItem) => void;
 }) {
   const restock = shopping.filter((entry) => entry.group === "restock");
   const low = shopping.filter((entry) => entry.group === "low");
@@ -741,7 +835,12 @@ function ShoppingGroups({
             Restock
           </p>
           {restock.map((entry) => (
-            <ShoppingRow key={entry.key} entry={entry} onRemoveRestock={onRemoveRestock} />
+            <ShoppingRow
+              key={entry.key}
+              entry={entry}
+              onCompleteRestock={onCompleteRestock}
+              onEditRestock={onEditRestock}
+            />
           ))}
         </div>
       ) : null}
@@ -771,10 +870,12 @@ function ShoppingGroups({
 
 function ShoppingRow({
   entry,
-  onRemoveRestock,
+  onCompleteRestock,
+  onEditRestock,
 }: {
   entry: ShoppingItem;
-  onRemoveRestock?: (entry: ShoppingItem) => void;
+  onCompleteRestock?: (entry: ShoppingItem) => void;
+  onEditRestock?: (entry: ShoppingItem) => void;
 }) {
   return (
     <div className="flex items-center gap-3 border-b border-line/60 px-3.5 py-3 last:border-b-0">
@@ -795,17 +896,126 @@ function ShoppingRow({
         </p>
         <p className="mt-0.5 text-[11px] leading-snug text-faint">{entry.reasons.join(" · ")}</p>
       </div>
-      {entry.group === "restock" && onRemoveRestock ? (
-        <button
-          type="button"
-          onClick={() => onRemoveRestock(entry)}
-          aria-label={`Remove ${entry.title} from shopping list`}
-          className="flex min-h-11 shrink-0 items-center rounded-full border border-line px-3 text-[11px] font-bold text-muted transition hover:border-line-strong hover:text-ink"
-        >
-          Got it
-        </button>
+      {entry.group === "restock" && onCompleteRestock ? (
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onEditRestock ? (
+            <button
+              type="button"
+              onClick={() => onEditRestock(entry)}
+              aria-label={`Edit restock for ${entry.title}`}
+              title="Edit amount or new expiry"
+              className="flex h-11 w-11 items-center justify-center rounded-full border border-line text-muted transition hover:border-line-strong hover:text-ink"
+            >
+              <Pencil className="h-3.5 w-3.5" strokeWidth={2} />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => onCompleteRestock(entry)}
+            aria-label={`Complete restock for ${entry.title} and add it to stock`}
+            title="Add this amount to Pantry stock with the new expiry"
+            className="flex min-h-11 shrink-0 items-center rounded-full border border-line px-3 text-[11px] font-bold text-muted transition hover:border-line-strong hover:text-ink"
+          >
+            Got it
+          </button>
+        </div>
       ) : null}
     </div>
+  );
+}
+
+function EditRestockDialog({
+  purchase,
+  today,
+  onClose,
+  onSave,
+}: {
+  purchase: RestockPurchase;
+  today: string;
+  onClose: () => void;
+  onSave: (quantity: number, newExpiry: string) => boolean;
+}) {
+  const [quantity, setQuantity] = React.useState(String(purchase.quantity));
+  const [expiry, setExpiry] = React.useState(purchase.newExpiry);
+  const [error, setError] = React.useState<string | null>(null);
+
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const parsedQuantity = Number(quantity);
+    if (!Number.isFinite(parsedQuantity) || parsedQuantity <= 0 || parsedQuantity > 999) {
+      setError("Amount must be more than 0 and at most 999.");
+      return;
+    }
+    const parsedExpiry = fromDateInputValue(expiry);
+    if (!parsedExpiry || expiry < today) {
+      setError("Pick today or a later date.");
+      return;
+    }
+    if (!onSave(Math.round(parsedQuantity * 100) / 100, expiry)) {
+      setError("This Restock row could not be saved. Check it and try again.");
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Edit restock row"
+      description={`Change how much of “${purchase.title}” to add to stock or pick a new expiry date before you complete it.`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" form="edit-restock-form" variant="primary">
+            Save row
+          </Button>
+        </>
+      }
+    >
+      <form id="edit-restock-form" onSubmit={handleSubmit} className="space-y-3.5">
+        <div>
+          <FieldLabel htmlFor="restock-row-qty">
+            Amount to add{purchase.unit ? ` (${purchase.unit})` : ""}
+          </FieldLabel>
+          <Input
+            id="restock-row-qty"
+            type="number"
+            inputMode="decimal"
+            min={0.01}
+            max={999}
+            step="0.01"
+            value={quantity}
+            onChange={(event) => {
+              setQuantity(event.target.value);
+              setError(null);
+            }}
+            autoFocus
+          />
+        </div>
+        <div>
+          <FieldLabel htmlFor="restock-row-expiry">New expiry date</FieldLabel>
+          <Input
+            id="restock-row-expiry"
+            type="date"
+            min={today}
+            value={expiry}
+            onChange={(event) => {
+              setExpiry(event.target.value);
+              setError(null);
+            }}
+          />
+        </div>
+        {error ? (
+          <p
+            role="alert"
+            className="rounded-xl border border-danger/25 bg-danger/10 px-3 py-2 text-xs font-semibold text-danger"
+          >
+            {error}
+          </p>
+        ) : null}
+      </form>
+    </Modal>
   );
 }
 
