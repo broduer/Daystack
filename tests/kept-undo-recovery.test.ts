@@ -26,6 +26,7 @@ import {
   shoppingRowUndoStore,
   type ShoppingRowUndoKind,
 } from "../lib/kept-action-undo";
+import { KEPT_UNDO_SLOTS } from "../lib/kept-action-slots";
 import { KEPT_UNDO_TTL_MS } from "../lib/kept-undo";
 import {
   captureKeptUndoRawValues,
@@ -424,7 +425,25 @@ describe("kept Undo recovery catalog", () => {
       expect(entry.expiresAt).toBeGreaterThan(now.getTime());
       expect(entry.savedAt).toBe(NOW.toISOString());
       expect(entry.label.length).toBeGreaterThan(0);
+      expect(entry.copy.command.length).toBeGreaterThan(0);
+      expect(entry.copy.failureTitle.length).toBeGreaterThan(0);
+      expect(entry.copy.failureChanged.length).toBeGreaterThan(0);
+      expect(entry.copy.success.title.length).toBeGreaterThan(0);
+      expect(entry.copy.success.description.length).toBeGreaterThan(0);
     }
+    // Every slot row carries shared notice metadata; extra copies have no notice.
+    for (const slot of KEPT_UNDO_SLOTS) {
+      expect(byId.get(slot.id)?.copy.notice?.message.length).toBeGreaterThan(0);
+      expect(byId.get(slot.id)?.copy.notice?.actionLabel.length).toBeGreaterThan(0);
+    }
+    expect(byId.get("restore")?.copy.notice).toBeUndefined();
+    expect(byId.get("shoppingTrip")?.copy.notice).toBeUndefined();
+    expect(byId.get("cardEdit")?.copy.command).toBe("Card edit to “Oat milk”");
+    expect(byId.get("cardEdit")?.copy.notice?.message).toBe(
+      "Card edit to “Oat milk” is kept for Undo for 24 hours.",
+    );
+    expect(byId.get("bulkCards")?.copy.failureTitle).toBe("Could not undo bulk change");
+    expect(byId.get("reviewBulkMove")?.copy.failureTitle).toBe("Could not undo move");
   });
 
   it("describes each shopping row change with its own restore text", () => {

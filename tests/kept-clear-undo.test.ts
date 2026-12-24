@@ -185,7 +185,7 @@ describe("kept Undo for clears", () => {
     expect(storage.data.has(REMINDER_CLEAR_UNDO_STORAGE_KEY)).toBe(false);
   });
 
-  it("shows the kept Undo notice in an empty move log", () => {
+  it("shows cleared move log text in an empty move log without a local notice", () => {
     const markup = renderToStaticMarkup(
       React.createElement(
         ToastProvider,
@@ -198,8 +198,9 @@ describe("kept Undo for clears", () => {
         }),
       ),
     );
-    expect(markup).toContain("Move log cleared. The last clear is kept for Undo below.");
-    expect(markup).toContain("2 cleared moves are kept for Undo for 24 hours.");
-    expect(markup).toContain("Undo clear");
+    expect(markup).toContain("Move log cleared. The last clear is kept for Undo for 24 hours.");
+    // The shared kept notice now sits above every screen, so this panel has no duplicate.
+    expect(markup).not.toContain("2 cleared moves are kept for Undo for 24 hours.");
+    expect(markup).not.toContain("Undo clear");
   });
 });

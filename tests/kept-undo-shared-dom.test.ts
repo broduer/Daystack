@@ -1,0 +1,725 @@
+// @vitest-environment jsdom
+// @vitest-environment-options {"url":"http://localhost/"}
+
+import * as React from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AppProvider, useApp } from "../components/app-provider";
+import { KeptUndoNotices } from "../components/kept-undo-notices";
+import { KeptUndoRecoveryCard } from "../components/kept-undo-recovery-card";
+import { ToastProvider } from "../components/ui/toast";
+import { getBrowserUndoStorage, notifyBrowserStorageKey } from "../lib/browser-storage";
+import { toDateInputValue } from "../lib/dates";
+import {
+  cardEditUndoStore,
+  createCardEditUndoRecord,
+  createDeletedItemUndoRecord,
+  deletedItemUndoStore,
+} from "../lib/kept-action-undo";
+import { KEPT_UNDO_KEYS } from "../lib/kept-undo-keys";
+import { keptUndoCopyToken } from "../lib/kept-undo";
+import {
+  emptyRestockState,
+  type ShoppingItem,
+} from "../lib/pantry";
+import {
+  completeShoppingTrip,
+  type PantryDataState,
+} from "../lib/pantry-actions";
+import {
+  pantrySectionStorageKey,
+  serializePantrySection,
+  type PantrySectionName,
+} from "../lib/pantry-store";
+import {
+  createReviewClearUndoRecord,
+  persistStoredReviewClearUndo,
+} from "../lib/review-clear-undo";
+import {
+  REVIEW_MOVE_LOG_STORAGE_KEY,
+  serializeReviewMoveLog,
+  type ReviewMoveLogEntry,
+} from "../lib/review-log";
+import {
+  createRestoreUndoRecord,
+  persistStoredRestoreUndo,
+  RESTORE_UNDO_STORAGE_KEY,
+} from "../lib/restore-undo";
+import { emptyShoppingState } from "../lib/shopping";
+import {
+  persistStoredShoppingTripSummary,
+  SHOPPING_TRIP_SUMMARY_STORAGE_KEY,
+} from "../lib/shopping-trip";
+import { emptyReset, serializePersisted, STORAGE_KEY } from "../lib/storage";
+import type { LocalBackupState } from "../lib/backup-restore";
+import type { Item } from "../lib/types";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+const roots: Root[] = [];
+
+function makeItem(overrides: Partial<Item> = {}): Item {
+  const now = new Date().toISOString();
+  return {
+    id: "task",
+    title: "Task",
+    category: "Home",
+    nextAction: "Do the next step.",
+    dueAt: null,
+    dueTime: null,
+    expiresAt: null,
+    amount: null,
+    effortMins: 5,
+    locationHint: null,
+    repeatCycle: "none",
+    quantity: 1,
+    status: "open",
+    source: "manual",
+    confidence: 1,
+    createdAt: now,
+    completedAt: null,
+    snoozedUntil: null,
+    unit: null,
+    lowStockThreshold: null,
+    ...overrides,
+  };
+}
+
+function seedItems(items: Item[], now = new Date()): void {
+  window.localStorage.setItem(
+    STORAGE_KEY,
+    serializePersisted({ items, reset: emptyReset(now) }),
+  );
+}
+
+function readStoredItems(): Item[] {
+  const raw = window.localStorage.getItem(STORAGE_KEY);
+  if (!raw) return [];
+  const parsed = JSON.parse(raw) as { items?: Item[] };
+  return parsed.items ?? [];
+}
+
+function seedPantrySections(data: PantryDataState): void {
+  for (const section of ["itemHistory", "restockState", "shoppingState"] as const) {
+    const value = data[section];
+    window.localStorage.setItem(
+      pantrySectionStorageKey(section as PantrySectionName),
+      serializePantrySection(section, value),
+    );
+  }
+}
+
+async function mountTree(element: React.ReactElement): Promise<HTMLDivElement> {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  roots.push(root);
+  await React.act(async () => {
+    root.render(element);
+  });
+  return container;
+}
+
+type AppApi = ReturnType<typeof useApp>;
+
+async function mountApp(options: {
+  notices?: boolean;
+  recovery?: boolean;
+  toast?: boolean;
+  onApp?: (app: AppApi) => void;
+} = {}) {
+  const captured: { app: AppApi | null } = { app: null };
+  function Probe() {
+    const app = useApp();
+    captured.app = app;
+    options.onApp?.(app);
+    return null;
+  }
+  const tree = React.createElement(
+    AppProvider,
+    null,
+    React.createElement(Probe),
+    options.notices ? React.createElement(KeptUndoNotices) : null,
+    options.recovery ? React.createElement(KeptUndoRecoveryCard) : null,
+  );
+  const container = await mountTree(
+    options.toast === false ? tree : React.createElement(ToastProvider, null, tree),
+  );
+  if (!captured.app?.hydrated) throw new Error("app did not hydrate");
+  return {
+    container,
+    get app(): AppApi {
+      if (!captured.app) throw new Error("missing app");
+      return captured.app;
+    },
+  };
+}
+
+function buttonByText(text: string, scope: ParentNode = document.body): HTMLButtonElement {
+  const match = Array.from(scope.querySelectorAll("button")).find(
+    (button) => button.textContent?.trim() === text,
+  );
+  if (!match) throw new Error(`Missing button: ${text}`);
+  return match;
+}
+
+function noticeNodes(scope: ParentNode): Element[] {
+  return Array.from(scope.querySelectorAll("[data-kept-undo-notice]"));
+}
+
+function occurrences(text: string, needle: string): number {
+  return text.split(needle).length - 1;
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  document.body.innerHTML = "";
+});
+
+afterEach(async () => {
+  while (roots.length > 0) {
+    const root = roots.pop()!;
+    await React.act(async () => {
+      root.unmount();
+    });
+  }
+  document.body.innerHTML = "";
+  window.localStorage.clear();
+});
+
+function reviewEntry(now: number): ReviewMoveLogEntry {
+  return {
+    id: "move-1",
+    movedAt: new Date(now - 2 * HOUR).toISOString(),
+    itemId: "card-1",
+    itemTitle: "Card 1",
+    fromDate: "2026-12-20",
+    toDate: "2026-12-23",
+  };
+}
+
+const EMPTY_SECTIONS: LocalBackupState = {
+  focusHistory: [],
+  savedSearches: [],
+  itemHistory: [],
+  reminderHistory: [],
+  restockState: emptyRestockState(),
+  shoppingState: emptyShoppingState(),
+  reviewMoveLog: [],
+  focusGoalMinutes: 30,
+  heatmapRange: 30,
+  calendarReminderMinutes: 60,
+};
+
+describe("Recovery Undo for every slot kind after a reload", () => {
+  it("restores an action copy and clears its Recovery row", async () => {
+    const now = Date.now();
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing storage");
+    const milk = makeItem({
+      id: "milk",
+      title: "Milk",
+      category: "Food",
+      quantity: 1,
+      unit: "L",
+      locationHint: "Fridge",
+      lowStockThreshold: 1,
+    });
+    seedItems([]);
+    deletedItemUndoStore.persist(
+      storage,
+      createDeletedItemUndoRecord(
+        { item: milk, index: 0, historyEntryId: null, restockPurchases: [] },
+        new Date(now - HOUR),
+      ),
+    );
+
+    const session = await mountApp({ recovery: true });
+    expect(session.container.textContent).toContain("Deleted Pantry item");
+    const undo = session.container.querySelector(
+      'button[aria-label="Undo kept copy: Deleted Pantry item"]',
+    ) as HTMLButtonElement | null;
+    if (!undo) throw new Error("missing Recovery Undo button");
+    expect(undo.disabled).toBe(false);
+
+    await React.act(async () => {
+      undo.click();
+    });
+
+    expect(readStoredItems().some((item) => item.id === "milk")).toBe(true);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+    expect(session.container.textContent).not.toContain("Deleted Pantry item");
+    expect(document.body.textContent).toContain("Item restored");
+  });
+
+  it("restores a cleared-log copy and clears its Recovery row", async () => {
+    const now = Date.now();
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing storage");
+    window.localStorage.setItem(REVIEW_MOVE_LOG_STORAGE_KEY, serializeReviewMoveLog([]));
+    persistStoredReviewClearUndo(
+      storage,
+      createReviewClearUndoRecord([reviewEntry(now)], new Date(now - 2 * HOUR)),
+    );
+
+    const session = await mountApp({ recovery: true });
+    expect(session.container.textContent).toContain("Review move log clear");
+    expect(session.container.textContent).toContain("Restores 1 cleared move in the Week review move log.");
+    const undo = session.container.querySelector(
+      'button[aria-label="Undo kept copy: Review move log clear"]',
+    ) as HTMLButtonElement | null;
+    if (!undo) throw new Error("missing Recovery Undo button");
+    await React.act(async () => {
+      undo.click();
+    });
+
+    expect(session.app.reviewLog.map((entry) => entry.id)).toEqual(["move-1"]);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBeNull();
+    expect(session.container.textContent).not.toContain("Review move log clear");
+    expect(document.body.textContent).toContain("Move log restored");
+  });
+
+  it("restores a pre-restore snapshot and clears its Recovery row", async () => {
+    const now = Date.now();
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing storage");
+    const restored = makeItem({ id: "restored", title: "Restored card", nextAction: "Back again." });
+    const current = makeItem({ id: "current", title: "Current card" });
+    seedItems([current]);
+    persistStoredRestoreUndo(
+      storage,
+      createRestoreUndoRecord(
+        { items: [restored], reset: emptyReset(new Date(now - HOUR)) },
+        EMPTY_SECTIONS,
+        new Date(now - HOUR),
+      ),
+    );
+
+    const session = await mountApp({ recovery: true });
+    expect(session.container.textContent).toContain("Restore undo");
+    const undo = session.container.querySelector(
+      'button[aria-label="Undo kept copy: Restore undo"]',
+    ) as HTMLButtonElement | null;
+    if (!undo) throw new Error("missing Recovery Undo button");
+    expect(undo.disabled).toBe(false);
+    await React.act(async () => {
+      undo.click();
+    });
+
+    const restoredItems = readStoredItems();
+    expect(restoredItems.map((item) => item.id)).toEqual(["restored"]);
+    expect(window.localStorage.getItem(RESTORE_UNDO_STORAGE_KEY)).toBeNull();
+    expect(session.container.textContent).not.toContain("Restore undo");
+    expect(document.body.textContent).toContain("Restore undone");
+  });
+
+  it("restores a completed shopping trip and clears its Recovery row", async () => {
+    const now = Date.now();
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing storage");
+    const pasta = makeItem({
+      id: "pasta",
+      title: "Pasta",
+      category: "Food",
+      nextAction: "Cook it.",
+      locationHint: "Cupboard",
+      quantity: 0,
+      unit: "box",
+      lowStockThreshold: 2,
+      expiresAt: new Date(now + 5 * DAY).toISOString(),
+    });
+    const row: ShoppingItem = {
+      key: "pasta",
+      title: "Pasta",
+      quantity: 0,
+      unit: "box",
+      group: "low",
+      reasons: ["Low stock"],
+    };
+    const data: PantryDataState = {
+      items: [pasta],
+      restockState: emptyRestockState(),
+      itemHistory: [],
+      shoppingState: emptyShoppingState(),
+    };
+    let nextId = 0;
+    const outcome = completeShoppingTrip(
+      data,
+      [{ entry: row, newExpiry: toDateInputValue(new Date(now + 7 * DAY)), quantity: 2 }],
+      new Date(now),
+      () => `trip-${++nextId}`,
+    );
+    if (!outcome) throw new Error("trip did not complete");
+    seedItems(outcome.data.items);
+    seedPantrySections(outcome.data);
+    persistStoredShoppingTripSummary(storage, {
+      summary: outcome.result,
+      completedAt: new Date(now - HOUR).toISOString(),
+    });
+
+    const session = await mountApp({ recovery: true });
+    expect(session.container.textContent).toContain("Shopping trip");
+    const undo = session.container.querySelector(
+      'button[aria-label="Undo kept copy: Shopping trip"]',
+    ) as HTMLButtonElement | null;
+    if (!undo) throw new Error("missing Recovery Undo button");
+    expect(undo.disabled).toBe(false);
+    await React.act(async () => {
+      undo.click();
+    });
+
+    expect(readStoredItems().find((item) => item.id === "pasta")?.quantity).toBe(0);
+    expect(window.localStorage.getItem(SHOPPING_TRIP_SUMMARY_STORAGE_KEY)).toBeNull();
+    expect(session.container.textContent).not.toContain("Shopping trip");
+    expect(document.body.textContent).toContain("Shopping trip undone");
+  });
+});
+
+describe("Recovery Undo refuses stale and expired copies and tells why", () => {
+  it("refuses a stale copy token, leaves the newer copy in place, and still lets the newer copy undo", async () => {
+    const now = Date.now();
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing storage");
+    const milk = makeItem({ id: "milk", title: "Milk", category: "Food", quantity: 1 });
+    const eggs = makeItem({ id: "eggs", title: "Eggs", category: "Food", quantity: 6 });
+    seedItems([eggs]);
+    deletedItemUndoStore.persist(
+      storage,
+      createDeletedItemUndoRecord(
+        { item: milk, index: 0, historyEntryId: null, restockPurchases: [] },
+        new Date(now - HOUR),
+      ),
+    );
+
+    const session = await mountApp({ recovery: true });
+    const staleToken = session.app.getKeptUndoCopyToken("deletedItem");
+    expect(staleToken).not.toBeNull();
+
+    await React.act(async () => {
+      session.app.deleteItem("eggs");
+    });
+    const outcome = session.app.undoKeptCopy("deletedItem", staleToken!);
+    expect(outcome).toEqual({ undone: false, reason: "replaced" });
+
+    // The newer copy stays, and the stale call overwrote neither copy nor data.
+    const stored = JSON.parse(
+      window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem) ?? "{}",
+    ) as { title?: string };
+    expect(stored.title).toBe("Eggs");
+    expect(readStoredItems().some((item) => item.id === "eggs")).toBe(false);
+    expect(readStoredItems().some((item) => item.id === "milk")).toBe(false);
+    expect(session.container.textContent).toContain(
+      "Restores Deleted Pantry item “Eggs” and its stock.",
+    );
+
+    const undo = session.container.querySelector(
+      'button[aria-label="Undo kept copy: Deleted Pantry item"]',
+    ) as HTMLButtonElement | null;
+    if (!undo) throw new Error("missing Recovery Undo button");
+    await React.act(async () => {
+      undo.click();
+    });
+    expect(readStoredItems().some((item) => item.id === "eggs")).toBe(true);
+    expect(readStoredItems().some((item) => item.id === "milk")).toBe(false);
+  });
+
+  it("refuses a copy another tab replaced before its storage event, then undoes the newer copy from Recovery", async () => {
+    const now = Date.now();
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing storage");
+    const milk = makeItem({ id: "milk", title: "Milk", category: "Food", quantity: 1 });
+    const eggs = makeItem({ id: "eggs", title: "Eggs", category: "Food", quantity: 6 });
+    seedItems([]);
+    deletedItemUndoStore.persist(
+      storage,
+      createDeletedItemUndoRecord(
+        { item: milk, index: 0, historyEntryId: null, restockPurchases: [] },
+        new Date(now - 2 * HOUR),
+      ),
+    );
+
+    const session = await mountApp({ recovery: true });
+    const undo = session.container.querySelector(
+      'button[aria-label="Undo kept copy: Deleted Pantry item"]',
+    ) as HTMLButtonElement | null;
+    if (!undo) throw new Error("missing Recovery Undo button");
+
+    // Another tab saves a newer copy in the same slot, but this tab has not
+    // received the storage event yet, so its Recovery row still holds the old token.
+    deletedItemUndoStore.persist(
+      storage,
+      createDeletedItemUndoRecord(
+        { item: eggs, index: 0, historyEntryId: null, restockPurchases: [] },
+        new Date(now - 10 * 60 * 1000),
+      ),
+    );
+    const newerRaw = window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem);
+    expect(newerRaw).not.toBeNull();
+
+    await React.act(async () => {
+      undo.click();
+    });
+    expect(readStoredItems()).toEqual([]);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBe(newerRaw);
+    expect(document.body.textContent).toContain("Could not undo delete");
+    expect(document.body.textContent).toContain(
+      "A newer change replaced this copy. Nothing changed.",
+    );
+
+    // Once the storage event arrives, the newer copy shows in Recovery and undoes.
+    await React.act(async () => {
+      notifyBrowserStorageKey(KEPT_UNDO_KEYS.deletedItem, newerRaw!);
+    });
+    expect(session.container.textContent).toContain(
+      "Restores Deleted Pantry item “Eggs” and its stock.",
+    );
+    const newerUndo = session.container.querySelector(
+      'button[aria-label="Undo kept copy: Deleted Pantry item"]',
+    ) as HTMLButtonElement | null;
+    if (!newerUndo) throw new Error("missing newer Recovery Undo button");
+    await React.act(async () => {
+      newerUndo.click();
+    });
+    expect(readStoredItems().map((item) => item.id)).toEqual(["eggs"]);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+  });
+
+  it("refuses an expired copy with an expiry reason and leaves data unchanged", async () => {
+    vi.useFakeTimers();
+    const base = new Date(2026, 11, 24, 12, 0, 0).getTime();
+    vi.setSystemTime(base);
+    try {
+      const storage = getBrowserUndoStorage();
+      if (!storage) throw new Error("missing storage");
+      const milk = makeItem({ id: "milk", title: "Milk", category: "Food", quantity: 1 });
+      seedItems([]);
+      deletedItemUndoStore.persist(
+        storage,
+        createDeletedItemUndoRecord(
+          { item: milk, index: 0, historyEntryId: null, restockPurchases: [] },
+          new Date(base - (DAY - 1000)),
+        ),
+      );
+
+      const session = await mountApp({ recovery: true });
+      expect(session.container.textContent).toContain("Deleted Pantry item");
+      const undo = session.container.querySelector(
+        'button[aria-label="Undo kept copy: Deleted Pantry item"]',
+      ) as HTMLButtonElement | null;
+      if (!undo) throw new Error("missing Recovery Undo button");
+      expect(undo.disabled).toBe(false);
+
+      // Move past 24 hours without firing timers, then press the still-visible Undo.
+      vi.setSystemTime(base + 2000);
+      await React.act(async () => {
+        undo.click();
+      });
+
+      expect(readStoredItems()).toEqual([]);
+      expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+      expect(document.body.textContent).toContain("Could not undo delete");
+      expect(document.body.textContent).toContain(
+        "The 24-hour Undo copy has expired. Nothing changed.",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("Shared kept notices everywhere", () => {
+  it("shows one notice per active copy and Undo clears that notice", async () => {
+    const now = Date.now();
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing storage");
+    const milk = makeItem({ id: "milk", title: "Milk", category: "Food", quantity: 1 });
+    seedItems([]);
+    window.localStorage.setItem(REVIEW_MOVE_LOG_STORAGE_KEY, serializeReviewMoveLog([]));
+    deletedItemUndoStore.persist(
+      storage,
+      createDeletedItemUndoRecord(
+        { item: milk, index: 0, historyEntryId: null, restockPurchases: [] },
+        new Date(now - 2 * HOUR),
+      ),
+    );
+    persistStoredReviewClearUndo(
+      storage,
+      createReviewClearUndoRecord([reviewEntry(now)], new Date(now - HOUR)),
+    );
+
+    const session = await mountApp({ notices: true });
+    const text = session.container.textContent ?? "";
+    expect(noticeNodes(session.container)).toHaveLength(2);
+    expect(occurrences(text, "Deleted “Milk” is kept for Undo for 24 hours.")).toBe(1);
+    expect(occurrences(text, "1 cleared move is kept for Undo for 24 hours.")).toBe(1);
+
+    await React.act(async () => {
+      buttonByText("Undo delete", session.container).click();
+    });
+    expect(readStoredItems().some((item) => item.id === "milk")).toBe(true);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).not.toBeNull();
+    expect(noticeNodes(session.container)).toHaveLength(1);
+    expect(occurrences(session.container.textContent ?? "", "Deleted “Milk”")).toBe(0);
+    expect(document.body.textContent).toContain("Item restored");
+
+    await React.act(async () => {
+      buttonByText("Undo clear", session.container).click();
+    });
+    expect(session.app.reviewLog.map((entry) => entry.id)).toEqual(["move-1"]);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBeNull();
+    expect(noticeNodes(session.container)).toHaveLength(0);
+    expect(session.container.querySelector("[data-kept-undo-notices]")).toBeNull();
+    expect(document.body.textContent).toContain("Move log restored");
+  });
+
+  it("shows one notice per copy in two open screens and Undo clears both screens", async () => {
+    const now = Date.now();
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing storage");
+    const milk = makeItem({ id: "milk", title: "Milk", category: "Food", quantity: 1 });
+    seedItems([]);
+    deletedItemUndoStore.persist(
+      storage,
+      createDeletedItemUndoRecord(
+        { item: milk, index: 0, historyEntryId: null, restockPurchases: [] },
+        new Date(now - HOUR),
+      ),
+    );
+
+    const screenA = await mountApp({ notices: true });
+    const screenB = await mountApp({ notices: true });
+    for (const screen of [screenA, screenB]) {
+      expect(noticeNodes(screen.container)).toHaveLength(1);
+      expect(
+        occurrences(
+          screen.container.textContent ?? "",
+          "Deleted “Milk” is kept for Undo for 24 hours.",
+        ),
+      ).toBe(1);
+      expect(
+        screen.container.querySelectorAll('[data-kept-newest-undo]'),
+      ).toHaveLength(1);
+    }
+
+    await React.act(async () => {
+      buttonByText("Undo delete", screenA.container).click();
+    });
+    await React.act(async () => {});
+
+    expect(noticeNodes(screenA.container)).toHaveLength(0);
+    expect(noticeNodes(screenB.container)).toHaveLength(0);
+    expect(screenB.container.querySelector("[data-kept-undo-notices]")).toBeNull();
+    expect(readStoredItems().some((item) => item.id === "milk")).toBe(true);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+  });
+});
+
+describe("One Undo command for the newest kept copy", () => {
+  it("names the newest action before running, undoes it, and leaves the older copy alone", async () => {
+    const now = Date.now();
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing storage");
+    const milk = makeItem({ id: "milk", title: "Milk", category: "Food", quantity: 1 });
+    const before = makeItem({ id: "b", title: "Card B", nextAction: "Old next step." });
+    const after = { ...before, nextAction: "New next step." };
+    seedItems([after]);
+    deletedItemUndoStore.persist(
+      storage,
+      createDeletedItemUndoRecord(
+        { item: milk, index: 0, historyEntryId: null, restockPurchases: [] },
+        new Date(now - 2 * HOUR),
+      ),
+    );
+    cardEditUndoStore.persist(
+      storage,
+      createCardEditUndoRecord(
+        { itemId: "b", previous: before, after, historyEntryIds: [] },
+        "Card B",
+        new Date(now - HOUR),
+      ),
+    );
+
+    const session = await mountApp({ notices: true });
+    const newestBar = session.container.querySelector("[data-kept-newest-undo]");
+    if (!newestBar) throw new Error("missing newest copy command");
+    expect(newestBar.textContent).toContain("Newest kept copy: Card edit to “Card B”");
+    const newestButton = session.container.querySelector(
+      'button[aria-label="Undo newest copy: Card edit to “Card B”"]',
+    ) as HTMLButtonElement | null;
+    if (!newestButton) throw new Error("missing newest copy button");
+
+    await React.act(async () => {
+      newestButton.click();
+    });
+
+    const items = readStoredItems();
+    expect(items.find((item) => item.id === "b")?.nextAction).toBe("Old next step.");
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardEdit)).toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).not.toBeNull();
+    expect(
+      occurrences(
+        session.container.textContent ?? "",
+        "Deleted “Milk” is kept for Undo for 24 hours.",
+      ),
+    ).toBe(1);
+    expect(session.container.textContent).toContain("Newest kept copy: Delete “Milk”");
+    expect(document.body.textContent).toContain("Edit undone");
+
+    await React.act(async () => {
+      buttonByText("Undo delete", session.container).click();
+    });
+    expect(readStoredItems().find((item) => item.id === "milk")?.title).toBe("Milk");
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+  });
+
+  it("refuses a stale newest-copy command and keeps both copies intact", async () => {
+    const now = Date.now();
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing storage");
+    const repeatCard = makeItem({
+      id: "a",
+      title: "Repeat card",
+      repeatCycle: "weekly",
+    });
+    const other = makeItem({ id: "b", title: "Other card" });
+    seedItems([repeatCard, other]);
+    cardEditUndoStore.persist(
+      storage,
+      createCardEditUndoRecord(
+        { itemId: "b", previous: other, after: other, historyEntryIds: [] },
+        "Other card",
+        new Date(now - 2 * HOUR),
+      ),
+    );
+
+    const session = await mountApp({ notices: true });
+    const shown = session.app.keptUndoActiveCopies[0];
+    expect(shown?.id).toBe("cardEdit");
+    const staleToken = keptUndoCopyToken(shown!);
+
+    await React.act(async () => {
+      session.app.quickRepeatAction("a", "pause");
+    });
+    const current = session.app.keptUndoActiveCopies[0];
+    expect(current?.id).toBe("repeat");
+    const outcome = session.app.undoNewestKeptCopy(staleToken);
+    expect(outcome).toEqual({ undone: false, reason: "replaced" });
+
+    // Neither copy is touched: the repeat copy stays newest and the card edit stays older.
+    expect(session.app.items.find((item) => item.id === "a")?.repeatPaused).toBe(true);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.repeat)).not.toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardEdit)).not.toBeNull();
+
+    let freshOutcome: { undone: boolean; reason?: string } | null = null;
+    await React.act(async () => {
+      freshOutcome = session.app.undoNewestKeptCopy(keptUndoCopyToken(current!));
+    });
+    expect(freshOutcome).toEqual({ undone: true });
+    expect(Boolean(session.app.items.find((item) => item.id === "a")?.repeatPaused)).toBe(false);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.repeat)).toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardEdit)).not.toBeNull();
+  });
+});
