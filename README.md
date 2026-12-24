@@ -424,7 +424,7 @@ Result: PASSED — 9 checks passed (7 page routes, 2 endpoints).
 
 This round passed `npm run typecheck`, `npx tsc --noEmit --strict --noUnusedLocals --noUnusedParameters`, `npm test` (**460 tests** in 49 suites), `npm run build`, `npm run build:mobile`, and `npm run ios:sync` (Capacitor copied `out/` and wrote `@capacitor/local-notifications@9.0.1` into `Package.swift`). Production was inspected after the deploy: `published: true`, deployed at `2026-12-24T18:21:22.879Z`. The browser checks above ran on the local production build of the same commit; the live route check covered the deployed site.
 
-**Live verification for the kept Undo everywhere and Recovery card deploy (`2026-12-24T19:30:06Z`):** The deploy succeeded and production is published at [https://daystack.freebuff.site](https://daystack.freebuff.site). `npm run check:live` passed all nine checks at `2026-12-24T19:30:30Z` with a fresh request each:
+**Previous live verification for the kept Undo everywhere and Recovery card deploy (`2026-12-24T19:30:06Z`):** The deploy succeeded and production is published at [https://daystack.freebuff.site](https://daystack.freebuff.site). `npm run check:live` passed all nine checks at `2026-12-24T19:30:30Z` with a fresh request each:
 
 ```text
 Daystack live check — https://daystack.freebuff.site
@@ -441,7 +441,24 @@ Route          Status     Time       Bytes  Result
 Result: PASSED — 9 checks passed (7 page routes, 2 endpoints).
 ```
 
-This round passed `npm run typecheck`, `npx tsc --noEmit --strict --noUnusedLocals --noUnusedParameters`, `npm test` (**484 tests** in 54 suites), `npm run build`, `npm run build:mobile`, and `npm run ios:sync` (Capacitor copied `out/` and updated `Package.swift` with `@capacitor/local-notifications@9.0.1`). Production was inspected after the deploy: `published: true`, deployed at `2026-12-24T19:30:05.986Z`. The browser checks above ran on the local production build of the same commit; the live route check covered the deployed site.
+This round passed `npm run typecheck`, `npx tsc --noEmit --strict --noUnusedLocals --noUnusedParameters`, `npm test` (**499 tests** in 57 suites), `npm run test:browser` (5 Playwright tests at 390px on the production build), `npm run build`, `npm run build:mobile`, and `npm run ios:sync` (Capacitor copied `out/` and wrote `@capacitor/local-notifications@9.0.1`). Production was inspected after the deploy: `published: true`, deployed at `2026-12-24T20:19:19.464Z`. The browser checks above ran on the local production build of the same commit; the live route check covered the deployed site.
+
+**Live verification for the kept action Undo, stale-copy pruning, and 390px browser tests deploy (`2026-12-24T20:19:19Z`):** The deploy succeeded and production is published at [https://daystack.freebuff.site](https://daystack.freebuff.site). `npm run check:live` passed all nine checks after the deploy with a fresh request each:
+
+```text
+Daystack live check — https://daystack.freebuff.site
+Route          Status     Time       Bytes  Result
+/               200     0.78s     42444 B  OK
+/dump           200     0.30s     42869 B  OK
+/pantry         200     0.21s     42922 B  OK
+/vault          200     0.23s     42654 B  OK
+/week           200     0.23s     42908 B  OK
+/search         200     0.18s     42727 B  OK
+/settings       200     0.21s     42674 B  OK
+/api/parse      400     0.06s        40 B  OK (expected 400)
+/share-target   303     0.05s         0 B  OK (redirects to /dump)
+Result: PASSED — 9 checks passed (7 page routes, 2 endpoints).
+```
 
 ### Live route check
 
