@@ -11,6 +11,7 @@
     "test": "vitest run",
     "check": "npm run typecheck && npm run test",
     "smoke:ai": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/smoke-ai-parse.ts",
+    "check:live": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-live.ts",
     "build:mobile": "node scripts/build-mobile.mjs",
     "ios:sync": "npm run build:mobile && cap sync ios",
     "ios:open": "cap open ios"
