@@ -573,6 +573,219 @@ test("Undo all stops at the first copy that cannot restore, says why, and leaves
   expect(await storedKey(page, REVIEW_MOVE_LOG_STORAGE_KEY)).not.toContain("move-old");
 });
 
+test("Undo all Continue skips a replaced copy and undoes the older usable copy", async ({
+  page,
+}) => {
+  const now = Date.now();
+  await seedRawStorage(
+    page,
+    buildKeptUndoBaseStorage(
+      new Date(now),
+      [
+        makeScenarioItem(new Date(now), {
+          id: "pasta",
+          title: "Pasta",
+          nextAction: "Cook it.",
+          locationHint: "Cupboard",
+          unit: "box",
+          quantity: 1,
+        }),
+      ],
+      undefined,
+      {
+        [REVIEW_MOVE_LOG_STORAGE_KEY]: serializeReviewMoveLog([
+          {
+            id: "move-old",
+            movedAt: new Date(now - DAY).toISOString(),
+            itemId: "card-1",
+            itemTitle: "Card 1",
+            fromDate: "2026-12-20",
+            toDate: "2026-12-23",
+          },
+        ]),
+      },
+    ),
+  );
+  await page.goto("/pantry");
+  const pantry = page.getByRole("region", { name: "In the pantry" });
+  await expect(pantry.getByRole("heading", { name: "Pasta", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Delete Pasta from Pantry" }).click();
+  await page
+    .locator("dialog[open]")
+    .getByRole("button", { name: "Delete item", exact: true })
+    .click();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.deletedItem)).not.toBeNull();
+
+  await page.goto("/week");
+  await page.getByRole("button", { name: "Clear move log" }).click();
+  await page.locator("dialog[open]").getByRole("button", { name: "Clear log", exact: true }).click();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.reviewLog)).not.toBeNull();
+
+  await page.goto("/settings");
+  const rows = page.locator("[data-kept-undo-history-row]");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText("Review move log clear");
+  await expect(rows.nth(1)).toContainText("Deleted Pantry item");
+
+  // Replace the newer review-log copy after this screen loaded, without a storage event.
+  const tampered = await tamperStoredCopy(page, KEPT_UNDO_KEYS.reviewLog);
+  await page.getByRole("button", { name: "Undo all", exact: true }).click();
+  await expect(page.locator("[data-kept-undo-all-message]")).toHaveText(
+    "Undid 0 of 2. Stopped at Review move log clear: A newer change replaced this copy. Nothing changed.",
+  );
+  const continueButton = page.getByRole("button", { name: "Continue", exact: true });
+  await expect(continueButton).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo all", exact: true })).toHaveCount(0);
+  let stored = await storedKey(page, STORAGE_KEY);
+  let items = stored ? (JSON.parse(stored) as { items: Array<{ id: string }> }).items : [];
+  expect(items.some((item) => item.id === "pasta")).toBe(false);
+
+  await continueButton.click();
+  await expect(page.locator("[data-kept-undo-all-message]")).toHaveText(
+    "Skipped Review move log clear. 1 kept copy undone.",
+  );
+  await expect(continueButton).toHaveCount(0);
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+  expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBe(tampered);
+  expect(await storedKey(page, REVIEW_MOVE_LOG_STORAGE_KEY)).not.toContain("move-old");
+  stored = await storedKey(page, STORAGE_KEY);
+  items = stored ? (JSON.parse(stored) as { items: Array<{ id: string }> }).items : [];
+  expect(items.some((item) => item.id === "pasta")).toBe(true);
+});
+
+test("Undo all defers Recovery refreshes when a storage event arrives during the batch", async ({
+  page,
+}) => {
+  const now = Date.now();
+  await seedRawStorage(
+    page,
+    buildKeptUndoBaseStorage(
+      new Date(now),
+      [makeScenarioItem(new Date(now), { id: "yogurt", title: "Yogurt" })],
+      undefined,
+      {
+        [REVIEW_MOVE_LOG_STORAGE_KEY]: serializeReviewMoveLog([
+          {
+            id: "move-old",
+            movedAt: new Date(now - DAY).toISOString(),
+            itemId: "card-1",
+            itemTitle: "Card 1",
+            fromDate: "2026-12-20",
+            toDate: "2026-12-23",
+          },
+        ]),
+      },
+    ),
+  );
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Yogurt", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Edit Yogurt" }).click();
+  await page.getByLabel("Title").fill("Greek yogurt");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("heading", { name: "Greek yogurt", exact: true })).toBeVisible();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.cardEdit)).not.toBeNull();
+
+  await page.goto("/week");
+  await page.getByRole("button", { name: "Clear move log" }).click();
+  await page.locator("dialog[open]").getByRole("button", { name: "Clear log", exact: true }).click();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.reviewLog)).not.toBeNull();
+
+  await page.goto("/settings");
+  const rows = page.locator("[data-kept-undo-history-row]");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText("Review move log clear");
+  await expect(rows.nth(1)).toContainText("Card edit");
+
+  // Make the older card-edit copy invalid in storage without a storage event.
+  // The next Recovery refresh removes it; the in-memory copy stays valid, so no timer fires.
+  await page.evaluate((key) => {
+    const stored = window.localStorage.getItem(key);
+    if (!stored) throw new Error("missing stored copy");
+    const parsed = JSON.parse(stored) as Record<string, unknown>;
+    parsed.savedAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    window.localStorage.setItem(key, JSON.stringify(parsed));
+  }, KEPT_UNDO_KEYS.cardEdit);
+
+  const tampered = await tamperStoredCopy(page, KEPT_UNDO_KEYS.reviewLog);
+  await page.evaluate(
+    ({ cardKey, reviewKey, ghostKey }) => {
+      const holder = window as Window & {
+        __daystackInStorageDispatch?: boolean;
+        __daystackRemovedDuringDispatch?: boolean;
+        __daystackCardRemovedCount?: number;
+        __daystackSyntheticStorageEvent?: boolean;
+      };
+      holder.__daystackInStorageDispatch = false;
+      holder.__daystackRemovedDuringDispatch = false;
+      holder.__daystackCardRemovedCount = 0;
+      holder.__daystackSyntheticStorageEvent = false;
+      const originalDispatch = window.dispatchEvent.bind(window);
+      window.dispatchEvent = function (event: Event) {
+        if (event.type === "storage") {
+          holder.__daystackInStorageDispatch = true;
+          try {
+            return originalDispatch(event);
+          } finally {
+            holder.__daystackInStorageDispatch = false;
+          }
+        }
+        return originalDispatch(event);
+      } as typeof window.dispatchEvent;
+      const originalGetItem = Storage.prototype.getItem;
+      const originalRemove = Storage.prototype.removeItem;
+      Storage.prototype.getItem = function (this: Storage, key: string) {
+        const value = originalGetItem.call(this, key);
+        if (
+          this === window.localStorage &&
+          key === reviewKey &&
+          !holder.__daystackSyntheticStorageEvent
+        ) {
+          holder.__daystackSyntheticStorageEvent = true;
+          // Simulate another screen's storage event arriving while Undo all reads the first copy.
+          window.dispatchEvent(new StorageEvent("storage", { key: ghostKey, newValue: null }));
+        }
+        return value;
+      };
+      Storage.prototype.removeItem = function (this: Storage, key: string) {
+        if (this === window.localStorage && key === cardKey) {
+          holder.__daystackCardRemovedCount = (holder.__daystackCardRemovedCount ?? 0) + 1;
+          if (holder.__daystackInStorageDispatch) holder.__daystackRemovedDuringDispatch = true;
+        }
+        return originalRemove.call(this, key);
+      };
+    },
+    {
+      cardKey: KEPT_UNDO_KEYS.cardEdit,
+      reviewKey: KEPT_UNDO_KEYS.reviewLog,
+      ghostKey: KEPT_UNDO_KEYS.deletedItem,
+    },
+  );
+
+  await page.getByRole("button", { name: "Undo all", exact: true }).click();
+  await expect(page.locator("[data-kept-undo-all-message]")).toHaveText(
+    "Undid 0 of 2. Stopped at Review move log clear: A newer change replaced this copy. Nothing changed.",
+  );
+  const probe = await page.evaluate(() => {
+    const holder = window as Window & {
+      __daystackSyntheticStorageEvent?: boolean;
+      __daystackRemovedDuringDispatch?: boolean;
+      __daystackCardRemovedCount?: number;
+    };
+    return {
+      synthetic: holder.__daystackSyntheticStorageEvent,
+      removedDuringDispatch: holder.__daystackRemovedDuringDispatch,
+      removedCount: holder.__daystackCardRemovedCount,
+    };
+  });
+  expect(probe.synthetic).toBe(true);
+  expect(probe.removedDuringDispatch).toBe(false);
+  expect(probe.removedCount).toBeGreaterThanOrEqual(1);
+  expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBe(tampered);
+  expect(await storedKey(page, KEPT_UNDO_KEYS.cardEdit)).toBeNull();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0)).toContainText("Review move log clear");
+});
+
 test("Undo all never undoes an expired copy and says why", async ({ page }) => {
   const now = Date.now();
   await seedRawStorage(

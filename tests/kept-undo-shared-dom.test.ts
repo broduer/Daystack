@@ -32,6 +32,17 @@ import {
   type PantrySectionName,
 } from "../lib/pantry-store";
 import {
+  createReminderClearUndoRecord,
+  reminderClearUndoStore,
+} from "../lib/reminder-clear-undo";
+import {
+  REMINDER_HISTORY_LIMIT,
+  REMINDER_HISTORY_STORAGE_KEY,
+  reminderOccurrenceId,
+  serializeReminderHistory,
+  type ReminderHistoryEntry,
+} from "../lib/reminder-history";
+import {
   createReviewClearUndoRecord,
   persistStoredReviewClearUndo,
 } from "../lib/review-clear-undo";
@@ -989,6 +1000,152 @@ describe("Recovery Undo history and Undo all", () => {
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBeNull();
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).not.toBeNull();
     expect(session.container.textContent).toContain("Restores Deleted Pantry item “Milk” and its stock.");
+    expect(
+      Array.from(session.container.querySelectorAll("button")).some(
+        (button) => button.textContent?.trim() === "Undo all",
+      ),
+    ).toBe(false);
+
+    // Continue skips the stopped copy and undoes the older usable copy.
+    await React.act(async () => {
+      buttonByText("Continue", session.container).click();
+    });
+    expect(
+      session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
+    ).toBe("Skipped Review move log clear. 1 kept copy undone.");
+    expect(readStoredItems().some((item) => item.id === "milk")).toBe(true);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+    expect(
+      Array.from(session.container.querySelectorAll("button")).some(
+        (button) => button.textContent?.trim() === "Continue",
+      ),
+    ).toBe(false);
+  });
+
+  it("skips two stopped copies with Continue and undoes the usable copy after them", async () => {
+    const now = Date.now();
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing storage");
+    const milk = makeItem({ id: "milk", title: "Milk", category: "Food", quantity: 1 });
+    const before = makeItem({ id: "b", title: "Card B", nextAction: "Old next step." });
+    const after = { ...before, nextAction: "New next step." };
+    const dueAt = new Date(now + 3 * HOUR).toISOString();
+    const clearedMoves: ReviewMoveLogEntry[] = [1, 2].map((index) => ({
+      id: `move-old-${index}`,
+      movedAt: new Date(now - 3 * HOUR - index * 60_000).toISOString(),
+      itemId: `card-${index}`,
+      itemTitle: `Card ${index}`,
+      fromDate: "2026-12-20",
+      toDate: "2026-12-23",
+    }));
+    const liveMoves: ReviewMoveLogEntry[] = Array.from({ length: 20 }, (_, index) => ({
+      id: `move-new-${index}`,
+      movedAt: new Date(now - index * 60_000).toISOString(),
+      itemId: `new-${index}`,
+      itemTitle: `New ${index}`,
+      fromDate: "2026-12-20",
+      toDate: "2026-12-23",
+    }));
+    const clearedReminders: ReminderHistoryEntry[] = [1, 2].map((index) => ({
+      id: reminderOccurrenceId(`rem-old-${index}`, dueAt),
+      itemId: `rem-old-${index}`,
+      itemTitle: `Old reminder ${index}`,
+      dueAt,
+      outcome: "shown",
+      snoozedTo: null,
+      occurredAt: new Date(now - 4 * HOUR - index * 60_000).toISOString(),
+    }));
+    const liveReminders: ReminderHistoryEntry[] = Array.from(
+      { length: REMINDER_HISTORY_LIMIT },
+      (_, index) => ({
+        id: reminderOccurrenceId(`rem-new-${index}`, dueAt),
+        itemId: `rem-new-${index}`,
+        itemTitle: `New reminder ${index}`,
+        dueAt,
+        outcome: "shown" as const,
+        snoozedTo: null,
+        occurredAt: new Date(now - 10 * 60 * 1000 + index * 1000).toISOString(),
+      }),
+    );
+    seedItems([after]);
+    window.localStorage.setItem(REVIEW_MOVE_LOG_STORAGE_KEY, serializeReviewMoveLog(liveMoves));
+    window.localStorage.setItem(
+      REMINDER_HISTORY_STORAGE_KEY,
+      serializeReminderHistory(liveReminders),
+    );
+    cardEditUndoStore.persist(
+      storage,
+      createCardEditUndoRecord(
+        { itemId: "b", previous: before, after, historyEntryIds: [] },
+        "Card B",
+        new Date(now - 30 * 60 * 1000),
+      ),
+    );
+    persistStoredReviewClearUndo(
+      storage,
+      createReviewClearUndoRecord(clearedMoves, new Date(now - HOUR)),
+    );
+    reminderClearUndoStore.persist(
+      storage,
+      createReminderClearUndoRecord(clearedReminders, new Date(now - 2 * HOUR)),
+    );
+    deletedItemUndoStore.persist(
+      storage,
+      createDeletedItemUndoRecord(
+        { item: milk, index: 0, historyEntryId: null, restockPurchases: [] },
+        new Date(now - 3 * HOUR),
+      ),
+    );
+
+    const session = await mountApp({ recovery: true });
+    const rows = Array.from(
+      session.container.querySelectorAll("[data-kept-undo-history-row]"),
+    );
+    expect(rows.map((row) => row.getAttribute("data-kept-undo-history-row"))).toEqual([
+      "cardEdit",
+      "reviewLog",
+      "reminderHistory",
+      "deletedItem",
+    ]);
+
+    await React.act(async () => {
+      buttonByText("Undo all", session.container).click();
+    });
+    expect(
+      session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
+    ).toBe(
+      "Undid 1 of 4. Stopped at Review move log clear: The move log changed while Undo was running. Nothing changed.",
+    );
+    expect(readStoredItems().some((item) => item.id === "milk")).toBe(false);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).not.toBeNull();
+
+    await React.act(async () => {
+      buttonByText("Continue", session.container).click();
+    });
+    expect(
+      session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
+    ).toBe(
+      "Undid 0 of 2. Skipped Review move log clear. Stopped at Reminder history clear: Reminder history changed while Undo was running. Nothing changed.",
+    );
+    expect(readStoredItems().some((item) => item.id === "milk")).toBe(false);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).not.toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reminderHistory)).toBeNull();
+
+    await React.act(async () => {
+      buttonByText("Continue", session.container).click();
+    });
+    expect(
+      session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
+    ).toBe("Skipped Review move log clear and Reminder history clear. 1 kept copy undone.");
+    expect(readStoredItems().some((item) => item.id === "milk")).toBe(true);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+    expect(
+      Array.from(session.container.querySelectorAll("button")).some((button) => {
+        const text = button.textContent?.trim();
+        return text === "Continue" || text === "Undo all";
+      }),
+    ).toBe(false);
   });
 
   it("restores a newer copy, refuses an expired copy with its own reason, and stops", async () => {
