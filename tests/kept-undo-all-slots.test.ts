@@ -5,6 +5,7 @@ import * as React from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AppProvider } from "../components/app-provider";
+import { notifyBrowserStorageKey } from "../lib/browser-storage";
 import { KeptUndoNotices } from "../components/kept-undo-notices";
 import { KeptUndoRecoveryCard } from "../components/kept-undo-recovery-card";
 import { ToastProvider } from "../components/ui/toast";
@@ -18,6 +19,10 @@ import {
   keptUndoRestoreMismatch,
 } from "./helpers/kept-undo-restore-assertions";
 import { KEPT_UNDO_KEYS } from "../lib/kept-undo-keys";
+import {
+  REVIEW_MOVE_LOG_STORAGE_KEY,
+  serializeReviewMoveLog,
+} from "../lib/review-log";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -53,6 +58,15 @@ function buttonByText(text: string, scope: ParentNode): HTMLButtonElement {
   );
   if (!match) throw new Error(`Missing button: ${text}`);
   return match;
+}
+
+function storageSnapshot(): Record<string, string | null> {
+  return Object.fromEntries(
+    Array.from({ length: window.localStorage.length }, (_, index) => {
+      const key = window.localStorage.key(index);
+      return key === null ? ["", null] : [key, window.localStorage.getItem(key)];
+    }).sort(([left], [right]) => String(left).localeCompare(String(right))),
+  );
 }
 
 beforeEach(() => {
@@ -104,6 +118,23 @@ describe("every kept Undo slot kind in Recovery", () => {
       if (!undo) throw new Error(`missing Recovery Undo for ${id}`);
       expect(undo.disabled).toBe(false);
 
+      // Preview shows what Undo will restore and leaves every stored key unchanged.
+      const beforePreview = storageSnapshot();
+      const previewButton = container.querySelector(
+        `button[aria-label="Preview kept Undo: ${scenario.recoveryLabel}"]`,
+      ) as HTMLButtonElement | null;
+      if (!previewButton) throw new Error(`missing Recovery Preview for ${id}`);
+      expect(previewButton.disabled).toBe(false);
+      await React.act(async () => {
+        previewButton.click();
+      });
+      const preview = container.querySelector("[data-kept-undo-preview]");
+      if (!preview) throw new Error(`missing preview panel for ${id}`);
+      expect(preview.textContent).toContain("What will change");
+      expect(preview.textContent).toContain("Nothing is written until you press Undo.");
+      expect(preview.textContent).toMatch(/\d+ changes?/);
+      expect(storageSnapshot()).toEqual(beforePreview);
+
       await React.act(async () => {
         undo.click();
       });
@@ -113,6 +144,98 @@ describe("every kept Undo slot kind in Recovery", () => {
       expectScenarioRestored(scenario);
     });
   }
+});
+
+describe("Recovery preview refusal", () => {
+  it("recomputes an open preview when its copy is replaced", async () => {
+    const now = new Date();
+    const scenario = buildKeptUndoScenario("reviewLog", now);
+    seedScenario(scenario);
+    const container = await mountTree(
+      React.createElement(
+        ToastProvider,
+        null,
+        React.createElement(
+          AppProvider,
+          null,
+          React.createElement(KeptUndoRecoveryCard),
+        ),
+      ),
+    );
+    const previewButton = container.querySelector(
+      'button[aria-label="Preview kept Undo: Review move log clear"]',
+    ) as HTMLButtonElement | null;
+    if (!previewButton) throw new Error("missing preview button");
+    await React.act(async () => {
+      previewButton.click();
+    });
+    const preview = container.querySelector("[data-kept-undo-preview]");
+    if (!preview) throw new Error("missing preview panel");
+    expect(preview.textContent).toContain("Card 1");
+
+    const raw = window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog);
+    if (!raw) throw new Error("missing review copy");
+    const parsed = JSON.parse(raw) as { entries: Array<{ itemTitle: string }> };
+    parsed.entries[0]!.itemTitle = "Fresh Move";
+    const nextRaw = JSON.stringify(parsed);
+    window.localStorage.setItem(KEPT_UNDO_KEYS.reviewLog, nextRaw);
+    await React.act(async () => {
+      notifyBrowserStorageKey(KEPT_UNDO_KEYS.reviewLog, nextRaw);
+    });
+
+    const updated = container.querySelector("[data-kept-undo-preview]");
+    if (!updated) throw new Error("missing updated preview panel");
+    expect(updated.textContent).toContain("Fresh Move");
+    expect(updated.textContent).not.toContain("Card 1");
+  });
+
+  it("shows why a copy cannot restore and changes nothing", async () => {
+    const now = new Date();
+    const scenario = buildKeptUndoScenario("reviewLog", now);
+    seedScenario(scenario);
+    const storedCopy = JSON.parse(scenario.storage[KEPT_UNDO_KEYS.reviewLog]!) as {
+      entries: Array<{
+        id: string;
+        movedAt: string;
+        itemId: string;
+        itemTitle: string;
+        fromDate: string;
+        toDate: string;
+      }>;
+    };
+    // The live log has an edited entry with the same id, so the copy cannot restore.
+    window.localStorage.setItem(
+      REVIEW_MOVE_LOG_STORAGE_KEY,
+      serializeReviewMoveLog([{ ...storedCopy.entries[0]!, itemTitle: "Edited Card" }]),
+    );
+    const container = await mountTree(
+      React.createElement(
+        ToastProvider,
+        null,
+        React.createElement(
+          AppProvider,
+          null,
+          React.createElement(KeptUndoRecoveryCard),
+        ),
+      ),
+    );
+    const before = storageSnapshot();
+    const previewButton = container.querySelector(
+      'button[aria-label="Preview kept Undo: Review move log clear"]',
+    ) as HTMLButtonElement | null;
+    if (!previewButton) throw new Error("missing preview button");
+    await React.act(async () => {
+      previewButton.click();
+    });
+    const error = container.querySelector("[data-kept-undo-preview-error]");
+    if (!error) throw new Error("missing preview refusal");
+    expect(error.textContent).toContain("Cannot preview this copy.");
+    expect(error.textContent).toContain("The move log changed while Undo was running. Nothing changed.");
+    expect(storageSnapshot()).toEqual(before);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBe(
+      scenario.storage[KEPT_UNDO_KEYS.reviewLog],
+    );
+  });
 });
 
 describe("every kept Undo slot kind as a shared notice", () => {

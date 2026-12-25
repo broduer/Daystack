@@ -1,3 +1,4 @@
+import { deepEqual } from "../../lib/deep-equal";
 import {
   parseFocusLog,
   FOCUS_LOG_STORAGE_KEY,
@@ -87,38 +88,6 @@ function listText(values: readonly string[]): string {
   return `[${[...values].sort().join(",")}]`;
 }
 
-function sameValue(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
-  if (
-    typeof left !== "object" ||
-    left === null ||
-    typeof right !== "object" ||
-    right === null
-  ) {
-    return false;
-  }
-  if (Array.isArray(left) || Array.isArray(right)) {
-    return (
-      Array.isArray(left) &&
-      Array.isArray(right) &&
-      left.length === right.length &&
-      left.every((value, index) => sameValue(value, right[index]))
-    );
-  }
-  const leftRecord = left as Record<string, unknown>;
-  const rightRecord = right as Record<string, unknown>;
-  const leftKeys = Object.keys(leftRecord);
-  const rightKeys = Object.keys(rightRecord);
-  return (
-    leftKeys.length === rightKeys.length &&
-    leftKeys.every(
-      (key) =>
-        Object.prototype.hasOwnProperty.call(rightRecord, key) &&
-        sameValue(leftRecord[key], rightRecord[key]),
-    )
-  );
-}
-
 function entryListMismatch<T extends { id: string }>(
   label: string,
   actual: readonly T[],
@@ -135,7 +104,7 @@ function entryListMismatch<T extends { id: string }>(
   }
   for (const wanted of expected) {
     const got = actualById.get(wanted.id)!;
-    if (!sameValue(got, wanted)) {
+    if (!deepEqual(got, wanted)) {
       return `expected ${label} ${wanted.id} ${JSON.stringify(wanted)}, got ${JSON.stringify(got)}`;
     }
   }

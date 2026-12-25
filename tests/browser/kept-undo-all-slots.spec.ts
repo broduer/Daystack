@@ -19,6 +19,7 @@ import {
   type FocusLogEntry,
 } from "../../lib/focus-log";
 import { KEPT_UNDO_KEYS } from "../../lib/kept-undo-keys";
+import { SKIPPED_UNDO_ALL_STORAGE_KEY } from "../../lib/kept-undo-skipped";
 import {
   REVIEW_MOVE_LOG_STORAGE_KEY,
   serializeReviewMoveLog,
@@ -78,6 +79,19 @@ async function tamperStoredCopy(page: Page, key: string): Promise<string> {
     return next;
   }, key);
   return raw;
+}
+
+async function storageSnapshot(page: Page): Promise<string> {
+  return page.evaluate(() =>
+    JSON.stringify(
+      Object.fromEntries(
+        Array.from({ length: window.localStorage.length }, (_, index) => {
+          const key = window.localStorage.key(index);
+          return key === null ? ["", null] : [key, window.localStorage.getItem(key)];
+        }).sort(([left], [right]) => String(left).localeCompare(String(right))),
+      ),
+    ),
+  );
 }
 
 async function readStored(page: Page, keys: readonly string[]): Promise<Record<string, string | null>> {
@@ -645,8 +659,9 @@ test("Undo all Continue skips a replaced copy and undoes the older usable copy",
     "Skipped Review move log clear. 1 kept copy undone.",
   );
   await expect(continueButton).toHaveCount(0);
-  // The skipped review-log copy still exists, but Undo all does not retry it.
-  await expect(page.getByRole("button", { name: "Undo all", exact: true })).toHaveCount(0);
+  // The stopped copy was replaced with a newer made time, so its skip clears.
+  await expect(page.getByRole("button", { name: "Undo all", exact: true })).toBeVisible();
+  expect(await storedKey(page, SKIPPED_UNDO_ALL_STORAGE_KEY)).toBeNull();
   await expect(rows).toHaveCount(1);
   await expect(rows.nth(0)).toContainText("Review move log clear");
   await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toBeNull();
@@ -655,6 +670,137 @@ test("Undo all Continue skips a replaced copy and undoes the older usable copy",
   stored = await storedKey(page, STORAGE_KEY);
   items = stored ? (JSON.parse(stored) as { items: Array<{ id: string }> }).items : [];
   expect(items.some((item) => item.id === "pasta")).toBe(true);
+});
+
+test("Undo all skipped copy stays skipped after a reload", async ({ page }) => {
+  const now = Date.now();
+  await seedRawStorage(
+    page,
+    buildKeptUndoBaseStorage(
+      new Date(now),
+      [
+        makeScenarioItem(new Date(now), {
+          id: "pasta",
+          title: "Pasta",
+          nextAction: "Cook it.",
+          locationHint: "Cupboard",
+          unit: "box",
+          quantity: 1,
+        }),
+      ],
+      undefined,
+      {
+        [REVIEW_MOVE_LOG_STORAGE_KEY]: serializeReviewMoveLog([
+          {
+            id: "move-old",
+            movedAt: new Date(now - DAY).toISOString(),
+            itemId: "card-1",
+            itemTitle: "Card 1",
+            fromDate: "2026-12-20",
+            toDate: "2026-12-23",
+          },
+        ]),
+      },
+    ),
+  );
+  await page.goto("/pantry");
+  const pantry = page.getByRole("region", { name: "In the pantry" });
+  await expect(pantry.getByRole("heading", { name: "Pasta", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Delete Pasta from Pantry" }).click();
+  await page
+    .locator("dialog[open]")
+    .getByRole("button", { name: "Delete item", exact: true })
+    .click();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.deletedItem)).not.toBeNull();
+
+  await page.goto("/week");
+  await page.getByRole("button", { name: "Clear move log" }).click();
+  await page.locator("dialog[open]").getByRole("button", { name: "Clear log", exact: true }).click();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.reviewLog)).not.toBeNull();
+
+  await page.goto("/settings");
+  const rows = page.locator("[data-kept-undo-history-row]");
+  await expect(rows).toHaveCount(2);
+  const originalReviewRaw = await storedKey(page, KEPT_UNDO_KEYS.reviewLog);
+  const reviewSavedAt = await page.evaluate((key) => {
+    const raw = window.localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as { clearedAt: string }).clearedAt : null;
+  }, KEPT_UNDO_KEYS.reviewLog);
+
+  // Fail the copy's storage read once so Undo all stops without changing the copy.
+  await page.evaluate((reviewKey) => {
+    const holder = window as Window & { __failReviewRead?: boolean };
+    holder.__failReviewRead = true;
+    const original = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (this: Storage, key: string) {
+      if (this === window.localStorage && key === reviewKey && holder.__failReviewRead) {
+        holder.__failReviewRead = false;
+        throw new Error("Storage blocked");
+      }
+      return original.call(this, key);
+    };
+  }, KEPT_UNDO_KEYS.reviewLog);
+  await page.getByRole("button", { name: "Undo all", exact: true }).click();
+  await expect(page.locator("[data-kept-undo-all-message]")).toHaveText(
+    "Undid 0 of 2. Stopped at Review move log clear: Undo is not ready yet. Try again in a moment.",
+  );
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.locator("[data-kept-undo-all-message]")).toHaveText(
+    "Skipped Review move log clear. 1 kept copy undone.",
+  );
+  await expect(page.getByRole("button", { name: "Undo all", exact: true })).toHaveCount(0);
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0)).toContainText("Review move log clear");
+  expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBe(originalReviewRaw);
+  const skippedRaw = await storedKey(page, SKIPPED_UNDO_ALL_STORAGE_KEY);
+  expect(skippedRaw).not.toBeNull();
+  const skipped = skippedRaw
+    ? (JSON.parse(skippedRaw) as { skipped: Array<{ id: string; savedAt: string; fingerprint: string }> })
+        .skipped
+    : [];
+  expect(skipped).toHaveLength(1);
+  expect(skipped[0]).toMatchObject({
+    id: "reviewLog",
+    savedAt: reviewSavedAt,
+    label: "Review move log clear",
+  });
+  expect(skipped[0]!.fingerprint.length).toBeGreaterThan(0);
+
+  await page.reload();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0)).toContainText("Review move log clear");
+  await expect(page.getByRole("button", { name: "Undo all", exact: true })).toHaveCount(0);
+  expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBe(originalReviewRaw);
+  expect(await storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+  expect(await storedKey(page, SKIPPED_UNDO_ALL_STORAGE_KEY)).toBe(skippedRaw);
+});
+
+test("Recovery Preview shows what Undo restores and changes nothing", async ({ page }) => {
+  const now = Date.now();
+  const scenario = buildKeptUndoScenario("reviewLog", new Date(now));
+  await seedRawStorage(page, scenario.storage);
+  await page.goto("/settings");
+
+  const row = page.locator('[data-kept-undo-history-row="reviewLog"]');
+  await expect(row).toContainText("Review move log clear");
+  const before = await storageSnapshot(page);
+  await row
+    .getByRole("button", { name: "Preview kept Undo: Review move log clear" })
+    .click();
+  const preview = row.locator("[data-kept-undo-preview]");
+  await expect(preview).toBeVisible();
+  await expect(preview).toContainText("What will change");
+  await expect(preview).toContainText("Nothing is written until you press Undo.");
+  await expect(preview).toContainText("1 change");
+  await expect(preview).toContainText("Review move log");
+  await expect(preview).toContainText("Added (1)");
+  await expect(preview).toContainText("Card 1");
+  await expect(preview).toContainText("2026-12-20 → 2026-12-23");
+
+  expect(await storageSnapshot(page)).toBe(before);
+  expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBe(
+    scenario.storage[scenario.copyKey],
+  );
 });
 
 test("Undo all defers Recovery refreshes when a storage event arrives during the batch", async ({
