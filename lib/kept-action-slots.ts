@@ -37,6 +37,7 @@ import {
   type ShoppingRowUndoPayload,
   type ShoppingRowUndoInput,
 } from "./kept-action-undo";
+import { deepEqual } from "./deep-equal";
 import type { KeptClearUndoRecord } from "./kept-clear-undo";
 import type { KeptUndoCopyMeta } from "./kept-undo";
 import {
@@ -197,34 +198,6 @@ function defineClearSlot<TEntry>(spec: {
   };
 }
 
-/** Deep value equality for two clear-log entries, independent of key order. */
-function sameEntryContent(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
-  if (
-    typeof left !== "object" ||
-    left === null ||
-    typeof right !== "object" ||
-    right === null
-  ) {
-    return false;
-  }
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
-      return false;
-    }
-    return left.every((value, index) => sameEntryContent(value, right[index]));
-  }
-  const leftRecord = left as Record<string, unknown>;
-  const rightRecord = right as Record<string, unknown>;
-  const leftKeys = Object.keys(leftRecord);
-  const rightKeys = Object.keys(rightRecord);
-  if (leftKeys.length !== rightKeys.length) return false;
-  return leftKeys.every(
-    (key) =>
-      Object.prototype.hasOwnProperty.call(rightRecord, key) &&
-      sameEntryContent(leftRecord[key], rightRecord[key]),
-  );
-}
 
 /**
  * True when every live entry that shares an id with a cleared entry still has
@@ -235,7 +208,7 @@ function liveEntriesMatchCleared<T extends { id: string }>(live: T[], cleared: T
   const clearedById = new Map(cleared.map((entry) => [entry.id, entry]));
   return live.every((entry) => {
     const clearedEntry = clearedById.get(entry.id);
-    return clearedEntry === undefined || sameEntryContent(entry, clearedEntry);
+    return clearedEntry === undefined || deepEqual(entry, clearedEntry);
   });
 }
 
@@ -248,7 +221,7 @@ function restoredAllCleared<T extends { id: string }>(restored: T[], cleared: T[
   const restoredById = new Map(restored.map((entry) => [entry.id, entry]));
   return cleared.every((entry) => {
     const restoredEntry = restoredById.get(entry.id);
-    return restoredEntry !== undefined && sameEntryContent(restoredEntry, entry);
+    return restoredEntry !== undefined && deepEqual(restoredEntry, entry);
   });
 }
 

@@ -13,16 +13,26 @@ function changeCount(count: number): string {
 }
 
 /** Read-only list of adds, removes, and changes grouped by restore section. */
-export function RestorePreview({ preview }: { preview: BackupRestorePreview }) {
+export function RestorePreview({
+  preview,
+  note = "Nothing is written until you press Restore backup. Kept sections and sections not in this file stay as they are.",
+  emptyText = "No changes. The file matches what is already here.",
+  titleId = "restore-preview-title",
+}: {
+  preview: BackupRestorePreview;
+  note?: string;
+  emptyText?: string;
+  titleId?: string;
+}) {
   const sections = preview.sections.filter((section) => section.total > 0);
   return (
     <section
-      aria-labelledby="restore-preview-title"
+      aria-labelledby={titleId}
       className="rounded-2xl border border-accent/25 bg-accent/[0.05] p-3.5"
     >
       <div className="flex items-baseline justify-between gap-2">
         <h3
-          id="restore-preview-title"
+          id={titleId}
           className="text-[11px] font-bold uppercase tracking-[0.14em] text-ink"
         >
           What will change
@@ -30,12 +40,11 @@ export function RestorePreview({ preview }: { preview: BackupRestorePreview }) {
         <span className="text-[11px] font-semibold text-muted">{changeCount(preview.totals.total)}</span>
       </div>
       <p className="mt-1 text-[11px] leading-relaxed text-muted">
-        Nothing is written until you press Restore backup. Kept sections and sections not in this
-        file stay as they are.
+        {note}
       </p>
       {sections.length === 0 ? (
         <p className="mt-3 text-xs font-semibold text-muted">
-          No changes. The file matches what is already here.
+          {emptyText}
         </p>
       ) : (
         <div className="mt-3 space-y-3">

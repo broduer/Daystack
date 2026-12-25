@@ -1,5 +1,6 @@
 import {
   BACKUP_SECTION_IDS,
+  BACKUP_SECTION_LABELS,
   backupSectionSummaries,
   resolveBackupRestore,
   type BackupSectionId,
@@ -7,6 +8,7 @@ import {
   type RestoreChoices,
   type RestoreStatus,
 } from "./backup-restore";
+import { deepEqual } from "./deep-equal";
 import { REMINDER_LABELS } from "./ics";
 import type { ItemHistoryKind } from "./item-history";
 import { reminderOutcomeText } from "./reminder-history";
@@ -110,23 +112,6 @@ const ITEM_FIELD_LABELS: Record<string, string> = {
 
 const RESET_STEP_LABELS = new Map(SUNDAY_RESET_STEPS.map((step) => [step.id, step.label]));
 
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    const result: Record<string, unknown> = {};
-    for (const key of Object.keys(record).sort()) {
-      if (record[key] !== undefined) result[key] = canonicalize(record[key]);
-    }
-    return result;
-  }
-  return value;
-}
-
-function sameValue(left: unknown, right: unknown): boolean {
-  return JSON.stringify(canonicalize(left)) === JSON.stringify(canonicalize(right));
-}
-
 function previewItem(entity: PreviewEntity): BackupPreviewItem {
   return entity.detail
     ? { id: entity.id, label: entity.label, detail: entity.detail }
@@ -140,7 +125,7 @@ function diffEntities(local: PreviewEntity[], backup: PreviewEntity[]): PreviewD
   const removed = local.filter((entity) => !backupById.has(entity.id));
   const changed = backup.filter((entity) => {
     const before = localById.get(entity.id);
-    return before !== undefined && !sameValue(before.value, entity.value);
+    return before !== undefined && !deepEqual(before.value, entity.value);
   });
   return { added, removed, changed };
 }
@@ -189,7 +174,7 @@ function changedCardFields(before: Item, after: Item): string[] {
     const left = beforeRecord[key];
     const right = afterRecord[key];
     if (left == null && right == null) continue;
-    if (sameValue(left, right)) continue;
+    if (deepEqual(left, right)) continue;
     changed.push(ITEM_FIELD_LABELS[key] ?? key);
   }
   return changed.sort();
@@ -341,7 +326,7 @@ function settingChange(
   beforeDetail: string,
   afterDetail: string,
 ): PreviewDiff {
-  if (sameValue(before, after)) return emptyDiff();
+  if (deepEqual(before, after)) return emptyDiff();
   return {
     added: [],
     removed: [],
@@ -410,38 +395,7 @@ function previewSection(
   return makeSection(id, label, "changed", diff);
 }
 
-/**
- * Builds a read-only preview of what a backup restore will change. It compares
- * local cards, reset checklist, and sections against the resolved restore plan
- * for the given Replace or Keep choices. It never writes storage or changes
- * local data.
- */
-export function buildBackupRestorePreview(
-  parsed: ParsedBackup,
-  local: BackupPreviewLocal,
-  choices: RestoreChoices = {},
-): BackupRestorePreview {
-  const plan = resolveBackupRestore(parsed, local.sections, choices);
-  const labels = new Map(backupSectionSummaries(parsed).map((summary) => [summary.id, summary.label]));
-  const itemTitles = new Map<string, string>();
-  for (const item of local.items) itemTitles.set(item.id, item.title);
-  for (const item of parsed.items) itemTitles.set(item.id, item.title);
-
-  const sections: BackupPreviewSection[] = [
-    previewCards(local.items, parsed.items),
-    previewReset(local.reset, parsed.reset),
-    ...BACKUP_SECTION_IDS.map((id) =>
-      previewSection(
-        id,
-        labels.get(id) ?? id,
-        local.sections,
-        plan.sections,
-        plan.statuses[id],
-        itemTitles,
-      ),
-    ),
-  ];
-
+function finishPreview(sections: BackupPreviewSection[]): BackupRestorePreview {
   const totals: BackupPreviewTotals = { added: 0, removed: 0, changed: 0, total: 0 };
   for (const section of sections) {
     for (const group of section.groups) {
@@ -457,4 +411,67 @@ export function buildBackupRestorePreview(
     totals,
     changedSections: sections.filter((section) => section.total > 0).length,
   };
+}
+
+function itemTitlesFor(local: Item[], next: Item[]): Map<string, string> {
+  const itemTitles = new Map<string, string>();
+  for (const item of local) itemTitles.set(item.id, item.title);
+  for (const item of next) itemTitles.set(item.id, item.title);
+  return itemTitles;
+}
+
+/**
+ * Builds a read-only preview of what a backup restore will change. It compares
+ * local cards, reset checklist, and sections against the resolved restore plan
+ * for the given Replace or Keep choices. It never writes storage or changes
+ * local data.
+ */
+export function buildBackupRestorePreview(
+  parsed: ParsedBackup,
+  local: BackupPreviewLocal,
+  choices: RestoreChoices = {},
+): BackupRestorePreview {
+  const plan = resolveBackupRestore(parsed, local.sections, choices);
+  const labels = new Map(backupSectionSummaries(parsed).map((summary) => [summary.id, summary.label]));
+  const itemTitles = itemTitlesFor(local.items, parsed.items);
+
+  return finishPreview([
+    previewCards(local.items, parsed.items),
+    previewReset(local.reset, parsed.reset),
+    ...BACKUP_SECTION_IDS.map((id) =>
+      previewSection(
+        id,
+        labels.get(id) ?? id,
+        local.sections,
+        plan.sections,
+        plan.statuses[id],
+        itemTitles,
+      ),
+    ),
+  ]);
+}
+
+/**
+ * Builds the same read-only section preview between current local data and a
+ * full next state, such as the state one kept Undo copy will restore.
+ */
+export function buildLocalStatePreview(
+  local: BackupPreviewLocal,
+  next: BackupPreviewLocal,
+): BackupRestorePreview {
+  const itemTitles = itemTitlesFor(local.items, next.items);
+  return finishPreview([
+    previewCards(local.items, next.items),
+    previewReset(local.reset, next.reset),
+    ...BACKUP_SECTION_IDS.map((id) =>
+      previewSection(
+        id,
+        BACKUP_SECTION_LABELS[id],
+        local.sections,
+        next.sections,
+        "replaced",
+        itemTitles,
+      ),
+    ),
+  ]);
 }

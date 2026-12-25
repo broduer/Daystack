@@ -51,6 +51,20 @@ export const BACKUP_SECTION_IDS = [
 ] as const;
 
 export type BackupSectionId = (typeof BACKUP_SECTION_IDS)[number];
+
+/** One set of section labels for backup restore, summary, and Undo previews. */
+export const BACKUP_SECTION_LABELS: Record<BackupSectionId, string> = {
+  focusHistory: "Focus history",
+  savedSearches: "Saved searches",
+  itemHistory: "Item history",
+  reminderHistory: "Reminder history",
+  restockState: "Restock cards",
+  shoppingState: "Shopping marks",
+  reviewMoveLog: "Review move log",
+  focusGoalMinutes: "Focus goal",
+  heatmapRange: "Heatmap range",
+  calendarReminderMinutes: "Calendar reminder",
+};
 export type RestoreChoice = "replace" | "keep";
 export type RestoreChoices = Partial<Record<BackupSectionId, RestoreChoice>>;
 export type RestoreStatus = "replaced" | "kept" | "absent";
@@ -307,35 +321,35 @@ export function backupSectionSummaries(parsed: ParsedBackup): BackupSectionSumma
   return [
     entry(
       "focusHistory",
-      "Focus history",
+      BACKUP_SECTION_LABELS.focusHistory,
       parsed.focusHistory === null ? null : parsed.focusHistory.length,
       "session",
       "sessions",
     ),
     entry(
       "savedSearches",
-      "Saved searches",
+      BACKUP_SECTION_LABELS.savedSearches,
       parsed.savedSearches === null ? null : parsed.savedSearches.length,
       "search",
       "searches",
     ),
     entry(
       "itemHistory",
-      "Item history",
+      BACKUP_SECTION_LABELS.itemHistory,
       parsed.itemHistory === null ? null : parsed.itemHistory.length,
       "entry",
       "entries",
     ),
     entry(
       "reminderHistory",
-      "Reminder history",
+      BACKUP_SECTION_LABELS.reminderHistory,
       parsed.reminderHistory === null ? null : parsed.reminderHistory.length,
       "entry",
       "entries",
     ),
     {
       id: "restockState",
-      label: "Restock cards",
+      label: BACKUP_SECTION_LABELS.restockState,
       count: restockTotalCount,
       countLabel:
         restockTotalCount === null ? "Not in this file" : quantityLabel(restockTotalCount, "card", "cards"),
@@ -348,21 +362,21 @@ export function backupSectionSummaries(parsed: ParsedBackup): BackupSectionSumma
     },
     entry(
       "shoppingState",
-      "Shopping marks",
+      BACKUP_SECTION_LABELS.shoppingState,
       parsed.shoppingState === null ? null : Object.keys(parsed.shoppingState.rows).length,
       "mark",
       "marks",
     ),
     entry(
       "reviewMoveLog",
-      "Review move log",
+      BACKUP_SECTION_LABELS.reviewMoveLog,
       parsed.reviewMoveLog === null ? null : parsed.reviewMoveLog.length,
       "move",
       "moves",
     ),
     {
       id: "focusGoalMinutes",
-      label: "Focus goal",
+      label: BACKUP_SECTION_LABELS.focusGoalMinutes,
       count: parsed.focusGoalMinutes === null ? null : 1,
       countLabel: parsed.focusGoalMinutes === null ? "Not in this file" : "1 goal",
       detail:
@@ -372,14 +386,14 @@ export function backupSectionSummaries(parsed: ParsedBackup): BackupSectionSumma
     },
     {
       id: "heatmapRange",
-      label: "Heatmap range",
+      label: BACKUP_SECTION_LABELS.heatmapRange,
       count: parsed.heatmapRange === null ? null : 1,
       countLabel: parsed.heatmapRange === null ? "Not in this file" : "1 range",
       detail: parsed.heatmapRange === null ? null : `${parsed.heatmapRange} days`,
     },
     {
       id: "calendarReminderMinutes",
-      label: "Calendar reminder",
+      label: BACKUP_SECTION_LABELS.calendarReminderMinutes,
       count: parsed.calendarReminderMinutes === null ? null : 1,
       countLabel: parsed.calendarReminderMinutes === null ? "Not in this file" : "1 setting",
       detail:

@@ -5,6 +5,7 @@ import {
   keptUndoSlot,
   type KeptClearSlotId,
 } from "./kept-action-slots";
+import { keptUndoContentFingerprint } from "./kept-undo-fingerprint";
 import {
   loadStoredRestoreUndo,
   restoreUndoSummary,
@@ -35,6 +36,8 @@ export interface KeptUndoRecoveryEntry {
   restores: string;
   savedAt: string;
   expiresAt: number;
+  /** Stable content identity used to detect replacement even at the same made time. */
+  fingerprint: string;
   /** Recovery button, shared notice, and newest-copy wording for this copy. */
   copy: KeptUndoCopyMeta;
 }
@@ -187,6 +190,7 @@ export function loadKeptUndoRecoveryEntries(
       restores: "Cards, Sunday Reset checklist, and saved sections from before the last restore",
       savedAt: summary.savedAt,
       expiresAt: summary.expiresAt,
+      fingerprint: keptUndoContentFingerprint("restore", restore),
       copy: restoreKeptUndoCopyMeta(summary),
     });
   }
@@ -201,6 +205,7 @@ export function loadKeptUndoRecoveryEntries(
       restores: recovery.restores,
       savedAt: slot.store.savedAt(record),
       expiresAt: slot.store.expiresAt(record),
+      fingerprint: keptUndoContentFingerprint(slot.id, record),
       copy: slot.copy(record),
     });
   }
@@ -213,6 +218,7 @@ export function loadKeptUndoRecoveryEntries(
       restores: "Rows and stock from the last completed shopping trip",
       savedAt: trip.completedAt,
       expiresAt: shoppingTripSummaryExpiresAt(trip),
+      fingerprint: keptUndoContentFingerprint("shoppingTrip", trip),
       copy: shoppingTripKeptUndoCopyMeta(trip),
     });
   }
