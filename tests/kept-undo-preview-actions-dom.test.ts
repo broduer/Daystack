@@ -3,7 +3,7 @@
 
 import * as React from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider } from "../components/app-provider";
 import { KeptUndoNotices } from "../components/kept-undo-notices";
 import { KeptUndoPreviewProvider } from "../components/kept-undo-preview-dialog";
@@ -12,6 +12,7 @@ import { ToastProvider, useToast } from "../components/ui/toast";
 import { useKeptActionToast } from "../components/use-kept-action-toast";
 import { getBrowserUndoStorage } from "../lib/browser-storage";
 import {
+  formatKeptUndoMadeAt,
   loadKeptUndoRecoveryEntries,
   type KeptUndoRecoveryId,
 } from "../lib/kept-undo-catalog";
@@ -24,6 +25,7 @@ import {
   REVIEW_MOVE_LOG_STORAGE_KEY,
   serializeReviewMoveLog,
 } from "../lib/review-log";
+import { parsePersisted, STORAGE_KEY } from "../lib/storage";
 import {
   buildKeptUndoScenario,
   type KeptUndoScenario,
@@ -86,6 +88,11 @@ function seedStorage(storage: Record<string, string>): void {
   for (const [key, value] of Object.entries(storage)) {
     window.localStorage.setItem(key, value);
   }
+}
+
+function storedItemIds(now: Date): string[] {
+  const persisted = parsePersisted(window.localStorage.getItem(STORAGE_KEY), now);
+  return persisted?.items.map((item) => item.id) ?? [];
 }
 
 function storageSnapshot(): string {
@@ -196,6 +203,7 @@ describe("shared kept notice Preview", () => {
     expect(previewButton.textContent).toBe("Preview");
     expect(buttonByText(scenario.noticeAction, notice)).toBeDefined();
     const before = storageSnapshot();
+    previewButton.focus();
 
     await React.act(async () => {
       previewButton.click();
@@ -219,6 +227,19 @@ describe("shared kept notice Preview", () => {
       close.click();
     });
     expect(document.querySelector("[data-kept-undo-dialog-preview]")).toBeNull();
+    expect(document.activeElement).toBe(previewButton);
+    expect(storageSnapshot()).toBe(before);
+
+    previewButton.focus();
+    await React.act(async () => {
+      previewButton.click();
+    });
+    const reopened = openDialog();
+    await React.act(async () => {
+      reopened.dispatchEvent(new Event("cancel", { cancelable: true }));
+    });
+    expect(document.querySelector("[data-kept-undo-dialog-preview]")).toBeNull();
+    expect(document.activeElement).toBe(previewButton);
     expect(storageSnapshot()).toBe(before);
   });
 
@@ -273,6 +294,7 @@ describe("kept toast Preview", () => {
     if (!previewButton) throw new Error("missing toast Preview button");
     expect(previewButton.textContent).toBe("Preview");
     expect(buttonByText("Undo", toast)).toBeDefined();
+    previewButton.focus();
 
     await React.act(async () => {
       previewButton.click();
@@ -284,6 +306,63 @@ describe("kept toast Preview", () => {
     expect(dialog.textContent).toContain("Milk");
     expect(dialog.textContent).toContain("Food · open");
     expect(storageSnapshot()).toBe(before);
+
+    await React.act(async () => {
+      const close = dialog.querySelector('button[aria-label="Close dialog"]') as HTMLButtonElement;
+      close.click();
+    });
+    expect(document.activeElement).toBe(previewButton);
+    expect(document.querySelector("[data-kept-undo-toast-preview]")).not.toBeNull();
+    expect(storageSnapshot()).toBe(before);
+  });
+
+  it("falls back to main content when the toast closes while the preview is open", async () => {
+    const now = new Date();
+    const scenario = buildKeptUndoScenario("deletedItem", now);
+    seedScenario(scenario);
+    const container = await mountTree(
+      withProviders(
+        React.createElement(
+          React.Fragment,
+          null,
+          React.createElement("main", { id: "main-content", tabIndex: -1 }),
+          React.createElement(KeptToastProbe, { id: "deletedItem" }),
+        ),
+      ),
+    );
+    const main = container.querySelector("#main-content") as HTMLElement;
+
+    await React.act(async () => {
+      buttonByText("Show kept toast", container).click();
+    });
+    const toast = Array.from(document.querySelectorAll('[role="status"]')).find((node) =>
+      node.textContent?.includes("Kept copy made"),
+    );
+    if (!toast) throw new Error("missing kept toast");
+    const previewButton = toast.querySelector(
+      "[data-kept-undo-toast-preview]",
+    ) as HTMLButtonElement | null;
+    if (!previewButton) throw new Error("missing toast Preview button");
+    previewButton.focus();
+    await React.act(async () => {
+      previewButton.click();
+    });
+    const dialog = openDialog();
+
+    const dismiss = toast.querySelector(
+      'button[aria-label="Dismiss notification"]',
+    ) as HTMLButtonElement | null;
+    if (!dismiss) throw new Error("missing toast dismiss button");
+    await React.act(async () => {
+      dismiss.click();
+    });
+    expect(document.querySelector("[data-kept-undo-toast-preview]")).toBeNull();
+
+    await React.act(async () => {
+      const close = dialog.querySelector('button[aria-label="Close dialog"]') as HTMLButtonElement;
+      close.click();
+    });
+    expect(document.activeElement).toBe(main);
   });
 
   it("shows why a toast copy cannot restore and changes nothing", async () => {
@@ -342,7 +421,247 @@ describe("Recovery batch Preview", () => {
     expect(panel.textContent).toContain("Review move log");
     expect(panel.textContent).toContain("Card 1");
     expect(panel.textContent).not.toContain("Skipped copies:");
+    const actions = panel.querySelector("[data-kept-undo-batch-actions]");
+    expect(actions).not.toBeNull();
+    expect(buttonByText("Undo all", panel)).toBeDefined();
+    expect(
+      Array.from(container.querySelectorAll("button")).filter(
+        (button) => button.textContent?.trim() === "Undo all",
+      ),
+    ).toHaveLength(1);
     expect(storageSnapshot()).toBe(before);
+  });
+
+  it("shows the copies it will drop before writing and matches the panel action", async () => {
+    const now = new Date();
+    seedStorage(combinedBatchStorage(now));
+    const container = await mountTree(
+      withProviders(React.createElement(KeptUndoRecoveryCard)),
+    );
+    const changedAt = new Date(now.getTime() - 30 * 60 * 1000).toISOString();
+    const raw = window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog);
+    if (!raw) throw new Error("missing review copy");
+    const parsed = JSON.parse(raw) as { clearedAt: string };
+    parsed.clearedAt = changedAt;
+    window.localStorage.setItem(KEPT_UNDO_KEYS.reviewLog, JSON.stringify(parsed));
+    const beforeOpen = storageSnapshot();
+
+    const toggle = container.querySelector(
+      "[data-kept-undo-batch-preview-toggle]",
+    ) as HTMLButtonElement | null;
+    if (!toggle) throw new Error("missing Preview batch button");
+    await React.act(async () => {
+      toggle.click();
+    });
+    const panel = container.querySelector("[data-kept-undo-batch-preview]");
+    if (!panel) throw new Error("missing batch preview panel");
+    expect(panel.textContent).toContain("Cards");
+    expect(panel.textContent).toContain("Milk");
+    expect(panel.textContent).not.toContain("Card 1");
+    const willDrop = panel.querySelector("[data-kept-undo-batch-will-drop]");
+    expect(willDrop?.textContent).toContain("Will drop before writing");
+    expect(willDrop?.textContent).toContain("Review move log clear");
+    expect(willDrop?.textContent).toContain(
+      "A newer change replaced this copy. Nothing changed.",
+    );
+    expect(storageSnapshot()).toBe(beforeOpen);
+
+    await React.act(async () => {
+      buttonByText("Undo all", panel).click();
+    });
+    const dropped = container.querySelector("[data-kept-undo-batch-dropped]");
+    expect(dropped?.textContent).toContain("Review move log clear");
+    expect(dropped?.textContent).toContain(
+      "A newer change replaced this copy. Nothing changed.",
+    );
+    expect(container.querySelector("[data-kept-undo-batch-will-drop]")).toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+    const storedReview = JSON.parse(
+      window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog) ?? "{}",
+    ) as { clearedAt?: string };
+    expect(storedReview.clearedAt).toBe(changedAt);
+    expect(storedItemIds(now)).toContain("milk");
+  });
+
+  it("undoes ready copies inside the panel and drops a copy that changed while open", async () => {
+    const now = new Date();
+    seedStorage(combinedBatchStorage(now));
+    const container = await mountTree(
+      withProviders(React.createElement(KeptUndoRecoveryCard)),
+    );
+    const toggle = container.querySelector(
+      "[data-kept-undo-batch-preview-toggle]",
+    ) as HTMLButtonElement | null;
+    if (!toggle) throw new Error("missing Preview batch button");
+    await React.act(async () => {
+      toggle.click();
+    });
+    const panel = container.querySelector("[data-kept-undo-batch-preview]");
+    if (!panel) throw new Error("missing batch preview panel");
+    expect(buttonByText("Undo all", panel)).toBeDefined();
+
+    // Replace the review copy in storage without a storage event while the panel is open.
+    const changedClearedAt = new Date(now.getTime() - 30 * 60 * 1000).toISOString();
+    const raw = window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog);
+    if (!raw) throw new Error("missing review copy");
+    const parsed = JSON.parse(raw) as { clearedAt: string };
+    parsed.clearedAt = changedClearedAt;
+    window.localStorage.setItem(KEPT_UNDO_KEYS.reviewLog, JSON.stringify(parsed));
+
+    await React.act(async () => {
+      buttonByText("Undo all", panel).click();
+    });
+    const dropped = container.querySelector("[data-kept-undo-batch-dropped]");
+    expect(dropped?.textContent).toContain("Review move log clear");
+    expect(dropped?.textContent).toContain("A newer change replaced this copy. Nothing changed.");
+    const live = container.querySelector("[data-kept-undo-batch-live]");
+    expect(live?.getAttribute("aria-live")).toBe("polite");
+    expect(live?.textContent).toContain("1 kept copy undone.");
+    expect(live?.textContent).toContain(
+      "Dropped Review move log clear: A newer change replaced this copy. Nothing changed.",
+    );
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+    const storedReview = JSON.parse(
+      window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog) ?? "{}",
+    ) as { clearedAt?: string };
+    expect(storedReview.clearedAt).toBe(changedClearedAt);
+    expect(storedItemIds(now)).toContain("milk");
+  });
+
+  it("writes nothing and announces the plain reason when every copy changes while open", async () => {
+    const now = new Date();
+    const scenario = buildKeptUndoScenario("reviewLog", now);
+    seedScenario(scenario);
+    const container = await mountTree(
+      withProviders(React.createElement(KeptUndoRecoveryCard)),
+    );
+    const toggle = container.querySelector(
+      "[data-kept-undo-batch-preview-toggle]",
+    ) as HTMLButtonElement | null;
+    if (!toggle) throw new Error("missing Preview batch button");
+    await React.act(async () => {
+      toggle.click();
+    });
+    const panel = container.querySelector("[data-kept-undo-batch-preview]");
+    if (!panel) throw new Error("missing batch preview panel");
+    const undoAll = buttonByText("Undo all", panel);
+
+    const changedAt = new Date(now.getTime() - 30 * 60 * 1000).toISOString();
+    const raw = window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog);
+    if (!raw) throw new Error("missing review copy");
+    const parsed = JSON.parse(raw) as { clearedAt: string };
+    parsed.clearedAt = changedAt;
+    window.localStorage.setItem(KEPT_UNDO_KEYS.reviewLog, JSON.stringify(parsed));
+    const changedSnapshot = storageSnapshot();
+
+    await React.act(async () => {
+      undoAll.click();
+    });
+    const message = "No copies restored. Dropped Review move log clear: A newer change replaced this copy. Nothing changed.";
+    expect(container.querySelector("[data-kept-undo-batch-dropped]")?.textContent).toContain(
+      "Review move log clear",
+    );
+    expect(container.querySelector("[data-kept-undo-all-message]")?.textContent).toBe(message);
+    const live = container.querySelector("[data-kept-undo-batch-live]");
+    expect(live?.textContent).toBe(message);
+    expect(storageSnapshot()).toBe(changedSnapshot);
+    expect(storedItemIds(now)).toEqual([]);
+    expect(
+      container.querySelector('[data-kept-undo-history-row="reviewLog"] [data-kept-undo-made]')
+        ?.textContent,
+    ).toBe(formatKeptUndoMadeAt(changedAt));
+  });
+
+  it("drops an expired copy with a plain reason and restores the ready copy", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const base = new Date(2026, 11, 24, 12, 0, 0).getTime();
+    const hour = 60 * 60 * 1000;
+    const day = 24 * hour;
+    vi.setSystemTime(base);
+    try {
+      const deleted = buildKeptUndoScenario("deletedItem", new Date(base - 2 * hour));
+      const review = buildKeptUndoScenario(
+        "reviewLog",
+        new Date(base + 1000 - day + hour),
+      );
+      seedStorage({
+        ...deleted.storage,
+        [KEPT_UNDO_KEYS.reviewLog]: review.storage[review.copyKey]!,
+      });
+      const container = await mountTree(
+        withProviders(React.createElement(KeptUndoRecoveryCard)),
+      );
+      expect(container.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(2);
+      const toggle = container.querySelector(
+        "[data-kept-undo-batch-preview-toggle]",
+      ) as HTMLButtonElement | null;
+      if (!toggle) throw new Error("missing Preview batch button");
+      await React.act(async () => {
+        toggle.click();
+      });
+      const panel = container.querySelector("[data-kept-undo-batch-preview]");
+      if (!panel) throw new Error("missing batch preview panel");
+      const undoAll = buttonByText("Undo all", panel);
+
+      vi.setSystemTime(base + 2000);
+      await React.act(async () => {
+        undoAll.click();
+      });
+      const dropped = container.querySelector("[data-kept-undo-batch-dropped]");
+      expect(dropped?.textContent).toContain("Review move log clear");
+      expect(dropped?.textContent).toContain(
+        "The 24-hour Undo copy has expired. Nothing changed.",
+      );
+      const live = container.querySelector("[data-kept-undo-batch-live]");
+      expect(live?.textContent).toContain("1 kept copy undone.");
+      expect(live?.textContent).toContain(
+        "Dropped Review move log clear: The 24-hour Undo copy has expired. Nothing changed.",
+      );
+      expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+      expect(storedItemIds(new Date(base))).toContain("milk");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("announces when a skipped copy is cleared from Recovery", async () => {
+    const now = new Date();
+    const scenario = buildKeptUndoScenario("reviewLog", now);
+    seedScenario(scenario);
+    const entries = loadKeptUndoRecoveryEntries(
+      {
+        getItem: (key) => scenario.storage[key] ?? null,
+        removeItem: () => undefined,
+      },
+      now,
+    );
+    const review = entries.find((entry) => entry.id === "reviewLog");
+    if (!review) throw new Error("missing review entry");
+    persistStoredSkippedUndoAllCopies(getBrowserUndoStorage(), [
+      {
+        id: review.id,
+        savedAt: review.savedAt,
+        fingerprint: review.fingerprint,
+        label: review.label,
+      },
+    ]);
+    const container = await mountTree(
+      withProviders(React.createElement(KeptUndoRecoveryCard)),
+    );
+    const skipLive = container.querySelector("[data-kept-undo-recovery-skip-live]");
+    expect(skipLive?.getAttribute("role")).toBe("status");
+    expect(skipLive?.getAttribute("aria-live")).toBe("polite");
+    expect(skipLive?.textContent).toBe("");
+    const clear = container.querySelector(
+      'button[aria-label="Clear kept Undo: Review move log clear"]',
+    ) as HTMLButtonElement | null;
+    if (!clear) throw new Error("missing Clear button");
+
+    await React.act(async () => {
+      clear.click();
+    });
+    expect(skipLive?.textContent).toBe("Skip cleared for Review move log clear.");
+    expect(container.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(0);
   });
 
   it("names skipped copies and leaves them out of the batch preview", async () => {

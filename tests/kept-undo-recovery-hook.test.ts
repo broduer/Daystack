@@ -214,6 +214,93 @@ describe("useKeptUndoRecovery orchestration", () => {
     expect(latestRef.current?.undoAllMessage).toBe("Skipped Card edit. 1 kept copy undone.");
   });
 
+  it("announces dropped copies and writes nothing when preview Continue has no ready copies", async () => {
+    const now = new Date();
+    const scenario = buildKeptUndoScenario("deletedItem", now);
+    for (const [key, value] of Object.entries(scenario.storage)) {
+      window.localStorage.setItem(key, value);
+    }
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing storage");
+    const before = makeScenarioItem(now, { id: "b", title: "Card B", nextAction: "Old next step." });
+    const after = { ...before, nextAction: "New next step." };
+    const cardEditSavedAt = new Date(now.getTime() - 30 * 60 * 1000).toISOString();
+    cardEditUndoStore.persist(
+      storage,
+      createCardEditUndoRecord(
+        { itemId: "b", previous: before, after, historyEntryIds: [] },
+        "Card B",
+        new Date(cardEditSavedAt),
+      ),
+    );
+    const loadEntries = vi.fn(
+      (
+        target: Parameters<typeof loadKeptUndoRecoveryEntries>[0],
+        at: Date,
+      ) => loadKeptUndoRecoveryEntries(target, at),
+    );
+    const undoAllKeptCopies = vi.fn(
+      (commands: readonly KeptUndoAllCommand[]): KeptUndoAllResult => ({
+        undone: 0,
+        total: commands.length,
+        stopped: {
+          id: "cardEdit",
+          savedAt: cardEditSavedAt,
+          outcome: { undone: false, reason: "replaced" },
+        },
+      }),
+    );
+    const app: KeptUndoRecoveryApp = {
+      getKeptUndoCopyToken: (id) => `${id}-token`,
+      undoAllKeptCopies,
+    };
+    const latestRef: { current: ReturnType<typeof useKeptUndoRecovery> | null } = {
+      current: null,
+    };
+    function Harness() {
+      const recovery = useKeptUndoRecovery({ app, toastContext: null, loadEntries });
+      latestRef.current = recovery;
+      return React.createElement(
+        "button",
+        { type: "button", onClick: recovery.handleUndoAll },
+        "Run undo all",
+      );
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await React.act(async () => {
+      root!.render(React.createElement(Harness));
+    });
+    expect(latestRef.current?.entries.map((entry) => entry.id)).toEqual([
+      "cardEdit",
+      "deletedItem",
+    ]);
+    const undoAllButton = container.querySelector("button");
+    if (!undoAllButton) throw new Error("missing undo all button");
+    await React.act(async () => {
+      undoAllButton.click();
+    });
+    expect(latestRef.current?.canContinue).toBe(true);
+    expect(undoAllKeptCopies).toHaveBeenCalledTimes(1);
+    loadEntries.mockClear();
+
+    await React.act(async () => {
+      latestRef.current?.handlePreviewContinue([], [
+        {
+          label: "Deleted Pantry item",
+          description: "The 24-hour Undo copy has expired. Nothing changed.",
+        },
+      ]);
+    });
+    expect(undoAllKeptCopies).toHaveBeenCalledTimes(1);
+    expect(latestRef.current?.undoAllMessage).toBe(
+      "No copies restored. Dropped Deleted Pantry item: The 24-hour Undo copy has expired. Nothing changed.",
+    );
+    expect(latestRef.current?.canContinue).toBe(false);
+    expect(loadEntries).toHaveBeenCalledTimes(1);
+  });
+
   it("reads a skip added in another tab and names it in the batch", async () => {
     const now = new Date();
     const scenario = buildKeptUndoScenario("reviewLog", now);

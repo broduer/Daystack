@@ -7,6 +7,7 @@ import { KEPT_UNDO_KEYS } from "../lib/kept-undo-keys";
 import {
   buildKeptUndoBatchPreview,
   buildKeptUndoPreview,
+  preflightKeptUndoBatch,
 } from "../lib/kept-undo-preview";
 import {
   loadPantrySections,
@@ -361,6 +362,82 @@ describe("kept Undo batch read-only preview", () => {
     expect(result.skipped).toEqual(["Review move log clear"]);
     expect(result.preview.totals.total).toBe(0);
     expect(result.preview.changedSections).toBe(0);
+  });
+
+  it("preflights a batch, drops a changed copy with a plain reason, and still previews ready copies", () => {
+    const now = new Date();
+    const { storage, entries } = combinedBatchFixture(now);
+    const read = readOnlyStorage(storage);
+    const changedRaw = (() => {
+      const parsed = JSON.parse(storage[KEPT_UNDO_KEYS.reviewLog]!) as { clearedAt: string };
+      parsed.clearedAt = new Date(now.getTime() - 30 * 60 * 1000).toISOString();
+      return JSON.stringify(parsed);
+    })();
+    const storageBefore = JSON.stringify(storage);
+    const result = preflightKeptUndoBatch({
+      entries: entries.map((entry) => ({
+        id: entry.id,
+        savedAt: entry.savedAt,
+        fingerprint: entry.fingerprint,
+        label: entry.label,
+        failureChanged: entry.copy.failureChanged,
+      })),
+      local: localFromScenario({ storage }, now),
+      readRaw: (key) =>
+        key === KEPT_UNDO_KEYS.reviewLog ? changedRaw : read.getItem(key),
+      now,
+    });
+    expect(result.ready.map((entry) => entry.id)).toEqual(["deletedItem"]);
+    expect(result.dropped).toEqual([
+      {
+        id: "reviewLog",
+        savedAt: entries.find((entry) => entry.id === "reviewLog")!.savedAt,
+        label: "Review move log clear",
+        reason: "replaced",
+        description: "A newer change replaced this copy. Nothing changed.",
+      },
+    ]);
+    expect(result.restoredCount).toBe(1);
+    expect(result.preview.totals.total).toBe(1);
+    expect(result.preview.sections.find((section) => section.id === "cards")?.total).toBe(1);
+    expect(result.preview.sections.find((section) => section.id === "reviewMoveLog")?.total ?? 0).toBe(
+      0,
+    );
+    expect(JSON.stringify(storage)).toBe(storageBefore);
+  });
+
+  it("preflights an expired copy with its own plain reason", () => {
+    const now = new Date();
+    const { storage, entries } = combinedBatchFixture(now);
+    const read = readOnlyStorage(storage);
+    const review = entries.find((entry) => entry.id === "reviewLog");
+    if (!review) throw new Error("missing review copy");
+    const result = preflightKeptUndoBatch({
+      entries: [
+        {
+          id: review.id,
+          savedAt: review.savedAt,
+          fingerprint: review.fingerprint,
+          label: review.label,
+          failureChanged: review.copy.failureChanged,
+        },
+      ],
+      local: localFromScenario({ storage }, now),
+      readRaw: read.getItem,
+      now: new Date(Date.parse(review.savedAt) + 24 * 60 * 60 * 1000 + 1000),
+    });
+    expect(result.ready).toEqual([]);
+    expect(result.dropped).toEqual([
+      {
+        id: "reviewLog",
+        savedAt: review.savedAt,
+        label: "Review move log clear",
+        reason: "expired",
+        description: "The 24-hour Undo copy has expired. Nothing changed.",
+      },
+    ]);
+    expect(result.restoredCount).toBe(0);
+    expect(result.preview.totals.total).toBe(0);
   });
 
   it("stops at the first copy that cannot restore and previews only earlier copies", () => {

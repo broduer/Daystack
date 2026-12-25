@@ -35,6 +35,7 @@ import {
 } from "../../lib/reminder-history";
 import {
   emptyReset,
+  parsePersisted,
   serializeBackup,
   serializePersisted,
   STORAGE_KEY,
@@ -1269,7 +1270,8 @@ test("kept toast and kept notice Preview open the shared read-only panel", async
 
   const toast = page.getByRole("status").filter({ hasText: "Deleted · Bread" });
   await expect(toast).toBeVisible();
-  await toast.getByRole("button", { name: "Preview", exact: true }).click();
+  const toastPreview = toast.getByRole("button", { name: "Preview", exact: true });
+  await toastPreview.click();
   const dialogPreview = page.locator("[data-kept-undo-dialog-preview]");
   await expect(dialogPreview).toBeVisible();
   await expect(dialogPreview).toContainText("What will change");
@@ -1278,17 +1280,21 @@ test("kept toast and kept notice Preview open the shared read-only panel", async
   expect(await storageSnapshot(page)).toBe(before);
   await page.locator("dialog[open]").getByRole("button", { name: "Close dialog" }).click();
   await expect(dialogPreview).toHaveCount(0);
+  await expect(toastPreview).toBeFocused();
 
   const notice = page.locator("[data-kept-undo-notice]");
   await expect(notice).toHaveCount(1);
-  await notice
-    .getByRole("button", { name: "Preview kept Undo: Delete “Bread”", exact: true })
-    .click();
+  const noticePreview = notice.getByRole("button", {
+    name: "Preview kept Undo: Delete “Bread”",
+    exact: true,
+  });
+  await noticePreview.click();
   await expect(dialogPreview).toBeVisible();
   await expect(dialogPreview).toContainText("Bread");
   expect(await storageSnapshot(page)).toBe(before);
   await page.locator("dialog[open]").getByRole("button", { name: "Close dialog" }).click();
   await expect(dialogPreview).toHaveCount(0);
+  await expect(noticePreview).toBeFocused();
 });
 
 test("Recovery batch Preview combines every copy and changes nothing", async ({ page }) => {
@@ -1363,6 +1369,183 @@ test("Recovery batch Preview shows an empty batch when every copy is skipped", a
   await expect(panel.locator("[data-kept-undo-batch-skipped]")).toContainText(
     "Review move log clear",
   );
+});
+
+test("Recovery batch Preview Undo all drops a changed copy and restores the ready copy", async ({
+  page,
+}) => {
+  const now = Date.now();
+  await seedRawStorage(page, combinedBatchStorage(now));
+  await page.goto("/settings");
+  await expect(page.locator("[data-kept-undo-history-row]")).toHaveCount(2);
+  await page.locator("[data-kept-undo-batch-preview-toggle]").click();
+  const panel = page.locator("[data-kept-undo-batch-preview]");
+  await expect(panel).toBeVisible();
+  await expect(panel.locator("[data-kept-undo-batch-actions]")).toBeVisible();
+  expect(await page.getByRole("button", { name: "Undo all", exact: true }).count()).toBe(1);
+
+  const changedAt = new Date(now - 30 * 60 * 1000).toISOString();
+  await page.evaluate(
+    ({ key, clearedAt }) => {
+      const raw = window.localStorage.getItem(key);
+      if (!raw) throw new Error("missing review copy");
+      const parsed = JSON.parse(raw) as { clearedAt?: string };
+      parsed.clearedAt = clearedAt;
+      window.localStorage.setItem(key, JSON.stringify(parsed));
+    },
+    { key: KEPT_UNDO_KEYS.reviewLog, clearedAt: changedAt },
+  );
+
+  await panel.getByRole("button", { name: "Undo all", exact: true }).click();
+  const dropped = page.locator("[data-kept-undo-batch-dropped]");
+  await expect(dropped).toBeVisible();
+  await expect(dropped).toContainText("Review move log clear");
+  await expect(dropped).toContainText("A newer change replaced this copy. Nothing changed.");
+  const live = page.locator("[data-kept-undo-batch-live]");
+  await expect(live).toHaveAttribute("aria-live", "polite");
+  await expect(live).toContainText("1 kept copy undone.");
+  await expect(live).toContainText(
+    "Dropped Review move log clear: A newer change replaced this copy. Nothing changed.",
+  );
+  await expect(page.locator('[data-kept-undo-history-row="deletedItem"]')).toHaveCount(0);
+  await expect(page.locator('[data-kept-undo-history-row="reviewLog"]')).toHaveCount(1);
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+  const storedReview = await page.evaluate(
+    (key) => {
+      const raw = window.localStorage.getItem(key);
+      return raw ? (JSON.parse(raw) as { clearedAt?: string }) : null;
+    },
+    KEPT_UNDO_KEYS.reviewLog,
+  );
+  expect(storedReview?.clearedAt).toBe(changedAt);
+
+  await page.goto("/pantry");
+  await expect(
+    page.getByRole("region", { name: "In the pantry" }).getByRole("heading", { name: "Milk", exact: true }),
+  ).toBeVisible();
+});
+
+test("Recovery batch Preview drops an expired copy live and restores only the ready copy", async ({
+  page,
+}) => {
+  const now = Date.now();
+  const review = buildKeptUndoScenario("reviewLog", new Date(now + 4000 - DAY + HOUR));
+  const deleted = buildKeptUndoScenario("deletedItem", new Date(now - 2 * HOUR));
+  await seedRawStorage(page, {
+    ...deleted.storage,
+    [KEPT_UNDO_KEYS.reviewLog]: review.storage[review.copyKey]!,
+  });
+  await page.goto("/settings");
+  await expect(page.locator("[data-kept-undo-history-row]")).toHaveCount(2);
+  await page.locator("[data-kept-undo-batch-preview-toggle]").click();
+  const panel = page.locator("[data-kept-undo-batch-preview]");
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText("Review move log");
+  await page.waitForTimeout(4300);
+
+  await expect(page.locator('[data-kept-undo-history-row="reviewLog"]')).toHaveCount(0);
+  await expect(panel).not.toContainText("Review move log");
+  await expect(panel).not.toContainText("Card 1");
+  await panel.getByRole("button", { name: "Undo all", exact: true }).click();
+  await expect(page.locator("[data-kept-undo-batch-dropped]")).toHaveCount(0);
+  const live = page.locator("[data-kept-undo-batch-live]");
+  await expect(live).toContainText("1 kept copy undone.");
+  await expect(live).not.toContainText("Dropped");
+  await expect(page.locator('[data-kept-undo-history-row="deletedItem"]')).toHaveCount(0);
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+  const persisted = parsePersisted(
+    (await readStored(page, [STORAGE_KEY]))[STORAGE_KEY],
+    new Date(),
+  );
+  expect(persisted?.items.map((item) => item.id)).toContain("milk");
+});
+
+test("a cross-tab skip notice names added and cleared skips and links to Recovery", async ({
+  page,
+  context,
+}) => {
+  const now = Date.now();
+  const olderDeleted = buildKeptUndoScenario("deletedItem", new Date(now - 30 * 60 * 1000));
+  const newerReview = buildKeptUndoScenario("reviewLog", new Date(now));
+  const storage = {
+    ...buildKeptUndoBaseStorage(new Date(now), []),
+    [olderDeleted.copyKey]: olderDeleted.storage[olderDeleted.copyKey]!,
+    [newerReview.copyKey]: newerReview.storage[newerReview.copyKey]!,
+  };
+  await seedRawStorage(page, storage);
+  await page.goto("/pantry");
+  await expect(page.locator("[data-kept-undo-skip-live]")).toHaveCount(1);
+  await expect(page.locator("[data-kept-undo-skip-notice]")).toHaveCount(0);
+
+  const pageB = await context.newPage();
+  await pageB.goto("/settings");
+  const rowsB = pageB.locator("[data-kept-undo-history-row]");
+  await expect(rowsB).toHaveCount(2);
+  await expect(rowsB.nth(0)).toContainText("Review move log clear");
+
+  await pageB.evaluate((reviewKey) => {
+    const holder = window as Window & { __failReviewRead?: boolean };
+    holder.__failReviewRead = true;
+    const original = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (this: Storage, key: string) {
+      if (this === window.localStorage && key === reviewKey && holder.__failReviewRead) {
+        holder.__failReviewRead = false;
+        throw new Error("Storage blocked");
+      }
+      return original.call(this, key);
+    };
+  }, KEPT_UNDO_KEYS.reviewLog);
+  await pageB.getByRole("button", { name: "Undo all", exact: true }).click();
+  await expect(pageB.locator("[data-kept-undo-all-message]")).toContainText(
+    "Stopped at Review move log clear",
+  );
+
+  await pageB.locator("[data-kept-undo-batch-preview-toggle]").click();
+  const panelB = pageB.locator("[data-kept-undo-batch-preview]");
+  await expect(panelB.locator("[data-kept-undo-preview-continue]")).toBeVisible();
+  await expect(pageB.getByRole("button", { name: "Continue", exact: true })).toHaveCount(1);
+  await panelB.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(pageB.locator("[data-kept-undo-all-message]")).toHaveText(
+    "Skipped Review move log clear. 1 kept copy undone.",
+  );
+
+  const notice = page.locator("[data-kept-undo-skip-notice]");
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText("Another tab skipped Review move log clear.");
+  await expect(page.locator("[data-kept-undo-skip-live]")).toHaveText(
+    "Another tab skipped Review move log clear.",
+  );
+  await expect(notice.getByRole("link", { name: "Open Recovery" })).toHaveAttribute(
+    "href",
+    "/settings#settings-recovery",
+  );
+
+  await notice.getByRole("link", { name: "Open Recovery" }).click();
+  await expect(page).toHaveURL(/\/settings#settings-recovery$/);
+  await expect(page.locator("#settings-recovery")).toBeVisible();
+  await expect(
+    page.locator('[data-kept-undo-history-row="reviewLog"] [data-kept-undo-skipped-badge]'),
+  ).toHaveText("Skipped");
+
+  await pageB
+    .getByRole("button", { name: "Clear kept Undo: Review move log clear", exact: true })
+    .click();
+  await expect(rowsB).toHaveCount(0);
+  await expect(notice).toContainText(
+    "Another tab cleared the skip for Review move log clear.",
+  );
+  // On Settings the Recovery card owns the skip announcement so a screen
+  // reader hears it once, while the global notice still shows the change.
+  await expect(page.locator("[data-kept-undo-skip-live]")).toHaveText("");
+  await expect(page.locator("[data-kept-undo-recovery-skip-live]")).toHaveText(
+    "Skip cleared for Review move log clear.",
+  );
+  await expect(notice.getByRole("link", { name: "Open Recovery" })).toBeVisible();
+
+  await notice.getByRole("button", { name: "Dismiss skip notice" }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(page.locator("[data-kept-undo-skip-live]")).toHaveText("");
+  await pageB.close();
 });
 
 test("a skip made in one tab shows in another tab and clears from that tab", async ({
