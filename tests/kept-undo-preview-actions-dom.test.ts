@@ -20,6 +20,7 @@ import { KEPT_UNDO_KEYS } from "../lib/kept-undo-keys";
 import {
   SKIPPED_UNDO_ALL_STORAGE_KEY,
   persistStoredSkippedUndoAllCopies,
+  readStoredSkippedUndoAllCopies,
 } from "../lib/kept-undo-skipped";
 import {
   REVIEW_MOVE_LOG_STORAGE_KEY,
@@ -760,5 +761,297 @@ describe("Recovery batch Preview", () => {
       "Review move log clear",
     );
     expect(window.localStorage.getItem(SKIPPED_UNDO_ALL_STORAGE_KEY)).not.toBeNull();
+  });
+
+  it("undoes one copy from a batch row and previews a row on its own", async () => {
+    const now = new Date();
+    seedStorage(combinedBatchStorage(now));
+    const container = await mountTree(
+      withProviders(React.createElement(KeptUndoRecoveryCard)),
+    );
+    const toggle = container.querySelector(
+      "[data-kept-undo-batch-preview-toggle]",
+    ) as HTMLButtonElement | null;
+    if (!toggle) throw new Error("missing Preview batch button");
+    await React.act(async () => {
+      toggle.click();
+    });
+    const panel = container.querySelector("[data-kept-undo-batch-preview]");
+    if (!panel) throw new Error("missing batch preview panel");
+    const deletedRow = panel.querySelector('[data-kept-undo-batch-row="deletedItem"]');
+    const reviewRow = panel.querySelector('[data-kept-undo-batch-row="reviewLog"]');
+    if (!deletedRow || !reviewRow) throw new Error("missing batch row");
+    expect(deletedRow.querySelector("[data-kept-undo-batch-row-undo]")).not.toBeNull();
+    expect(reviewRow.querySelector("[data-kept-undo-batch-row-undo]")).not.toBeNull();
+
+    const previewButton = reviewRow.querySelector(
+      "[data-kept-undo-batch-row-preview]",
+    ) as HTMLButtonElement | null;
+    if (!previewButton) throw new Error("missing row preview button");
+    await React.act(async () => {
+      previewButton.click();
+    });
+    const rowPreview = reviewRow.querySelector("[data-kept-undo-batch-row-preview-panel]");
+    expect(rowPreview?.textContent).toContain("What will change");
+    expect(rowPreview?.textContent).toContain("Card 1");
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).not.toBeNull();
+
+    const undoDeleted = deletedRow.querySelector(
+      "[data-kept-undo-batch-row-undo]",
+    ) as HTMLButtonElement | null;
+    if (!undoDeleted) throw new Error("missing row undo button");
+    expect(undoDeleted.getAttribute("aria-label")).toBe(
+      "Undo copy in batch: Deleted Pantry item",
+    );
+    await React.act(async () => {
+      undoDeleted.click();
+    });
+    expect(storedItemIds(now)).toContain("milk");
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).not.toBeNull();
+    const historyRows = container.querySelectorAll("[data-kept-undo-history-row]");
+    expect(historyRows).toHaveLength(1);
+    expect(historyRows[0]?.getAttribute("data-kept-undo-history-row")).toBe("reviewLog");
+    const toast = document.querySelector('[data-toast-announce="true"]');
+    expect(toast?.getAttribute("role")).toBe("status");
+    expect(container.querySelector("[data-kept-undo-batch-live]")?.textContent).toBe("");
+  });
+
+  it("shows a skipped batch row with its own buttons and lets that row undo on its own", async () => {
+    const now = new Date();
+    const storage = combinedBatchStorage(now);
+    seedStorage(storage);
+    const entries = loadKeptUndoRecoveryEntries(
+      {
+        getItem: (key) => storage[key] ?? null,
+        removeItem: () => undefined,
+      },
+      now,
+    );
+    const review = entries.find((entry) => entry.id === "reviewLog");
+    if (!review) throw new Error("missing review entry");
+    persistStoredSkippedUndoAllCopies(getBrowserUndoStorage(), [
+      {
+        id: review.id,
+        savedAt: review.savedAt,
+        fingerprint: review.fingerprint,
+        label: review.label,
+      },
+    ]);
+    const container = await mountTree(
+      withProviders(React.createElement(KeptUndoRecoveryCard)),
+    );
+    const toggle = container.querySelector(
+      "[data-kept-undo-batch-preview-toggle]",
+    ) as HTMLButtonElement | null;
+    if (!toggle) throw new Error("missing Preview batch button");
+    await React.act(async () => {
+      toggle.click();
+    });
+    const panel = container.querySelector("[data-kept-undo-batch-preview]");
+    if (!panel) throw new Error("missing batch preview panel");
+    const reviewRow = panel.querySelector('[data-kept-undo-batch-row="reviewLog"]');
+    const deletedRow = panel.querySelector('[data-kept-undo-batch-row="deletedItem"]');
+    if (!reviewRow || !deletedRow) throw new Error("missing batch row");
+    expect(
+      reviewRow.querySelector("[data-kept-undo-batch-skipped-badge]")?.textContent,
+    ).toBe("Skipped");
+    expect(deletedRow.querySelector("[data-kept-undo-batch-skipped-badge]")).toBeNull();
+    expect(reviewRow.querySelector("[data-kept-undo-batch-row-preview]")).not.toBeNull();
+    const undoReview = reviewRow.querySelector(
+      "[data-kept-undo-batch-row-undo]",
+    ) as HTMLButtonElement | null;
+    if (!undoReview) throw new Error("missing skipped row undo button");
+
+    await React.act(async () => {
+      undoReview.click();
+    });
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).not.toBeNull();
+    expect(storedItemIds(now)).toEqual([]);
+    const historyRows = container.querySelectorAll("[data-kept-undo-history-row]");
+    expect(historyRows).toHaveLength(1);
+    expect(historyRows[0]?.getAttribute("data-kept-undo-history-row")).toBe("deletedItem");
+    expect(readStoredSkippedUndoAllCopies(getBrowserUndoStorage())).toEqual([]);
+    expect(document.querySelector('[data-toast-announce="true"]')?.getAttribute("role")).toBe(
+      "status",
+    );
+  });
+
+  it("shows why a batch row copy expired while the panel was open and changes nothing", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const base = new Date(2026, 11, 24, 12, 0, 0).getTime();
+    const hour = 60 * 60 * 1000;
+    const day = 24 * hour;
+    vi.setSystemTime(base);
+    try {
+      const deleted = buildKeptUndoScenario("deletedItem", new Date(base - 2 * hour));
+      const review = buildKeptUndoScenario(
+        "reviewLog",
+        new Date(base + 1000 - day + hour),
+      );
+      seedStorage({
+        ...deleted.storage,
+        [KEPT_UNDO_KEYS.reviewLog]: review.storage[review.copyKey]!,
+      });
+      const container = await mountTree(
+        withProviders(React.createElement(KeptUndoRecoveryCard)),
+      );
+      expect(container.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(2);
+      const toggle = container.querySelector(
+        "[data-kept-undo-batch-preview-toggle]",
+      ) as HTMLButtonElement | null;
+      if (!toggle) throw new Error("missing Preview batch button");
+      await React.act(async () => {
+        toggle.click();
+      });
+      const panel = container.querySelector("[data-kept-undo-batch-preview]");
+      if (!panel) throw new Error("missing batch preview panel");
+      const reviewRow = panel.querySelector('[data-kept-undo-batch-row="reviewLog"]');
+      if (!reviewRow) throw new Error("missing review batch row");
+      const undoReview = reviewRow.querySelector(
+        "[data-kept-undo-batch-row-undo]",
+      ) as HTMLButtonElement | null;
+      if (!undoReview) throw new Error("missing review row undo button");
+
+      vi.setSystemTime(base + 2000);
+      await React.act(async () => {
+        undoReview.click();
+      });
+      expect(document.body.textContent).toContain(
+        "The 24-hour Undo copy has expired. Nothing changed.",
+      );
+      expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBeNull();
+      expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).not.toBeNull();
+      expect(storedItemIds(new Date(base))).toEqual([]);
+      const historyRows = container.querySelectorAll("[data-kept-undo-history-row]");
+      expect(historyRows).toHaveLength(1);
+      expect(historyRows[0]?.getAttribute("data-kept-undo-history-row")).toBe("deletedItem");
+      expect(panel.querySelectorAll("[data-kept-undo-batch-row]")).toHaveLength(1);
+      expect(panel.querySelector('[data-kept-undo-batch-row="reviewLog"]')).toBeNull();
+      expect(document.querySelector('[data-toast-announce="true"]')?.getAttribute("role")).toBe(
+        "status",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("announces a batch result from one live region and keeps the toast silent", async () => {
+    const now = new Date();
+    seedStorage(combinedBatchStorage(now));
+    const container = await mountTree(
+      withProviders(React.createElement(KeptUndoRecoveryCard)),
+    );
+    const changedAt = new Date(now.getTime() - 30 * 60 * 1000).toISOString();
+    const raw = window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog);
+    if (!raw) throw new Error("missing review copy");
+    const parsed = JSON.parse(raw) as { clearedAt: string };
+    parsed.clearedAt = changedAt;
+    window.localStorage.setItem(KEPT_UNDO_KEYS.reviewLog, JSON.stringify(parsed));
+    const toggle = container.querySelector(
+      "[data-kept-undo-batch-preview-toggle]",
+    ) as HTMLButtonElement | null;
+    if (!toggle) throw new Error("missing Preview batch button");
+    await React.act(async () => {
+      toggle.click();
+    });
+    const panel = container.querySelector("[data-kept-undo-batch-preview]");
+    if (!panel) throw new Error("missing batch preview panel");
+    await React.act(async () => {
+      buttonByText("Undo all", panel).click();
+    });
+    const message =
+      "1 kept copy undone. Dropped Review move log clear: A newer change replaced this copy. Nothing changed.";
+    const live = container.querySelector("[data-kept-undo-batch-live]");
+    expect(live?.textContent).toBe(message);
+    const announcers = Array.from(document.querySelectorAll('[role="status"]')).filter(
+      (element) => element.textContent?.includes("1 kept copy undone."),
+    );
+    expect(announcers).toHaveLength(1);
+    expect(announcers[0]).toBe(live);
+    const silentToast = document.querySelector('[data-toast-announce="false"]');
+    expect(silentToast?.getAttribute("role")).toBeNull();
+    expect(silentToast?.closest("[aria-live]")).toBeNull();
+    expect(silentToast?.textContent).toContain("Kept copies undone");
+    expect(silentToast?.textContent).toContain(message);
+    expect(document.querySelectorAll('[data-toast-announce="true"]')).toHaveLength(0);
+  });
+
+  it("shows the pending Continue batch count and badge by copy identity inside the panel", async () => {
+    const now = new Date();
+    const hour = 60 * 60 * 1000;
+    const deleted = buildKeptUndoScenario("deletedItem", new Date(now.getTime() - 2 * hour));
+    const review = buildKeptUndoScenario("reviewLog", new Date(now.getTime() - hour));
+    seedStorage({
+      ...deleted.storage,
+      [KEPT_UNDO_KEYS.reviewLog]: review.storage[review.copyKey]!,
+    });
+    const container = await mountTree(
+      withProviders(React.createElement(KeptUndoRecoveryCard)),
+    );
+    const rows = container.querySelectorAll("[data-kept-undo-history-row]");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.getAttribute("data-kept-undo-history-row")).toBe("reviewLog");
+
+    const originalGetItem = Storage.prototype.getItem;
+    let reviewReadCount = 0;
+    const getItemSpy = vi
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementation(function (this: Storage, key: string) {
+        if (this === window.localStorage && key === KEPT_UNDO_KEYS.reviewLog) {
+          reviewReadCount += 1;
+          if (reviewReadCount === 2) throw new Error("Storage blocked");
+        }
+        return originalGetItem.call(this, key);
+      });
+    try {
+      await React.act(async () => {
+        buttonByText("Undo all", container).click();
+      });
+    } finally {
+      getItemSpy.mockRestore();
+    }
+    expect(container.querySelector("[data-kept-undo-all-message]")?.textContent).toBe(
+      "Undid 0 of 2. Stopped at Review move log clear: Undo is not ready yet. Try again in a moment.",
+    );
+    const toggle = container.querySelector(
+      "[data-kept-undo-batch-preview-toggle]",
+    ) as HTMLButtonElement | null;
+    if (!toggle) throw new Error("missing Preview batch button");
+    await React.act(async () => {
+      toggle.click();
+    });
+    const panel = container.querySelector("[data-kept-undo-batch-preview]");
+    if (!panel) throw new Error("missing batch preview panel");
+    expect(panel.textContent).toContain("Active copies");
+    expect(panel.textContent).toContain("2 copies");
+    expect(panel.textContent).toContain("1 copy in this batch.");
+    expect(panel.textContent).not.toContain("Card 1");
+    const reviewRow = panel.querySelector('[data-kept-undo-batch-row="reviewLog"]');
+    const deletedRow = panel.querySelector('[data-kept-undo-batch-row="deletedItem"]');
+    if (!reviewRow || !deletedRow) throw new Error("missing batch row");
+    expect(
+      reviewRow.querySelector("[data-kept-undo-batch-skipped-badge]")?.textContent,
+    ).toBe("Skipped");
+    expect(deletedRow.querySelector("[data-kept-undo-batch-skipped-badge]")).toBeNull();
+    expect(panel.querySelector("[data-kept-undo-preview-continue]")).not.toBeNull();
+
+    const undoDeleted = deletedRow.querySelector(
+      "[data-kept-undo-batch-row-undo]",
+    ) as HTMLButtonElement | null;
+    if (!undoDeleted) throw new Error("missing deleted row undo button");
+    await React.act(async () => {
+      undoDeleted.click();
+    });
+    expect(storedItemIds(now)).toContain("milk");
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).not.toBeNull();
+    const historyRows = container.querySelectorAll("[data-kept-undo-history-row]");
+    expect(historyRows).toHaveLength(1);
+    expect(historyRows[0]?.getAttribute("data-kept-undo-history-row")).toBe("reviewLog");
+    expect(panel.querySelectorAll("[data-kept-undo-batch-row]")).toHaveLength(1);
+    expect(panel.querySelector("[data-kept-undo-batch-skipped-badge]")).toBeNull();
+    expect(buttonByText("Undo all", panel)).toBeDefined();
   });
 });

@@ -929,7 +929,7 @@ describe("Recovery Undo history and Undo all", () => {
     expect(session.container.querySelector("[data-kept-undo-history-row]")).not.toBeNull();
   });
 
-  it("stops Undo all at the first copy that cannot restore, says why, and leaves later copies", async () => {
+  it("drops a copy that cannot restore from header Undo all and still restores later copies", async () => {
     const now = Date.now();
     const storage = getBrowserUndoStorage();
     if (!storage) throw new Error("missing storage");
@@ -991,30 +991,20 @@ describe("Recovery Undo history and Undo all", () => {
     expect(
       session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
     ).toBe(
-      "Undid 1 of 3. Stopped at Review move log clear: The move log changed while Undo was running. Nothing changed.",
+      "2 kept copies undone. Dropped Review move log clear: The move log changed while Undo was running. Nothing changed.",
     );
-    expect(document.body.textContent).toContain("Could not undo all copies");
+    expect(document.body.textContent).toContain("Kept copies undone");
+    expect(session.container.querySelector("[data-kept-undo-batch-dropped]")?.textContent).toContain(
+      "Review move log clear",
+    );
     expect(readStoredItems().find((item) => item.id === "b")?.nextAction).toBe("Old next step.");
-    expect(readStoredItems().some((item) => item.id === "milk")).toBe(false);
-    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardEdit)).toBeNull();
-    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBeNull();
-    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).not.toBeNull();
-    expect(session.container.textContent).toContain("Restores Deleted Pantry item “Milk” and its stock.");
-    expect(
-      Array.from(session.container.querySelectorAll("button")).some(
-        (button) => button.textContent?.trim() === "Undo all",
-      ),
-    ).toBe(false);
-
-    // Continue skips the stopped copy and undoes the older usable copy.
-    await React.act(async () => {
-      buttonByText("Continue", session.container).click();
-    });
-    expect(
-      session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
-    ).toBe("Skipped Review move log clear. 1 kept copy undone.");
     expect(readStoredItems().some((item) => item.id === "milk")).toBe(true);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardEdit)).toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).not.toBeNull();
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+    expect(
+      session.container.querySelector('[data-kept-undo-history-row="reviewLog"]'),
+    ).not.toBeNull();
     expect(
       Array.from(session.container.querySelectorAll("button")).some(
         (button) => button.textContent?.trim() === "Continue",
@@ -1022,7 +1012,7 @@ describe("Recovery Undo history and Undo all", () => {
     ).toBe(false);
   });
 
-  it("skips two stopped copies with Continue and undoes the usable copy after them", async () => {
+  it("drops two copies that cannot restore in one header run and restores the ready copies", async () => {
     const now = Date.now();
     const storage = getBrowserUndoStorage();
     if (!storage) throw new Error("missing storage");
@@ -1114,48 +1104,35 @@ describe("Recovery Undo history and Undo all", () => {
     expect(
       session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
     ).toBe(
-      "Undid 1 of 4. Stopped at Review move log clear: The move log changed while Undo was running. Nothing changed.",
+      "2 kept copies undone. Dropped Review move log clear: The move log changed while Undo was running. Nothing changed. Dropped Reminder history clear: Reminder history changed while Undo was running. Nothing changed.",
     );
-    expect(readStoredItems().some((item) => item.id === "milk")).toBe(false);
-    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).not.toBeNull();
-
-    await React.act(async () => {
-      buttonByText("Continue", session.container).click();
-    });
-    expect(
-      session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
-    ).toBe(
-      "Undid 0 of 2. Skipped Review move log clear. Stopped at Reminder history clear: Reminder history changed while Undo was running. Nothing changed.",
+    expect(document.body.textContent).toContain("Kept copies undone");
+    expect(session.container.querySelector("[data-kept-undo-batch-dropped]")?.textContent).toContain(
+      "Review move log clear",
     );
-    expect(readStoredItems().some((item) => item.id === "milk")).toBe(false);
-    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).not.toBeNull();
-    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBeNull();
-    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reminderHistory)).toBeNull();
-
-    await React.act(async () => {
-      buttonByText("Continue", session.container).click();
-    });
-    expect(
-      session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
-    ).toBe("Skipped Review move log clear and Reminder history clear. 1 kept copy undone.");
+    expect(session.container.querySelector("[data-kept-undo-batch-dropped]")?.textContent).toContain(
+      "Reminder history clear",
+    );
     expect(readStoredItems().some((item) => item.id === "milk")).toBe(true);
+    expect(readStoredItems().find((item) => item.id === "b")?.nextAction).toBe("Old next step.");
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardEdit)).toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).not.toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reminderHistory)).not.toBeNull();
     expect(
-      Array.from(session.container.querySelectorAll("button")).some((button) => {
-        const text = button.textContent?.trim();
-        return text === "Continue" || text === "Undo all";
-      }),
+      Array.from(session.container.querySelectorAll("button")).some(
+        (button) => button.textContent?.trim() === "Continue",
+      ),
     ).toBe(false);
   });
 
-  it("does not undo a newer copy or retry the skipped copy after Continue", async () => {
+  it("drops a replaced newest copy from header Undo all and restores the older usable copies", async () => {
     const now = Date.now();
     const storage = getBrowserUndoStorage();
     if (!storage) throw new Error("missing storage");
     const milk = makeItem({ id: "milk", title: "Milk", category: "Food", quantity: 1 });
     const before = makeItem({ id: "b", title: "Card B", nextAction: "Old next step." });
     const after = { ...before, nextAction: "New next step." };
-    const newerBefore = { ...before, nextAction: "Earlier next step." };
     const clearedEntries: ReviewMoveLogEntry[] = [
       {
         id: "move-old",
@@ -1222,47 +1199,21 @@ describe("Recovery Undo history and Undo all", () => {
     expect(
       session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
     ).toBe(
-      "Undid 0 of 3. Stopped at Review move log clear: A newer change replaced this copy. Nothing changed.",
+      "2 kept copies undone. Dropped Review move log clear: A newer change replaced this copy. Nothing changed.",
     );
-    expect(buttonByText("Continue", session.container)).toBeTruthy();
-
-    // Another tab saves a new card-edit copy while Continue is pending.
-    await React.act(async () => {
-      cardEditUndoStore.persist(
-        storage,
-        createCardEditUndoRecord(
-          { itemId: "b", previous: newerBefore, after, historyEntryIds: [] },
-          "Card B",
-          new Date(now - 5 * 60 * 1000),
-        ),
-      );
-      notifyBrowserStorageKey(
-        KEPT_UNDO_KEYS.cardEdit,
-        window.localStorage.getItem(KEPT_UNDO_KEYS.cardEdit),
-      );
-    });
-
-    await React.act(async () => {
-      buttonByText("Continue", session.container).click();
-    });
-    expect(
-      session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
-    ).toBe("Skipped Review move log clear. 1 kept copy undone.");
     expect(readStoredItems().some((item) => item.id === "milk")).toBe(true);
-    expect(readStoredItems().find((item) => item.id === "b")?.nextAction).toBe("New next step.");
+    expect(readStoredItems().find((item) => item.id === "b")?.nextAction).toBe("Old next step.");
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
-    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardEdit)).not.toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardEdit)).toBeNull();
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).not.toBeNull();
     expect(
       Array.from(session.container.querySelectorAll("button")).some(
         (button) => button.textContent?.trim() === "Continue",
       ),
     ).toBe(false);
-    // The new card-edit copy is a different copy and can still be undone.
-    expect(buttonByText("Undo all", session.container)).toBeTruthy();
   });
 
-  it("restores a newer copy, refuses an expired copy with its own reason, and stops", async () => {
+  it("restores a ready copy and drops an expired copy with its own reason from header Undo all", async () => {
     // Fake only Date: the UI stays on its rendered rows while the clock moves past 24 hours.
     vi.useFakeTimers({ toFake: ["Date"] });
     const base = new Date(2026, 11, 24, 12, 0, 0).getTime();
@@ -1307,9 +1258,12 @@ describe("Recovery Undo history and Undo all", () => {
       expect(
         session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
       ).toBe(
-        "Undid 1 of 2. Stopped at Card edit: The 24-hour Undo copy has expired. Nothing changed.",
+        "1 kept copy undone. Dropped Card edit: The 24-hour Undo copy has expired. Nothing changed.",
       );
-      expect(document.body.textContent).toContain("Could not undo all copies");
+      expect(document.body.textContent).toContain("Kept copies undone");
+      expect(session.container.querySelector("[data-kept-undo-batch-dropped]")?.textContent).toContain(
+        "Card edit",
+      );
       expect(readStoredItems().some((item) => item.id === "milk")).toBe(true);
       expect(readStoredItems().find((item) => item.id === "b")?.nextAction).toBe("New next step.");
       expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
@@ -1319,7 +1273,7 @@ describe("Recovery Undo history and Undo all", () => {
     }
   });
 
-  it("reports an expired shopping trip copy from Undo all instead of trying it", async () => {
+  it("announces dropped copies and writes nothing when every header copy is expired", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const base = new Date(2026, 11, 24, 12, 0, 0).getTime();
     vi.setSystemTime(base);
@@ -1377,9 +1331,12 @@ describe("Recovery Undo history and Undo all", () => {
       expect(
         session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
       ).toBe(
-        "Undid 0 of 1. Stopped at Shopping trip: The 24-hour Undo copy has expired. Nothing changed.",
+        "No copies restored. Dropped Shopping trip: The 24-hour Undo copy has expired. Nothing changed.",
       );
-      expect(document.body.textContent).toContain("Could not undo all copies");
+      expect(session.container.querySelector("[data-kept-undo-batch-dropped]")?.textContent).toContain(
+        "Shopping trip",
+      );
+      expect(document.body.textContent).toContain("No copies restored");
     } finally {
       vi.useRealTimers();
     }

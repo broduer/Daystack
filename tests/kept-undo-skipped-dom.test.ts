@@ -150,19 +150,16 @@ async function createSkippedSession(now: number) {
   const rows = container.querySelectorAll("[data-kept-undo-history-row]");
   expect(rows).toHaveLength(2);
 
-  // Fail the copy's storage read once so Undo all stops without changing the copy.
+  // Let the preflight read pass, then fail the batch's own read so Undo all
+  // stops without changing the copy.
   const originalGetItem = Storage.prototype.getItem;
-  let failNextReviewRead = true;
+  let reviewReadCount = 0;
   const getItemSpy = vi
     .spyOn(Storage.prototype, "getItem")
     .mockImplementation(function (this: Storage, key: string) {
-      if (
-        this === window.localStorage &&
-        key === KEPT_UNDO_KEYS.reviewLog &&
-        failNextReviewRead
-      ) {
-        failNextReviewRead = false;
-        throw new Error("Storage blocked");
+      if (this === window.localStorage && key === KEPT_UNDO_KEYS.reviewLog) {
+        reviewReadCount += 1;
+        if (reviewReadCount === 2) throw new Error("Storage blocked");
       }
       return originalGetItem.call(this, key);
     });

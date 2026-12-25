@@ -521,7 +521,7 @@ test("Recovery Undo history lists newest first with made time and Undo all resto
   expect(items.find((item) => item.id === "bread")?.title).toBe("Bread");
 });
 
-test("Undo all stops at the first copy that cannot restore, says why, and leaves the rest", async ({
+test("header Undo all drops a replaced copy and still restores the ready copy", async ({
   page,
 }) => {
   const now = Date.now();
@@ -576,9 +576,14 @@ test("Undo all stops at the first copy that cannot restore, says why, and leaves
   const tampered = await tamperStoredCopy(page, KEPT_UNDO_KEYS.reviewLog);
   await page.getByRole("button", { name: "Undo all", exact: true }).click();
   await expect(page.locator("[data-kept-undo-all-message]")).toHaveText(
-    "Undid 1 of 2. Stopped at Review move log clear: A newer change replaced this copy. Nothing changed.",
+    "1 kept copy undone. Dropped Review move log clear: A newer change replaced this copy. Nothing changed.",
   );
-  await expect(page.getByText("Could not undo all copies")).toBeVisible();
+  await expect(page.getByText("Kept copies undone", { exact: true })).toBeVisible();
+  const dropped = page.locator("[data-kept-undo-batch-dropped]");
+  await expect(dropped).toBeVisible();
+  await expect(dropped).toContainText("Review move log clear");
+  await expect(dropped).toContainText("A newer change replaced this copy. Nothing changed.");
+  await expect(page.getByRole("button", { name: "Continue", exact: true })).toHaveCount(0);
   expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBe(tampered);
   await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toBeNull();
   const stored = await storedKey(page, STORAGE_KEY);
@@ -586,10 +591,13 @@ test("Undo all stops at the first copy that cannot restore, says why, and leaves
     ? (JSON.parse(stored) as { items: Array<{ id: string }> }).items
     : [];
   expect(items.some((item) => item.id === "pasta")).toBe(true);
+  // The dropped review-log copy changed before the run, so its log stays cleared.
   expect(await storedKey(page, REVIEW_MOVE_LOG_STORAGE_KEY)).not.toContain("move-old");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0)).toContainText("Review move log clear");
 });
 
-test("Undo all Continue skips a replaced copy and undoes the older usable copy", async ({
+test("header Undo all drops every copy and writes nothing when all are replaced", async ({
   page,
 }) => {
   const now = Date.now();
@@ -643,35 +651,51 @@ test("Undo all Continue skips a replaced copy and undoes the older usable copy",
   await expect(rows.nth(0)).toContainText("Review move log clear");
   await expect(rows.nth(1)).toContainText("Deleted Pantry item");
 
-  // Replace the newer review-log copy after this screen loaded, without a storage event.
-  const tampered = await tamperStoredCopy(page, KEPT_UNDO_KEYS.reviewLog);
+  // Replace both copies after this screen loaded, without a storage event.
+  const tampered = await page.evaluate(
+    ({ reviewKey, deletedKey, reviewAt, deletedAt }) => {
+      const reviewRaw = window.localStorage.getItem(reviewKey);
+      const deletedRaw = window.localStorage.getItem(deletedKey);
+      if (!reviewRaw || !deletedRaw) throw new Error("missing stored copies");
+      const review = JSON.parse(reviewRaw) as Record<string, unknown>;
+      review.clearedAt = reviewAt;
+      const deleted = JSON.parse(deletedRaw) as Record<string, unknown>;
+      deleted.savedAt = deletedAt;
+      const nextReview = JSON.stringify(review);
+      const nextDeleted = JSON.stringify(deleted);
+      window.localStorage.setItem(reviewKey, nextReview);
+      window.localStorage.setItem(deletedKey, nextDeleted);
+      return { review: nextReview, deleted: nextDeleted };
+    },
+    {
+      reviewKey: KEPT_UNDO_KEYS.reviewLog,
+      deletedKey: KEPT_UNDO_KEYS.deletedItem,
+      reviewAt: new Date(now + 1000).toISOString(),
+      deletedAt: new Date(now + 500).toISOString(),
+    },
+  );
+  const beforeRun = await storageSnapshot(page);
   await page.getByRole("button", { name: "Undo all", exact: true }).click();
   await expect(page.locator("[data-kept-undo-all-message]")).toHaveText(
-    "Undid 0 of 2. Stopped at Review move log clear: A newer change replaced this copy. Nothing changed.",
+    "No copies restored. Dropped Review move log clear: A newer change replaced this copy. Nothing changed. Dropped Deleted Pantry item: A newer change replaced this copy. Nothing changed.",
   );
-  const continueButton = page.getByRole("button", { name: "Continue", exact: true });
-  await expect(continueButton).toBeVisible();
-  await expect(page.getByRole("button", { name: "Undo all", exact: true })).toHaveCount(0);
-  let stored = await storedKey(page, STORAGE_KEY);
-  let items = stored ? (JSON.parse(stored) as { items: Array<{ id: string }> }).items : [];
+  await expect(page.getByText("No copies restored", { exact: true })).toBeVisible();
+  const dropped = page.locator("[data-kept-undo-batch-dropped]");
+  await expect(dropped).toBeVisible();
+  await expect(dropped).toContainText("Review move log clear");
+  await expect(dropped).toContainText("Deleted Pantry item");
+  await expect(page.getByRole("button", { name: "Continue", exact: true })).toHaveCount(0);
+  expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBe(tampered.review);
+  expect(await storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toBe(tampered.deleted);
+  expect(await storageSnapshot(page)).toBe(beforeRun);
+  const stored = await storedKey(page, STORAGE_KEY);
+  const items = stored
+    ? (JSON.parse(stored) as { items: Array<{ id: string }> }).items
+    : [];
   expect(items.some((item) => item.id === "pasta")).toBe(false);
-
-  await continueButton.click();
-  await expect(page.locator("[data-kept-undo-all-message]")).toHaveText(
-    "Skipped Review move log clear. 1 kept copy undone.",
-  );
-  await expect(continueButton).toHaveCount(0);
-  // The stopped copy was replaced with a newer made time, so its skip clears.
-  await expect(page.getByRole("button", { name: "Undo all", exact: true })).toBeVisible();
-  expect(await storedKey(page, SKIPPED_UNDO_ALL_STORAGE_KEY)).toBeNull();
-  await expect(rows).toHaveCount(1);
-  await expect(rows.nth(0)).toContainText("Review move log clear");
-  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toBeNull();
-  expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBe(tampered);
   expect(await storedKey(page, REVIEW_MOVE_LOG_STORAGE_KEY)).not.toContain("move-old");
-  stored = await storedKey(page, STORAGE_KEY);
-  items = stored ? (JSON.parse(stored) as { items: Array<{ id: string }> }).items : [];
-  expect(items.some((item) => item.id === "pasta")).toBe(true);
+  await expect(rows).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Undo all", exact: true })).toBeVisible();
 });
 
 test("Undo all skipped copy stays skipped after a reload", async ({ page }) => {
@@ -729,15 +753,23 @@ test("Undo all skipped copy stays skipped after a reload", async ({ page }) => {
     return raw ? (JSON.parse(raw) as { clearedAt: string }).clearedAt : null;
   }, KEPT_UNDO_KEYS.reviewLog);
 
-  // Fail the copy's storage read once so Undo all stops without changing the copy.
+  // Let the preflight read pass, then fail the batch's own read so Undo all
+  // stops without changing the copy.
   await page.evaluate((reviewKey) => {
-    const holder = window as Window & { __failReviewRead?: boolean };
+    const holder = window as Window & {
+      __reviewReadCount?: number;
+      __failReviewRead?: boolean;
+    };
+    holder.__reviewReadCount = 0;
     holder.__failReviewRead = true;
     const original = Storage.prototype.getItem;
     Storage.prototype.getItem = function (this: Storage, key: string) {
       if (this === window.localStorage && key === reviewKey && holder.__failReviewRead) {
-        holder.__failReviewRead = false;
-        throw new Error("Storage blocked");
+        holder.__reviewReadCount = (holder.__reviewReadCount ?? 0) + 1;
+        if (holder.__reviewReadCount === 2) {
+          holder.__failReviewRead = false;
+          throw new Error("Storage blocked");
+        }
       }
       return original.call(this, key);
     };
@@ -848,17 +880,8 @@ test("Undo all defers Recovery refreshes when a storage event arrives during the
   await expect(rows.nth(0)).toContainText("Review move log clear");
   await expect(rows.nth(1)).toContainText("Card edit");
 
-  // Make the older card-edit copy invalid in storage without a storage event.
-  // The next Recovery refresh removes it; the in-memory copy stays valid, so no timer fires.
-  await page.evaluate((key) => {
-    const stored = window.localStorage.getItem(key);
-    if (!stored) throw new Error("missing stored copy");
-    const parsed = JSON.parse(stored) as Record<string, unknown>;
-    parsed.savedAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-    window.localStorage.setItem(key, JSON.stringify(parsed));
-  }, KEPT_UNDO_KEYS.cardEdit);
-
-  const tampered = await tamperStoredCopy(page, KEPT_UNDO_KEYS.reviewLog);
+  // Both copies stay valid. A synthetic storage event arrives during the
+  // batch, on the second review-key read (the app run after the preflight).
   await page.evaluate(
     ({ cardKey, reviewKey, ghostKey }) => {
       const holder = window as Window & {
@@ -885,16 +908,16 @@ test("Undo all defers Recovery refreshes when a storage event arrives during the
       } as typeof window.dispatchEvent;
       const originalGetItem = Storage.prototype.getItem;
       const originalRemove = Storage.prototype.removeItem;
+      let reviewReadCount = 0;
       Storage.prototype.getItem = function (this: Storage, key: string) {
         const value = originalGetItem.call(this, key);
-        if (
-          this === window.localStorage &&
-          key === reviewKey &&
-          !holder.__daystackSyntheticStorageEvent
-        ) {
-          holder.__daystackSyntheticStorageEvent = true;
-          // Simulate another screen's storage event arriving while Undo all reads the first copy.
-          window.dispatchEvent(new StorageEvent("storage", { key: ghostKey, newValue: null }));
+        if (this === window.localStorage && key === reviewKey) {
+          reviewReadCount += 1;
+          if (reviewReadCount === 2 && !holder.__daystackSyntheticStorageEvent) {
+            holder.__daystackSyntheticStorageEvent = true;
+            // Simulate another screen's storage event arriving while the app Undo all runs.
+            window.dispatchEvent(new StorageEvent("storage", { key: ghostKey, newValue: null }));
+          }
         }
         return value;
       };
@@ -915,7 +938,7 @@ test("Undo all defers Recovery refreshes when a storage event arrives during the
 
   await page.getByRole("button", { name: "Undo all", exact: true }).click();
   await expect(page.locator("[data-kept-undo-all-message]")).toHaveText(
-    "Undid 0 of 2. Stopped at Review move log clear: A newer change replaced this copy. Nothing changed.",
+    "2 kept copies undone.",
   );
   const probe = await page.evaluate(() => {
     const holder = window as Window & {
@@ -932,13 +955,13 @@ test("Undo all defers Recovery refreshes when a storage event arrives during the
   expect(probe.synthetic).toBe(true);
   expect(probe.removedDuringDispatch).toBe(false);
   expect(probe.removedCount).toBeGreaterThanOrEqual(1);
-  expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBe(tampered);
+  expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBeNull();
   expect(await storedKey(page, KEPT_UNDO_KEYS.cardEdit)).toBeNull();
-  await expect(rows).toHaveCount(1);
-  await expect(rows.nth(0)).toContainText("Review move log clear");
+  await expect(rows).toHaveCount(0);
+  await expect(page.locator("[data-kept-undo-batch-live]")).toHaveText("2 kept copies undone.");
 });
 
-test("Undo all never undoes an expired copy and says why", async ({ page }) => {
+test("header Undo all drops an expired copy, writes nothing, and says why", async ({ page }) => {
   const now = Date.now();
   await seedRawStorage(
     page,
@@ -958,9 +981,14 @@ test("Undo all never undoes an expired copy and says why", async ({ page }) => {
   await page.clock.setFixedTime(new Date(Date.now() + 25 * HOUR));
   await page.getByRole("button", { name: "Undo all", exact: true }).click();
   await expect(page.locator("[data-kept-undo-all-message]")).toHaveText(
-    "Undid 0 of 1. Stopped at Card edit: The 24-hour Undo copy has expired. Nothing changed.",
+    "No copies restored. Dropped Card edit: The 24-hour Undo copy has expired. Nothing changed.",
   );
-  await expect(page.getByText("Could not undo all copies")).toBeVisible();
+  await expect(page.getByText("No copies restored", { exact: true })).toBeVisible();
+  const dropped = page.locator("[data-kept-undo-batch-dropped]");
+  await expect(dropped).toBeVisible();
+  await expect(dropped).toContainText("Card edit");
+  await expect(dropped).toContainText("The 24-hour Undo copy has expired. Nothing changed.");
+  await expect(page.getByRole("button", { name: "Continue", exact: true })).toHaveCount(0);
   expect(await storedKey(page, KEPT_UNDO_KEYS.cardEdit)).toBeNull();
   const stored = await storedKey(page, STORAGE_KEY);
   const items = stored
@@ -1407,6 +1435,16 @@ test("Recovery batch Preview Undo all drops a changed copy and restores the read
   await expect(live).toContainText(
     "Dropped Review move log clear: A newer change replaced this copy. Nothing changed.",
   );
+  // One live region announces the batch result; the visual toast stays silent.
+  const announcers = page.getByRole("status").filter({ hasText: "1 kept copy undone." });
+  await expect(announcers).toHaveCount(1);
+  await expect(announcers).toHaveAttribute("data-kept-undo-batch-live", "true");
+  const silentToast = page
+    .locator('[data-toast-announce="false"]')
+    .filter({ hasText: "Kept copies undone" });
+  await expect(silentToast).toBeVisible();
+  await expect(silentToast).not.toHaveAttribute("role", "status");
+  await expect(silentToast.locator("[aria-live]")).toHaveCount(0);
   await expect(page.locator('[data-kept-undo-history-row="deletedItem"]')).toHaveCount(0);
   await expect(page.locator('[data-kept-undo-history-row="reviewLog"]')).toHaveCount(1);
   await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toBeNull();
@@ -1423,6 +1461,130 @@ test("Recovery batch Preview Undo all drops a changed copy and restores the read
   await expect(
     page.getByRole("region", { name: "In the pantry" }).getByRole("heading", { name: "Milk", exact: true }),
   ).toBeVisible();
+});
+
+test("Recovery batch Preview row buttons undo and preview one copy on its own", async ({
+  page,
+}) => {
+  const now = Date.now();
+  await seedRawStorage(page, combinedBatchStorage(now));
+  await page.goto("/settings");
+  await expect(page.locator("[data-kept-undo-history-row]")).toHaveCount(2);
+  const before = await storageSnapshot(page);
+  await page.locator("[data-kept-undo-batch-preview-toggle]").click();
+  const panel = page.locator("[data-kept-undo-batch-preview]");
+  await expect(panel).toBeVisible();
+  const deletedRow = panel.locator('[data-kept-undo-batch-row="deletedItem"]');
+  const reviewRow = panel.locator('[data-kept-undo-batch-row="reviewLog"]');
+  await expect(
+    deletedRow.getByRole("button", { name: "Preview copy in batch: Deleted Pantry item" }),
+  ).toBeVisible();
+  await expect(
+    deletedRow.getByRole("button", { name: "Undo copy in batch: Deleted Pantry item" }),
+  ).toBeVisible();
+  await expect(
+    reviewRow.getByRole("button", { name: "Preview copy in batch: Review move log clear" }),
+  ).toBeVisible();
+  await expect(
+    reviewRow.getByRole("button", { name: "Undo copy in batch: Review move log clear" }),
+  ).toBeVisible();
+
+  await reviewRow
+    .getByRole("button", { name: "Preview copy in batch: Review move log clear" })
+    .click();
+  const rowPreview = reviewRow.locator("[data-kept-undo-batch-row-preview-panel]");
+  await expect(rowPreview).toBeVisible();
+  await expect(rowPreview).toContainText("What will change");
+  await expect(rowPreview).toContainText("Card 1");
+  expect(await storageSnapshot(page)).toBe(before);
+
+  await deletedRow
+    .getByRole("button", { name: "Undo copy in batch: Deleted Pantry item" })
+    .click();
+  await expect(page.getByRole("status").filter({ hasText: "Item restored" })).toBeVisible();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+  expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).not.toBeNull();
+  const rows = page.locator("[data-kept-undo-history-row]");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0)).toContainText("Review move log clear");
+  await expect(panel.locator('[data-kept-undo-batch-row="deletedItem"]')).toHaveCount(0);
+  await expect(panel.locator('[data-kept-undo-batch-row="reviewLog"]')).toHaveCount(1);
+  // The review-log copy is still cleared because only the deleted item was undone.
+  expect(await storedKey(page, REVIEW_MOVE_LOG_STORAGE_KEY)).not.toContain("move-old");
+  await page.goto("/pantry");
+  await expect(
+    page.getByRole("region", { name: "In the pantry" }).getByRole("heading", { name: "Milk", exact: true }),
+  ).toBeVisible();
+});
+
+test("Recovery batch Preview shows a skipped row and undoes that row on its own", async ({
+  page,
+}) => {
+  const now = Date.now();
+  const storage = combinedBatchStorage(now);
+  storage[SKIPPED_UNDO_ALL_STORAGE_KEY] = skippedStorageFor(storage, now);
+  await seedRawStorage(page, storage);
+  await page.goto("/settings");
+  const rows = page.locator("[data-kept-undo-history-row]");
+  await expect(rows).toHaveCount(2);
+  await page.locator("[data-kept-undo-batch-preview-toggle]").click();
+  const panel = page.locator("[data-kept-undo-batch-preview]");
+  await expect(panel).toBeVisible();
+  const reviewRow = panel.locator('[data-kept-undo-batch-row="reviewLog"]');
+  const deletedRow = panel.locator('[data-kept-undo-batch-row="deletedItem"]');
+  await expect(reviewRow.locator("[data-kept-undo-batch-skipped-badge]")).toHaveText("Skipped");
+  await expect(deletedRow.locator("[data-kept-undo-batch-skipped-badge]")).toHaveCount(0);
+  await expect(
+    reviewRow.getByRole("button", { name: "Preview copy in batch: Review move log clear" }),
+  ).toBeVisible();
+
+  await reviewRow
+    .getByRole("button", { name: "Undo copy in batch: Review move log clear" })
+    .click();
+  await expect(page.getByRole("status").filter({ hasText: "Move log restored" })).toBeVisible();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBeNull();
+  expect(await storedKey(page, KEPT_UNDO_KEYS.deletedItem)).not.toBeNull();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0)).toContainText("Deleted Pantry item");
+  expect(await storedKey(page, REVIEW_MOVE_LOG_STORAGE_KEY)).not.toContain("move-old");
+  await expect.poll(() => storedKey(page, SKIPPED_UNDO_ALL_STORAGE_KEY)).toBeNull();
+});
+
+test("Recovery batch Preview removes a row that expires while open and keeps the ready row undoable", async ({
+  page,
+}) => {
+  const now = Date.now();
+  const review = buildKeptUndoScenario("reviewLog", new Date(now + 4000 - DAY + HOUR));
+  const deleted = buildKeptUndoScenario("deletedItem", new Date(now - 2 * HOUR));
+  await seedRawStorage(page, {
+    ...deleted.storage,
+    [KEPT_UNDO_KEYS.reviewLog]: review.storage[review.copyKey]!,
+  });
+  await page.goto("/settings");
+  await expect(page.locator("[data-kept-undo-history-row]")).toHaveCount(2);
+  await page.locator("[data-kept-undo-batch-preview-toggle]").click();
+  const panel = page.locator("[data-kept-undo-batch-preview]");
+  await expect(panel).toBeVisible();
+  await expect(panel.locator("[data-kept-undo-batch-row]")).toHaveCount(2);
+  await page.waitForTimeout(4300);
+
+  await expect(panel.locator('[data-kept-undo-batch-row="reviewLog"]')).toHaveCount(0);
+  await expect(panel.locator('[data-kept-undo-batch-row="deletedItem"]')).toHaveCount(1);
+  await expect(page.locator('[data-kept-undo-history-row="reviewLog"]')).toHaveCount(0);
+  await expect(panel.locator("[data-kept-undo-batch-row]")).toHaveCount(1);
+  await panel
+    .locator('[data-kept-undo-batch-row="deletedItem"]')
+    .getByRole("button", { name: "Undo copy in batch: Deleted Pantry item" })
+    .click();
+  await expect(page.getByRole("status").filter({ hasText: "Item restored" })).toBeVisible();
+  await expect(page.locator("[data-kept-undo-history-row]")).toHaveCount(0);
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBeNull();
+  const persisted = parsePersisted(
+    (await readStored(page, [STORAGE_KEY]))[STORAGE_KEY],
+    new Date(),
+  );
+  expect(persisted?.items.map((item) => item.id)).toContain("milk");
 });
 
 test("Recovery batch Preview drops an expired copy live and restores only the ready copy", async ({
@@ -1484,13 +1646,20 @@ test("a cross-tab skip notice names added and cleared skips and links to Recover
   await expect(rowsB.nth(0)).toContainText("Review move log clear");
 
   await pageB.evaluate((reviewKey) => {
-    const holder = window as Window & { __failReviewRead?: boolean };
+    const holder = window as Window & {
+      __reviewReadCount?: number;
+      __failReviewRead?: boolean;
+    };
+    holder.__reviewReadCount = 0;
     holder.__failReviewRead = true;
     const original = Storage.prototype.getItem;
     Storage.prototype.getItem = function (this: Storage, key: string) {
       if (this === window.localStorage && key === reviewKey && holder.__failReviewRead) {
-        holder.__failReviewRead = false;
-        throw new Error("Storage blocked");
+        holder.__reviewReadCount = (holder.__reviewReadCount ?? 0) + 1;
+        if (holder.__reviewReadCount === 2) {
+          holder.__failReviewRead = false;
+          throw new Error("Storage blocked");
+        }
       }
       return original.call(this, key);
     };
@@ -1570,15 +1739,23 @@ test("a skip made in one tab shows in another tab and clears from that tab", asy
   await expect(rowsB).toHaveCount(2);
   await expect(rows.nth(0)).toContainText("Review move log clear");
 
-  // Fail the review copy read once so Undo all stops without changing the copy.
+  // Let the preflight read pass, then fail the batch's own read so Undo all
+  // stops without changing the copy.
   await page.evaluate((reviewKey) => {
-    const holder = window as Window & { __failReviewRead?: boolean };
+    const holder = window as Window & {
+      __reviewReadCount?: number;
+      __failReviewRead?: boolean;
+    };
+    holder.__reviewReadCount = 0;
     holder.__failReviewRead = true;
     const original = Storage.prototype.getItem;
     Storage.prototype.getItem = function (this: Storage, key: string) {
       if (this === window.localStorage && key === reviewKey && holder.__failReviewRead) {
-        holder.__failReviewRead = false;
-        throw new Error("Storage blocked");
+        holder.__reviewReadCount = (holder.__reviewReadCount ?? 0) + 1;
+        if (holder.__reviewReadCount === 2) {
+          holder.__failReviewRead = false;
+          throw new Error("Storage blocked");
+        }
       }
       return original.call(this, key);
     };

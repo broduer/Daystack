@@ -87,7 +87,9 @@ describe("cross-tab skip notice", () => {
     });
 
     expect(live?.textContent).toBe("Another tab skipped Review move log clear.");
+    expect(document.querySelectorAll('[role="status"]')).toHaveLength(1);
     const notice = container.querySelector("[data-kept-undo-skip-notice]");
+    expect(notice?.getAttribute("role")).toBeNull();
     expect(notice?.textContent).toContain("Another tab skipped Review move log clear.");
     const link = notice?.querySelector("[data-kept-undo-skip-notice-link]");
     expect(link?.textContent).toBe("Open Recovery");
