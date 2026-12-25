@@ -645,6 +645,10 @@ test("Undo all Continue skips a replaced copy and undoes the older usable copy",
     "Skipped Review move log clear. 1 kept copy undone.",
   );
   await expect(continueButton).toHaveCount(0);
+  // The skipped review-log copy still exists, but Undo all does not retry it.
+  await expect(page.getByRole("button", { name: "Undo all", exact: true })).toHaveCount(0);
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0)).toContainText("Review move log clear");
   await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toBeNull();
   expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBe(tampered);
   expect(await storedKey(page, REVIEW_MOVE_LOG_STORAGE_KEY)).not.toContain("move-old");
