@@ -1,10 +1,19 @@
-import { parseFocusLog, FOCUS_LOG_STORAGE_KEY } from "../../lib/focus-log";
+import {
+  parseFocusLog,
+  FOCUS_LOG_STORAGE_KEY,
+  type FocusLogEntry,
+} from "../../lib/focus-log";
 import { parsePantrySection, pantrySectionStorageKey } from "../../lib/pantry-store";
 import {
   parseReminderHistory,
   REMINDER_HISTORY_STORAGE_KEY,
+  type ReminderHistoryEntry,
 } from "../../lib/reminder-history";
-import { parseReviewMoveLog, REVIEW_MOVE_LOG_STORAGE_KEY } from "../../lib/review-log";
+import {
+  parseReviewMoveLog,
+  REVIEW_MOVE_LOG_STORAGE_KEY,
+  type ReviewMoveLogEntry,
+} from "../../lib/review-log";
 import { STORAGE_KEY } from "../../lib/storage";
 import type { Item } from "../../lib/types";
 
@@ -47,12 +56,12 @@ export interface KeptUndoRestoreExpectation {
   restockPurchaseCount?: number;
   /** Shopping row ids that must be absent. */
   absentShoppingRowIds?: readonly string[];
-  /** Exact review move log ids, in any order. */
-  reviewLogIds?: readonly string[];
-  /** Expected number of reminder history rows. */
-  reminderCount?: number;
-  /** Exact focus log ids, in any order. */
-  focusLogIds?: readonly string[];
+  /** Full expected review move log entries: titles, dates and ids. */
+  reviewLog?: readonly ReviewMoveLogEntry[];
+  /** Full expected reminder history rows: titles, dates and outcomes. */
+  reminders?: readonly ReminderHistoryEntry[];
+  /** Full expected focus log entries: titles, minutes and dates. */
+  focusLog?: readonly FocusLogEntry[];
 }
 
 function readItems(raw: KeptUndoRestoreSnapshot): Item[] {
@@ -78,8 +87,59 @@ function listText(values: readonly string[]): string {
   return `[${[...values].sort().join(",")}]`;
 }
 
-function sortedIds(ids: readonly string[]): string[] {
-  return [...ids].sort();
+function sameValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (
+    typeof left !== "object" ||
+    left === null ||
+    typeof right !== "object" ||
+    right === null
+  ) {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((value, index) => sameValue(value, right[index]))
+    );
+  }
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftRecord);
+  const rightKeys = Object.keys(rightRecord);
+  return (
+    leftKeys.length === rightKeys.length &&
+    leftKeys.every(
+      (key) =>
+        Object.prototype.hasOwnProperty.call(rightRecord, key) &&
+        sameValue(leftRecord[key], rightRecord[key]),
+    )
+  );
+}
+
+function entryListMismatch<T extends { id: string }>(
+  label: string,
+  actual: readonly T[],
+  expected: readonly T[],
+): string | null {
+  const actualById = new Map(actual.map((entry) => [entry.id, entry]));
+  if (
+    actual.length !== expected.length ||
+    expected.some((entry) => !actualById.has(entry.id))
+  ) {
+    return `expected ${label} ids ${listText(expected.map((entry) => entry.id))}, got ${listText(
+      actual.map((entry) => entry.id),
+    )}`;
+  }
+  for (const wanted of expected) {
+    const got = actualById.get(wanted.id)!;
+    if (!sameValue(got, wanted)) {
+      return `expected ${label} ${wanted.id} ${JSON.stringify(wanted)}, got ${JSON.stringify(got)}`;
+    }
+  }
+  return null;
 }
 
 function itemMismatch(item: Item, expected: ExpectedRestoredItem): string | null {
@@ -155,25 +215,31 @@ export function keptUndoRestoreMismatch(
     }
   }
 
-  if (expected.reviewLogIds) {
-    const ids = parseReviewMoveLog(raw[REVIEW_MOVE_LOG_STORAGE_KEY]).map((entry) => entry.id);
-    if (listText(ids) !== listText(expected.reviewLogIds)) {
-      return `expected review move ids ${listText(expected.reviewLogIds)}, got ${listText(ids)}`;
-    }
+  if (expected.reviewLog) {
+    const mismatch = entryListMismatch(
+      "review move log",
+      parseReviewMoveLog(raw[REVIEW_MOVE_LOG_STORAGE_KEY]),
+      expected.reviewLog,
+    );
+    if (mismatch) return mismatch;
   }
 
-  if (expected.reminderCount !== undefined) {
-    const count = parseReminderHistory(raw[REMINDER_HISTORY_STORAGE_KEY]).length;
-    if (count !== expected.reminderCount) {
-      return `expected ${expected.reminderCount} reminders, got ${count}`;
-    }
+  if (expected.reminders) {
+    const mismatch = entryListMismatch(
+      "reminder history",
+      parseReminderHistory(raw[REMINDER_HISTORY_STORAGE_KEY]),
+      expected.reminders,
+    );
+    if (mismatch) return mismatch;
   }
 
-  if (expected.focusLogIds) {
-    const ids = parseFocusLog(raw[FOCUS_LOG_STORAGE_KEY]).map((entry) => entry.id);
-    if (sortedIds(ids).join(",") !== sortedIds(expected.focusLogIds).join(",")) {
-      return `expected focus ids ${listText(expected.focusLogIds)}, got ${listText(ids)}`;
-    }
+  if (expected.focusLog) {
+    const mismatch = entryListMismatch(
+      "focus log",
+      parseFocusLog(raw[FOCUS_LOG_STORAGE_KEY]),
+      expected.focusLog,
+    );
+    if (mismatch) return mismatch;
   }
 
   return null;

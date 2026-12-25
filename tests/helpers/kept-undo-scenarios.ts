@@ -3,6 +3,7 @@ import { addDays, toDateInputValue } from "../../lib/dates";
 import {
   FOCUS_LOG_STORAGE_KEY,
   serializeFocusLog,
+  type FocusLogEntry,
 } from "../../lib/focus-log";
 import {
   createFocusClearUndoRecord,
@@ -576,13 +577,14 @@ export function buildKeptUndoScenario(
       };
     }
 
-    case "reviewLog":
+    case "reviewLog": {
+      const moves = [reviewMove(now)];
       return {
         id,
         storage: {
           ...buildKeptUndoBaseStorage(now, []),
           [copyKey]: reviewClearUndoStore.serialize(
-            createReviewClearUndoRecord([reviewMove(now)], savedAt),
+            createReviewClearUndoRecord(moves, savedAt),
           ),
         },
         copyKey,
@@ -590,19 +592,18 @@ export function buildKeptUndoScenario(
         noticeAction: "Undo clear",
         recoveryLabel: "Review move log clear",
         recoveryRestores: "1 cleared move in the Week review move log",
-        restoreExpectation: { reviewLogIds: ["move-1"] },
+        restoreExpectation: { reviewLog: moves },
       };
+    }
 
-    case "reminderHistory":
+    case "reminderHistory": {
+      const reminders = [reminderEntry(1, now), reminderEntry(2, now)];
       return {
         id,
         storage: {
           ...buildKeptUndoBaseStorage(now, []),
           [copyKey]: reminderClearUndoStore.serialize(
-            createReminderClearUndoRecord(
-              [reminderEntry(1, now), reminderEntry(2, now)],
-              savedAt,
-            ),
+            createReminderClearUndoRecord(reminders, savedAt),
           ),
         },
         copyKey,
@@ -610,34 +611,33 @@ export function buildKeptUndoScenario(
         noticeAction: "Undo clear",
         recoveryLabel: "Reminder history clear",
         recoveryRestores: "2 cleared reminders in reminder history",
-        restoreExpectation: { reminderCount: 2 },
+        restoreExpectation: { reminders },
       };
+    }
 
-    case "focusHistory":
+    case "focusHistory": {
+      const sessions: FocusLogEntry[] = [
+        {
+          id: "f-1",
+          itemId: "card-1",
+          itemTitle: "Card 1",
+          minutes: 25,
+          finishedAt: new Date(now.getTime() - 2 * HOUR).toISOString(),
+        },
+        {
+          id: "f-2",
+          itemId: "card-2",
+          itemTitle: "Card 2",
+          minutes: 25,
+          finishedAt: new Date(now.getTime() - HOUR).toISOString(),
+        },
+      ];
       return {
         id,
         storage: {
           ...buildKeptUndoBaseStorage(now, []),
           [copyKey]: focusClearUndoStore.serialize(
-            createFocusClearUndoRecord(
-              [
-                {
-                  id: "f-1",
-                  itemId: "card-1",
-                  itemTitle: "Card 1",
-                  minutes: 25,
-                  finishedAt: new Date(now.getTime() - 2 * HOUR).toISOString(),
-                },
-                {
-                  id: "f-2",
-                  itemId: "card-2",
-                  itemTitle: "Card 2",
-                  minutes: 25,
-                  finishedAt: new Date(now.getTime() - HOUR).toISOString(),
-                },
-              ],
-              savedAt,
-            ),
+            createFocusClearUndoRecord(sessions, savedAt),
           ),
         },
         copyKey,
@@ -645,8 +645,9 @@ export function buildKeptUndoScenario(
         noticeAction: "Undo clear",
         recoveryLabel: "Focus history clear",
         recoveryRestores: "2 cleared focus sessions",
-        restoreExpectation: { focusLogIds: ["f-1", "f-2"] },
+        restoreExpectation: { focusLog: sessions },
       };
+    }
 
     case "restore": {
       const restored = makeScenarioItem(now, {
