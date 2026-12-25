@@ -16,6 +16,11 @@ import {
 } from "../lib/kept-action-undo";
 import { KEPT_UNDO_KEYS } from "../lib/kept-undo-keys";
 import { getBrowserUndoStorage } from "../lib/browser-storage";
+import {
+  SKIPPED_UNDO_ALL_STORAGE_KEY,
+  persistStoredSkippedUndoAllCopies,
+  skippedUndoAllCopyKey,
+} from "../lib/kept-undo-skipped";
 import { buildKeptUndoScenario, makeScenarioItem } from "./helpers/kept-undo-scenarios";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -207,5 +212,237 @@ describe("useKeptUndoRecovery orchestration", () => {
     expect(loadsDuringBatch).toEqual([0, 0]);
     expect(loadEntries).toHaveBeenCalledTimes(1);
     expect(latestRef.current?.undoAllMessage).toBe("Skipped Card edit. 1 kept copy undone.");
+  });
+
+  it("reads a skip added in another tab and names it in the batch", async () => {
+    const now = new Date();
+    const scenario = buildKeptUndoScenario("reviewLog", now);
+    for (const [key, value] of Object.entries(scenario.storage)) {
+      window.localStorage.setItem(key, value);
+    }
+    const app: KeptUndoRecoveryApp = {
+      getKeptUndoCopyToken: () => "copy-token",
+      undoAllKeptCopies: () => ({ undone: 0, total: 0 }),
+    };
+    const latestRef: { current: ReturnType<typeof useKeptUndoRecovery> | null } = {
+      current: null,
+    };
+    function Harness() {
+      latestRef.current = useKeptUndoRecovery({ app, toastContext: null });
+      return null;
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await React.act(async () => {
+      root!.render(React.createElement(Harness));
+    });
+    const entry = latestRef.current?.entries[0];
+    if (!entry) throw new Error("missing review copy");
+    expect(latestRef.current?.eligibleEntries).toHaveLength(1);
+
+    persistStoredSkippedUndoAllCopies(getBrowserUndoStorage(), [
+      {
+        id: entry.id,
+        savedAt: entry.savedAt,
+        fingerprint: entry.fingerprint,
+        label: entry.label,
+      },
+    ]);
+    const raw = window.localStorage.getItem(SKIPPED_UNDO_ALL_STORAGE_KEY);
+    await React.act(async () => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: SKIPPED_UNDO_ALL_STORAGE_KEY,
+          newValue: raw,
+          oldValue: null,
+        }),
+      );
+    });
+
+    expect(latestRef.current?.entries).toHaveLength(1);
+    expect(latestRef.current?.eligibleEntries).toHaveLength(0);
+    expect(latestRef.current?.batchEntries).toHaveLength(0);
+    expect(latestRef.current?.batchSkippedLabels).toEqual(["Review move log clear"]);
+    expect(latestRef.current?.skippedCopyKeys.has(skippedUndoAllCopyKey(entry))).toBe(true);
+    expect(window.localStorage.getItem(SKIPPED_UNDO_ALL_STORAGE_KEY)).toBe(raw);
+  });
+
+  it("reads a skip cleared in another tab and puts the copy back in the batch", async () => {
+    const now = new Date();
+    const scenario = buildKeptUndoScenario("reviewLog", now);
+    for (const [key, value] of Object.entries(scenario.storage)) {
+      window.localStorage.setItem(key, value);
+    }
+    const storage = getBrowserUndoStorage();
+    const entry = loadKeptUndoRecoveryEntries(storage, now).find(
+      (candidate) => candidate.id === "reviewLog",
+    );
+    if (!entry) throw new Error("missing review copy");
+    persistStoredSkippedUndoAllCopies(storage, [
+      {
+        id: entry.id,
+        savedAt: entry.savedAt,
+        fingerprint: entry.fingerprint,
+        label: entry.label,
+      },
+    ]);
+    const app: KeptUndoRecoveryApp = {
+      getKeptUndoCopyToken: () => "copy-token",
+      undoAllKeptCopies: () => ({ undone: 0, total: 0 }),
+    };
+    const latestRef: { current: ReturnType<typeof useKeptUndoRecovery> | null } = {
+      current: null,
+    };
+    function Harness() {
+      latestRef.current = useKeptUndoRecovery({ app, toastContext: null });
+      return null;
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await React.act(async () => {
+      root!.render(React.createElement(Harness));
+    });
+    expect(latestRef.current?.eligibleEntries).toHaveLength(0);
+    expect(latestRef.current?.batchSkippedLabels).toEqual(["Review move log clear"]);
+
+    await React.act(async () => {
+      window.localStorage.removeItem(SKIPPED_UNDO_ALL_STORAGE_KEY);
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: SKIPPED_UNDO_ALL_STORAGE_KEY,
+          newValue: null,
+          oldValue: "skipped",
+        }),
+      );
+    });
+
+    expect(latestRef.current?.entries).toHaveLength(1);
+    expect(latestRef.current?.eligibleEntries).toHaveLength(1);
+    expect(latestRef.current?.batchEntries).toHaveLength(1);
+    expect(latestRef.current?.batchSkippedLabels).toEqual([]);
+    expect(latestRef.current?.skippedCopyKeys.size).toBe(0);
+  });
+
+  it("names a remaining copy that changed before Continue in the preview", async () => {
+    const now = new Date();
+    const deleted = buildKeptUndoScenario("deletedItem", now);
+    const review = buildKeptUndoScenario("reviewLog", new Date(now.getTime() - 30 * 60 * 1000));
+    for (const scenario of [deleted, review]) {
+      for (const [key, value] of Object.entries(scenario.storage)) {
+        window.localStorage.setItem(key, value);
+      }
+    }
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing storage");
+    const before = makeScenarioItem(now, {
+      id: "b",
+      title: "Card B",
+      nextAction: "Old next step.",
+    });
+    const after = { ...before, nextAction: "New next step." };
+    cardEditUndoStore.persist(
+      storage,
+      createCardEditUndoRecord(
+        { itemId: "b", previous: before, after, historyEntryIds: [] },
+        "Card B",
+        new Date(now.getTime() - 2 * 60 * 60 * 1000),
+      ),
+    );
+    const deletedEntry = loadKeptUndoRecoveryEntries(storage, now).find(
+      (entry) => entry.id === "deletedItem",
+    );
+    if (!deletedEntry) throw new Error("missing deleted copy");
+    let cardEditToken = "old-card-token";
+    const commandsSeen: string[][] = [];
+    const app: KeptUndoRecoveryApp = {
+      getKeptUndoCopyToken: (id) =>
+        id === "cardEdit" ? cardEditToken : `${id}-token`,
+      undoAllKeptCopies: vi.fn(
+        (commands: readonly KeptUndoAllCommand[]): KeptUndoAllResult => {
+        commandsSeen.push(commands.map((command) => command.id));
+        if (commandsSeen.length === 1) {
+          return {
+            undone: 0,
+            total: commands.length,
+            stopped: {
+              id: deletedEntry.id,
+              savedAt: deletedEntry.savedAt,
+              outcome: { undone: false, reason: "replaced" },
+            },
+          };
+        }
+        return { undone: commands.length, total: commands.length };
+      },
+      ),
+    };
+    const latestRef: { current: ReturnType<typeof useKeptUndoRecovery> | null } = {
+      current: null,
+    };
+    function Harness() {
+      const recovery = useKeptUndoRecovery({ app, toastContext: null });
+      latestRef.current = recovery;
+      return React.createElement(
+        "div",
+        null,
+        React.createElement(
+          "button",
+          { type: "button", onClick: recovery.handleUndoAll },
+          "Run undo all",
+        ),
+        React.createElement(
+          "button",
+          { type: "button", onClick: recovery.handleContinue },
+          "Run continue",
+        ),
+      );
+    }
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await React.act(async () => {
+      root!.render(React.createElement(Harness));
+    });
+    expect(latestRef.current?.entries.map((entry) => entry.id)).toEqual([
+      "deletedItem",
+      "reviewLog",
+      "cardEdit",
+    ]);
+    const buttons = Array.from(container.querySelectorAll("button"));
+    const undoAllButton = buttons.find((button) => button.textContent === "Run undo all");
+    const continueButton = buttons.find((button) => button.textContent === "Run continue");
+    if (!undoAllButton || !continueButton) throw new Error("missing hook buttons");
+
+    await React.act(async () => {
+      undoAllButton.click();
+    });
+    expect(latestRef.current?.canContinue).toBe(true);
+    expect(latestRef.current?.batchEntries.map((entry) => entry.id)).toEqual([
+      "reviewLog",
+      "cardEdit",
+    ]);
+    expect(latestRef.current?.batchSkippedLabels).toEqual(["Deleted Pantry item"]);
+
+    await React.act(async () => {
+      cardEditToken = "new-card-token";
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: KEPT_UNDO_KEYS.deletedItem, newValue: null }),
+      );
+    });
+    expect(latestRef.current?.canContinue).toBe(true);
+    expect(latestRef.current?.batchEntries.map((entry) => entry.id)).toEqual(["reviewLog"]);
+    expect(latestRef.current?.batchSkippedLabels).toEqual([
+      "Deleted Pantry item",
+      "Card edit",
+    ]);
+
+    await React.act(async () => {
+      continueButton.click();
+    });
+    expect(commandsSeen[1]).toEqual(["reviewLog"]);
+    expect(latestRef.current?.undoAllMessage).toBe(
+      "Skipped Deleted Pantry item. 1 kept copy undone.",
+    );
   });
 });

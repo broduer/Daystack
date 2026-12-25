@@ -4,7 +4,10 @@ import type { BackupPreviewLocal } from "../lib/backup-preview";
 import { FOCUS_LOG_STORAGE_KEY, parseFocusLog } from "../lib/focus-log";
 import { loadKeptUndoRecoveryEntries } from "../lib/kept-undo-catalog";
 import { KEPT_UNDO_KEYS } from "../lib/kept-undo-keys";
-import { buildKeptUndoPreview } from "../lib/kept-undo-preview";
+import {
+  buildKeptUndoBatchPreview,
+  buildKeptUndoPreview,
+} from "../lib/kept-undo-preview";
 import {
   loadPantrySections,
   parsePantrySection,
@@ -23,7 +26,10 @@ import {
   type KeptUndoScenario,
 } from "./helpers/kept-undo-scenarios";
 
-function localFromScenario(scenario: KeptUndoScenario, now: Date): BackupPreviewLocal {
+function localFromScenario(
+  scenario: Pick<KeptUndoScenario, "storage">,
+  now: Date,
+): BackupPreviewLocal {
   const read = (key: string): string | null => scenario.storage[key] ?? null;
   const persisted = parsePersisted(read(STORAGE_KEY), now);
   if (!persisted) throw new Error("scenario did not parse");
@@ -255,5 +261,132 @@ describe("kept Undo read-only preview", () => {
       ),
     ).toBeDefined();
     expect(parseFocusLog(scenario.storage[FOCUS_LOG_STORAGE_KEY])).toEqual([]);
+  });
+});
+
+function combinedBatchFixture(now: Date) {
+  const deleted = buildKeptUndoScenario("deletedItem", now);
+  const review = buildKeptUndoScenario("reviewLog", now);
+  const storage: Record<string, string> = {
+    ...deleted.storage,
+    [KEPT_UNDO_KEYS.reviewLog]: review.storage[review.copyKey]!,
+  };
+  const entries = loadKeptUndoRecoveryEntries(
+    {
+      getItem: (key) => storage[key] ?? null,
+      removeItem: () => undefined,
+    },
+    now,
+  );
+  return { storage, entries };
+}
+
+describe("kept Undo batch read-only preview", () => {
+  it("combines every copy in a full batch without changing data", () => {
+    const now = new Date();
+    const { storage, entries } = combinedBatchFixture(now);
+    const storageBefore = JSON.stringify(storage);
+    const read = readOnlyStorage(storage);
+    const result = buildKeptUndoBatchPreview({
+      entries: entries.map((entry) => ({
+        id: entry.id,
+        savedAt: entry.savedAt,
+        fingerprint: entry.fingerprint,
+        label: entry.label,
+      })),
+      local: localFromScenario({ storage }, now),
+      readRaw: read.getItem,
+      now,
+    });
+    expect(result.restoredCount).toBe(2);
+    expect(result.stopped).toBeUndefined();
+    expect(result.skipped).toEqual([]);
+    expect(result.preview.totals.total).toBe(2);
+    expect(result.preview.changedSections).toBe(2);
+    const cards = result.preview.sections.find((section) => section.id === "cards");
+    expect(cards?.groups.find((group) => group.kind === "added")?.items).toEqual([
+      { id: "milk", label: "Milk", detail: "Food · open" },
+    ]);
+    const log = result.preview.sections.find((section) => section.id === "reviewMoveLog");
+    expect(log?.groups.find((group) => group.kind === "added")?.items[0]).toMatchObject({
+      id: "move-1",
+      label: "Card 1",
+      detail: "2026-12-20 → 2026-12-23",
+    });
+    expect(JSON.stringify(storage)).toBe(storageBefore);
+  });
+
+  it("names skipped copies and leaves them out of the combined preview", () => {
+    const now = new Date();
+    const { storage, entries } = combinedBatchFixture(now);
+    const read = readOnlyStorage(storage);
+    const eligible = entries.filter((entry) => entry.id !== "reviewLog");
+    const result = buildKeptUndoBatchPreview({
+      entries: eligible.map((entry) => ({
+        id: entry.id,
+        savedAt: entry.savedAt,
+        fingerprint: entry.fingerprint,
+        label: entry.label,
+      })),
+      skipped: ["Review move log clear"],
+      local: localFromScenario({ storage }, now),
+      readRaw: read.getItem,
+      now,
+    });
+    expect(result.restoredCount).toBe(1);
+    expect(result.skipped).toEqual(["Review move log clear"]);
+    expect(result.preview.totals.total).toBe(1);
+    const cards = result.preview.sections.find((section) => section.id === "cards");
+    expect(cards?.groups.find((group) => group.kind === "added")?.items[0]).toMatchObject({
+      id: "milk",
+      label: "Milk",
+    });
+    const log = result.preview.sections.find((section) => section.id === "reviewMoveLog");
+    expect(log?.total ?? 0).toBe(0);
+  });
+
+  it("returns an empty preview for an empty batch and keeps the skipped names", () => {
+    const now = new Date();
+    const { storage } = combinedBatchFixture(now);
+    const read = readOnlyStorage(storage);
+    const result = buildKeptUndoBatchPreview({
+      entries: [],
+      skipped: ["Review move log clear", "Review move log clear"],
+      local: localFromScenario({ storage }, now),
+      readRaw: read.getItem,
+      now,
+    });
+    expect(result.restoredCount).toBe(0);
+    expect(result.stopped).toBeUndefined();
+    expect(result.skipped).toEqual(["Review move log clear"]);
+    expect(result.preview.totals.total).toBe(0);
+    expect(result.preview.changedSections).toBe(0);
+  });
+
+  it("stops at the first copy that cannot restore and previews only earlier copies", () => {
+    const now = new Date();
+    const { storage, entries } = combinedBatchFixture(now);
+    const read = readOnlyStorage(storage);
+    const result = buildKeptUndoBatchPreview({
+      entries: entries.map((entry) => ({
+        id: entry.id,
+        savedAt: entry.savedAt,
+        fingerprint: entry.fingerprint,
+        label: entry.label,
+      })),
+      local: localFromScenario({ storage }, now),
+      readRaw: (key) => (key === KEPT_UNDO_KEYS.reviewLog ? null : read.getItem(key)),
+      now,
+    });
+    expect(result.restoredCount).toBe(1);
+    expect(result.stopped).toEqual({
+      id: "reviewLog",
+      label: "Review move log clear",
+      reason: "missing",
+    });
+    expect(result.preview.totals.total).toBe(1);
+    expect(result.preview.sections.find((section) => section.id === "reviewMoveLog")?.total ?? 0).toBe(
+      0,
+    );
   });
 });
