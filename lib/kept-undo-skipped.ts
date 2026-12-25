@@ -127,6 +127,40 @@ export function reconcileSkippedUndoAllCopies(
   return result;
 }
 
+function formatSkippedNames(labels: readonly string[]): string {
+  const unique = labels.filter((label, index) => labels.indexOf(label) === index);
+  if (unique.length === 0) return "";
+  if (unique.length === 1) return unique[0]!;
+  return `${unique.slice(0, -1).join(", ")} and ${unique[unique.length - 1]!}`;
+}
+
+/**
+ * Plain words for a skip change made in another tab, or null when nothing
+ * changed. Labels come from the exact skipped copies before and after.
+ */
+export function describeSkippedUndoAllChange(
+  previous: readonly SkippedUndoAllCopy[],
+  next: readonly SkippedUndoAllCopy[],
+): string | null {
+  const previousKeys = new Set(previous.map(skippedUndoAllCopyKey));
+  const nextKeys = new Set(next.map(skippedUndoAllCopyKey));
+  const added = formatSkippedNames(
+    next.filter((copy) => !previousKeys.has(skippedUndoAllCopyKey(copy))).map((copy) => copy.label),
+  );
+  const cleared = formatSkippedNames(
+    previous
+      .filter((copy) => !nextKeys.has(skippedUndoAllCopyKey(copy)))
+      .map((copy) => copy.label),
+  );
+  if (added && cleared) {
+    if (added === cleared) return `Another tab changed the skip for ${added}.`;
+    return `Another tab changed skips. Skipped ${added}. Cleared ${cleared}.`;
+  }
+  if (added) return `Another tab skipped ${added}.`;
+  if (cleared) return `Another tab cleared the skip for ${cleared}.`;
+  return null;
+}
+
 /** Adds one skipped copy, replacing any earlier skip for the same exact copy. */
 export function addSkippedUndoAllCopy(
   skipped: readonly SkippedUndoAllCopy[],

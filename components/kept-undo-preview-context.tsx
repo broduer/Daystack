@@ -4,7 +4,8 @@ import * as React from "react";
 import type { KeptUndoPreviewTarget } from "@/lib/kept-undo-preview";
 
 export interface KeptUndoPreviewDialogApi {
-  openPreview: (target: KeptUndoPreviewTarget) => void;
+  /** Opens the shared preview; trigger gets focus again when the dialog closes. */
+  openPreview: (target: KeptUndoPreviewTarget, trigger?: HTMLElement | null) => void;
 }
 
 const KeptUndoPreviewContext = React.createContext<KeptUndoPreviewDialogApi | null>(null);

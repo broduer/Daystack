@@ -8,12 +8,11 @@ import {
   KeptUndoPreviewDialogContextProvider,
   type KeptUndoPreviewDialogApi,
 } from "@/components/kept-undo-preview-context";
-import { getBrowserUndoStorage } from "@/lib/browser-storage";
 import { keptUndoFailureDescription } from "@/lib/kept-undo";
 import { KEPT_UNDO_KEYS } from "@/lib/kept-undo-keys";
 import {
   buildKeptUndoPreview,
-  readKeptUndoPreviewLocal,
+  keptUndoPreviewRuntime,
   type KeptUndoPreviewResult,
   type KeptUndoPreviewTarget,
 } from "@/lib/kept-undo-preview";
@@ -77,17 +76,11 @@ export function KeptUndoPreviewPanel({
   if (!app) {
     result = { ok: false, reason: "unavailable" };
   } else {
-    const storage = getBrowserUndoStorage();
-    const readRaw = (key: string): string | null => {
-      if (!storage) throw new Error("Undo storage is unavailable.");
-      return storage.getItem(key);
-    };
     result = buildKeptUndoPreview({
       id: target.id,
       savedAt: target.savedAt,
       fingerprint: target.fingerprint,
-      local: readKeptUndoPreviewLocal(app),
-      readRaw,
+      ...keptUndoPreviewRuntime(app),
     });
   }
   if (result.ok) {
@@ -114,10 +107,39 @@ export function KeptUndoPreviewPanel({
  */
 export function KeptUndoPreviewProvider({ children }: { children: React.ReactNode }) {
   const [target, setTarget] = React.useState<KeptUndoPreviewTarget | null>(null);
-  const openPreview = React.useCallback((next: KeptUndoPreviewTarget) => {
-    setTarget(next);
-  }, []);
+  const triggerRef = React.useRef<HTMLElement | null>(null);
+  const openPreview = React.useCallback(
+    (next: KeptUndoPreviewTarget, trigger?: HTMLElement | null) => {
+      const active = trigger ?? (
+        typeof document !== "undefined" &&
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement !== document.body
+          ? document.activeElement
+          : null
+      );
+      triggerRef.current = active;
+      setTarget(next);
+    },
+    [],
+  );
   const closePreview = React.useCallback(() => setTarget(null), []);
+
+  // Return focus to the button that opened the dialog after the dialog leaves
+  // the page, so its modal focus trap cannot take focus back.
+  React.useEffect(() => {
+    if (target !== null || !triggerRef.current) return;
+    const trigger = triggerRef.current;
+    triggerRef.current = null;
+    if (trigger.isConnected) {
+      trigger.focus();
+      return;
+    }
+    // A toast can auto-dismiss while its preview stays open. Fall back to the
+    // page main region so keyboard focus stays inside the page.
+    const main = document.getElementById("main-content");
+    if (main instanceof HTMLElement) main.focus();
+  }, [target]);
+
   const value = React.useMemo<KeptUndoPreviewDialogApi>(
     () => ({ openPreview }),
     [openPreview],

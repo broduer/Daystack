@@ -85,8 +85,8 @@ function ToastCard({ entry, onDismiss }: { entry: ToastRecord; onDismiss: () => 
               <button
                 key={`${action.label}-${index}`}
                 type="button"
-                onClick={() => {
-                  action.onClick();
+                onClick={(event) => {
+                  action.onClick(event.currentTarget);
                   onDismiss();
                 }}
                 className="inline-flex min-h-11 items-center rounded-full border border-line bg-canvas/60 px-3 text-xs font-bold text-accent transition hover:border-accent/40 hover:bg-accent/10"
@@ -103,7 +103,7 @@ function ToastCard({ entry, onDismiss }: { entry: ToastRecord; onDismiss: () => 
             <button
               type="button"
               data-kept-undo-toast-preview
-              onClick={() => entry.preview?.onClick()}
+              onClick={(event) => entry.preview?.onClick(event.currentTarget)}
               className="inline-flex min-h-11 items-center justify-center rounded-full px-3 text-xs font-bold text-muted transition hover:bg-white/[0.06] hover:text-ink"
             >
               {entry.preview.label}
@@ -112,8 +112,8 @@ function ToastCard({ entry, onDismiss }: { entry: ToastRecord; onDismiss: () => 
           {entry.action ? (
             <button
               type="button"
-              onClick={() => {
-                entry.action?.onClick();
+              onClick={(event) => {
+                entry.action?.onClick(event.currentTarget);
                 onDismiss();
               }}
               className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full px-3 text-xs font-bold text-accent transition hover:bg-accent/10"

@@ -8,7 +8,11 @@ import { getBrowserUndoStorage } from "./browser-storage";
 import type { KeptActionRecord } from "./kept-action-undo";
 import { keptUndoSlot } from "./kept-action-slots";
 import { keptUndoContentFingerprint } from "./kept-undo-fingerprint";
-import { isKeptUndoActive, type KeptUndoFailureReason } from "./kept-undo";
+import {
+  isKeptUndoActive,
+  keptUndoFailureDescription,
+  type KeptUndoFailureReason,
+} from "./kept-undo";
 import { KEPT_UNDO_KEYS, type KeptUndoKeyName } from "./kept-undo-keys";
 import { undoShoppingTrip, type PantryDataState } from "./pantry-actions";
 import { parseRestoreUndo, RESTORE_UNDO_STORAGE_KEY } from "./restore-undo";
@@ -182,6 +186,21 @@ export function readKeptUndoPreviewLocal(app: KeptUndoPreviewAppData): BackupPre
   };
 }
 
+/** Live local snapshot and raw reader used by every kept preview builder. */
+export function keptUndoPreviewRuntime(app: KeptUndoPreviewAppData): {
+  local: BackupPreviewLocal;
+  readRaw: (key: string) => string | null;
+} {
+  const storage = getBrowserUndoStorage();
+  return {
+    local: readKeptUndoPreviewLocal(app),
+    readRaw: (key: string): string | null => {
+      if (!storage) throw new Error("Undo storage is unavailable.");
+      return storage.getItem(key);
+    },
+  };
+}
+
 /** Applies one kept copy to cloned data and returns the next state. */
 function applyKeptUndoCopy(input: KeptUndoPreviewInput): KeptUndoApplyResult {
   const now = input.now ?? new Date();
@@ -298,6 +317,86 @@ export function buildKeptUndoPreview(input: KeptUndoPreviewInput): KeptUndoPrevi
   const result = applyKeptUndoCopy(input);
   if (!result.ok) return result;
   return { ok: true, preview: buildLocalStatePreview(input.local, result.next) };
+}
+
+export interface KeptUndoBatchPreflightEntry extends KeptUndoBatchPreviewEntry {
+  /** Slot wording for a copy that cannot restore because local data changed. */
+  failureChanged?: string;
+}
+
+export interface KeptUndoBatchPreflightDropped {
+  id: KeptUndoRecoveryKind;
+  savedAt: string;
+  label: string;
+  reason: KeptUndoFailureReason;
+  /** Plain reason shown to the user, including the slot wording when data changed. */
+  description: string;
+}
+
+export interface KeptUndoBatchPreflightInput {
+  /** Copies to check, newest first. Skipped copies stay out of this list. */
+  entries: readonly KeptUndoBatchPreflightEntry[];
+  local: BackupPreviewLocal;
+  readRaw: (key: string) => string | null;
+  now?: Date;
+}
+
+export interface KeptUndoBatchPreflightResult {
+  /** Copies that can restore now, in the order they will run. */
+  ready: KeptUndoBatchPreflightEntry[];
+  /** Every copy that cannot restore, with its own plain reason. */
+  dropped: KeptUndoBatchPreflightDropped[];
+  /** Diff of the ready copies applied newest first on cloned data. */
+  preview: BackupRestorePreview;
+  restoredCount: number;
+}
+
+/**
+ * Checks every copy in a batch against live storage and local data just before
+ * a write. Copies that cannot restore are dropped with their own plain reason;
+ * later copies still run on the state the ready copies produce. Nothing is
+ * written and storage is not changed.
+ */
+export function preflightKeptUndoBatch(
+  input: KeptUndoBatchPreflightInput,
+): KeptUndoBatchPreflightResult {
+  const now = input.now ?? new Date();
+  let current = input.local;
+  const ready: KeptUndoBatchPreflightEntry[] = [];
+  const dropped: KeptUndoBatchPreflightDropped[] = [];
+
+  for (const entry of input.entries) {
+    const result = applyKeptUndoCopy({
+      id: entry.id,
+      savedAt: entry.savedAt,
+      fingerprint: entry.fingerprint,
+      local: current,
+      readRaw: input.readRaw,
+      now,
+    });
+    if (!result.ok) {
+      const label = entry.label ?? entry.id;
+      dropped.push({
+        id: entry.id,
+        savedAt: entry.savedAt,
+        label,
+        reason: result.reason,
+        description: keptUndoFailureDescription(result.reason, {
+          failureChanged: entry.failureChanged ?? "This kept copy could not restore.",
+        }),
+      });
+      continue;
+    }
+    current = result.next;
+    ready.push(entry);
+  }
+
+  return {
+    ready,
+    dropped,
+    preview: buildLocalStatePreview(input.local, current),
+    restoredCount: ready.length,
+  };
 }
 
 /**

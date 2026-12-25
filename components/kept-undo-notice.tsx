@@ -14,7 +14,7 @@ export function KeptUndoNotice({
 }: {
   message: React.ReactNode;
   onUndo: () => void;
-  onPreview?: () => void;
+  onPreview?: (trigger?: HTMLElement | null) => void;
   actionLabel?: string;
   previewLabel?: string;
   timeLeft?: string;
@@ -41,7 +41,7 @@ export function KeptUndoNotice({
             type="button"
             variant="secondary"
             size="sm"
-            onClick={() => onPreview()}
+            onClick={(event) => onPreview(event.currentTarget)}
             aria-label={previewLabel}
             data-kept-undo-notice-preview
             className="h-11 px-3 text-xs"

@@ -64,7 +64,9 @@ export function KeptUndoNotices() {
               type="button"
               variant="secondary"
               size="sm"
-              onClick={() => previewDialog.openPreview(keptUndoPreviewTarget(newest))}
+              onClick={(event) =>
+                previewDialog.openPreview(keptUndoPreviewTarget(newest), event.currentTarget)
+              }
               aria-label={`Preview newest copy: ${newest.copy.command}`}
               data-kept-newest-preview
               className="h-11 shrink-0 px-3 text-xs"
@@ -91,7 +93,7 @@ export function KeptUndoNotices() {
           onUndo={() => handleCopyUndo(copy)}
           onPreview={
             previewDialog
-              ? () => previewDialog.openPreview(keptUndoPreviewTarget(copy))
+              ? (trigger) => previewDialog.openPreview(keptUndoPreviewTarget(copy), trigger)
               : undefined
           }
           previewLabel={`Preview kept Undo: ${copy.copy.command}`}

@@ -44,6 +44,12 @@ export interface UndoAllCandidate {
   token: string | null;
 }
 
+/** One copy dropped by the pre-write check, with a plain reason. */
+export interface PreviewDroppedCopy {
+  label: string;
+  description: string;
+}
+
 interface PendingUndoAll {
   stopped: SkippedUndoAllCopy;
   remaining: UndoAllCandidate[];
@@ -89,6 +95,22 @@ function undoAllStoppedMessage(
   const skipped = formatSkippedCopyLabels(skippedLabels);
   const skippedPart = skipped ? ` Skipped ${skipped}.` : "";
   return `Undid ${undone} of ${total}.${skippedPart} Stopped at ${label}: ${description}`;
+}
+
+function formatPreviewDropped(dropped: readonly PreviewDroppedCopy[]): string {
+  return dropped
+    .map((copy) => `Dropped ${copy.label}: ${copy.description}`)
+    .join(" ");
+}
+
+function withDroppedMessage(message: string, dropped: readonly PreviewDroppedCopy[]): string {
+  const droppedText = formatPreviewDropped(dropped);
+  return droppedText ? `${message} ${droppedText}` : message;
+}
+
+function noCopiesRestoredMessage(dropped: readonly PreviewDroppedCopy[]): string {
+  const droppedText = formatPreviewDropped(dropped);
+  return droppedText ? `No copies restored. ${droppedText}` : "No more copies to undo.";
 }
 
 /**
@@ -273,6 +295,7 @@ export function useKeptUndoRecovery({
       result: KeptUndoAllResult,
       candidates: UndoAllCandidate[],
       skipped: SkippedUndoAllCopy[],
+      dropped: readonly PreviewDroppedCopy[] = [],
     ) => {
       const skippedLabels = skipped.map((copy) => copy.label);
       if (result.stopped) {
@@ -306,18 +329,23 @@ export function useKeptUndoRecovery({
               }
             : null,
         );
-        setUndoAllMessage(
+        const message = withDroppedMessage(
           undoAllStoppedMessage(result.undone, result.total, label, description, skippedLabels),
+          dropped,
         );
+        setUndoAllMessage(message);
         toastContext?.toast({
           title: "Could not undo all copies",
-          description: `${label}: ${description}`,
+          description: withDroppedMessage(`${label}: ${description}`, dropped),
           tone: "danger",
         });
         return;
       }
       setPendingUndoAll(null);
-      const message = undoAllFinishedMessage(result.undone, skippedLabels);
+      const message = withDroppedMessage(
+        undoAllFinishedMessage(result.undone, skippedLabels),
+        dropped,
+      );
       setUndoAllMessage(message);
       if (result.undone > 0) {
         toastContext?.toast({
@@ -325,9 +353,9 @@ export function useKeptUndoRecovery({
           description: message,
           tone: "success",
         });
-      } else if (skippedLabels.length > 0) {
+      } else if (skippedLabels.length > 0 || dropped.length > 0) {
         toastContext?.toast({
-          title: "No more copies to undo",
+          title: skippedLabels.length === 0 ? "No copies restored" : "No more copies to undo",
           description: message,
           tone: "default",
         });
@@ -402,6 +430,74 @@ export function useKeptUndoRecovery({
     applyUndoAllResult,
   ]);
 
+  const handlePreviewUndoAll = React.useCallback(
+    (readyEntries: readonly KeptUndoRecoveryEntry[], dropped: readonly PreviewDroppedCopy[]) => {
+      if (!app) return;
+      if (readyEntries.length === 0) {
+        const message = noCopiesRestoredMessage(dropped);
+        setUndoAllMessage(message);
+        toastContext?.toast({
+          title: "No copies restored",
+          description: message,
+          tone: "default",
+        });
+        refresh();
+        return;
+      }
+      const candidates = readyEntries.map((entry) => ({ entry, token: tokenFor(entry.id) }));
+      const batch = runUndoAllCandidates(candidates, skippedCopies);
+      if (!batch) return;
+      applyUndoAllResult(batch.result, batch.candidates, skippedCopies, dropped);
+    },
+    [
+      app,
+      toastContext,
+      skippedCopies,
+      tokenFor,
+      refresh,
+      runUndoAllCandidates,
+      applyUndoAllResult,
+    ],
+  );
+
+  const handlePreviewContinue = React.useCallback(
+    (readyEntries: readonly KeptUndoRecoveryEntry[], dropped: readonly PreviewDroppedCopy[]) => {
+      if (!app || !pendingUndoAll) return;
+      if (readyEntries.length === 0) {
+        setPendingUndoAll(null);
+        const message = noCopiesRestoredMessage(dropped);
+        setUndoAllMessage(message);
+        toastContext?.toast({
+          title: "No copies restored",
+          description: message,
+          tone: "default",
+        });
+        refresh();
+        return;
+      }
+      const skippedForBatch = addSkippedUndoAllCopy(
+        pendingUndoAll.skipped,
+        pendingUndoAll.stopped,
+      );
+      updateSkipped(addSkippedUndoAllCopy(skippedCopies, pendingUndoAll.stopped));
+      const candidates = readyEntries.map((entry) => ({ entry, token: tokenFor(entry.id) }));
+      const batch = runUndoAllCandidates(candidates, skippedForBatch);
+      if (!batch) return;
+      applyUndoAllResult(batch.result, batch.candidates, skippedForBatch, dropped);
+    },
+    [
+      app,
+      toastContext,
+      pendingUndoAll,
+      skippedCopies,
+      updateSkipped,
+      tokenFor,
+      refresh,
+      runUndoAllCandidates,
+      applyUndoAllResult,
+    ],
+  );
+
   return {
     entries,
     nowMs,
@@ -415,5 +511,7 @@ export function useKeptUndoRecovery({
     handleUndoDone,
     handleUndoAll,
     handleContinue,
+    handlePreviewUndoAll,
+    handlePreviewContinue,
   };
 }

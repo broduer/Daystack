@@ -2,7 +2,8 @@ export type ToastTone = "default" | "success" | "danger";
 
 export interface ToastAction {
   label: string;
-  onClick: () => void;
+  /** Receives the button that started the action, so a dialog can return focus to it. */
+  onClick: (trigger?: HTMLElement | null) => void;
 }
 
 export interface ToastOptions {

@@ -71,7 +71,7 @@ export function useKeptActionToast() {
       const previewTarget = target;
       return {
         label,
-        onClick: () => previewDialog.openPreview(previewTarget),
+        onClick: (trigger) => previewDialog.openPreview(previewTarget, trigger),
       };
     },
     [previewDialog],

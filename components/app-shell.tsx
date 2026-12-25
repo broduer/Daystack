@@ -20,6 +20,7 @@ import {
 import { BackupControls } from "@/components/backup-controls";
 import { CardDeepLinkOpener } from "@/components/card-deep-link";
 import { KeptUndoNotices } from "@/components/kept-undo-notices";
+import { KeptUndoSkipNotice } from "@/components/kept-undo-skip-notice";
 import { DueReminderRunner } from "@/components/due-reminder-runner";
 import { Logo, LogoMark } from "@/components/logo";
 import { Button } from "@/components/ui/button";
@@ -286,8 +287,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
 
-      <main id="main-content" className="min-h-dvh pb-safe-nav lg:pl-[17.5rem] xl:pl-[18.5rem]">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="min-h-dvh pb-safe-nav focus:outline-none lg:pl-[17.5rem] xl:pl-[18.5rem]"
+      >
         <div className="mx-auto w-full max-w-[74rem] px-4 pt-6 sm:px-6 lg:px-10 lg:pt-11">
+          {hydrated ? <KeptUndoSkipNotice announce={!settingsActive} /> : null}
           {hydrated ? <KeptUndoNotices /> : null}
           {hydrated ? (
             children
