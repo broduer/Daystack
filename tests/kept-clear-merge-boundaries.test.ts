@@ -26,6 +26,7 @@ interface ClearLogHarness<T extends { id: string }> {
   makeCleared(count: number): T[];
   makeNewer(count: number): T[];
   edit(entry: T): T;
+  editOlder(entry: T): T;
   runApply(
     liveInput: T[],
     cleared: T[],
@@ -59,6 +60,11 @@ const reviewHarness: ClearLogHarness<ReviewMoveLogEntry> = {
     ...entry,
     movedAt: new Date(NOW + 5 * MINUTE).toISOString(),
     itemTitle: "Edited move",
+  }),
+  editOlder: (entry) => ({
+    ...entry,
+    movedAt: new Date(NOW - 15 * MINUTE).toISOString(),
+    itemTitle: "Older edited move",
   }),
   runApply: (liveInput, cleared) => {
     const slot = keptUndoSlot("reviewLog");
@@ -115,6 +121,12 @@ const reminderHarness: ClearLogHarness<ReminderHistoryEntry> = {
     outcome: "done",
     itemTitle: "Edited reminder",
   }),
+  editOlder: (entry) => ({
+    ...entry,
+    occurredAt: new Date(NOW - 15 * MINUTE).toISOString(),
+    outcome: "done",
+    itemTitle: "Older edited reminder",
+  }),
   runApply: (liveInput, cleared) => {
     const slot = keptUndoSlot("reminderHistory");
     if (slot.kind !== "clear") throw new Error("reminderHistory must be a clear slot");
@@ -162,6 +174,12 @@ const focusHarness: ClearLogHarness<FocusLogEntry> = {
     finishedAt: new Date(NOW + 5 * MINUTE).toISOString(),
     minutes: entry.minutes + 10,
     itemTitle: "Edited session",
+  }),
+  editOlder: (entry) => ({
+    ...entry,
+    finishedAt: new Date(NOW - 15 * MINUTE).toISOString(),
+    minutes: entry.minutes + 10,
+    itemTitle: "Older edited session",
   }),
   runApply: (liveInput, cleared) => {
     const slot = keptUndoSlot("focusHistory");
@@ -239,6 +257,18 @@ describe.each(HARNESSES.map((harness) => [harness.label, harness] as const))(
     it("refuses changed when a same-id live entry has edited content", () => {
       const cleared = harness.makeCleared(2);
       const edited = harness.edit(cleared[0]);
+      const live = [edited];
+      const result = harness.runApply(live, cleared);
+
+      expect(result.applied).toBe(false);
+      expect(result.setCalls).toBe(0);
+      expect(result.live).toBe(live);
+      expect(result.live).toEqual([edited]);
+    });
+
+    it("refuses changed when a same-id live entry has older edited content", () => {
+      const cleared = harness.makeCleared(2);
+      const edited = harness.editOlder(cleared[0]);
       const live = [edited];
       const result = harness.runApply(live, cleared);
 

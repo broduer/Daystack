@@ -901,6 +901,21 @@ describe("Recovery Undo history and Undo all", () => {
         (button) => button.textContent?.trim() === "Undo all",
       ),
     ).toBe(false);
+
+    // A later copy clears the stale Undo all message and shows in the history again.
+    await React.act(async () => {
+      cardEditUndoStore.persist(
+        storage,
+        createCardEditUndoRecord(
+          { itemId: "b", previous: after, after: before, historyEntryIds: [] },
+          "Card B",
+          new Date(now - 5 * 60 * 1000),
+        ),
+      );
+      notifyBrowserStorageKey(KEPT_UNDO_KEYS.cardEdit, storage.getItem(KEPT_UNDO_KEYS.cardEdit));
+    });
+    expect(session.container.querySelector("[data-kept-undo-all-message]")).toBeNull();
+    expect(session.container.querySelector("[data-kept-undo-history-row]")).not.toBeNull();
   });
 
   it("stops Undo all at the first copy that cannot restore, says why, and leaves later copies", async () => {
@@ -976,17 +991,25 @@ describe("Recovery Undo history and Undo all", () => {
     expect(session.container.textContent).toContain("Restores Deleted Pantry item “Milk” and its stock.");
   });
 
-  it("never undoes an expired copy and says why", async () => {
-    // Fake only Date: the UI stays on its rendered row while the clock moves past 24 hours.
+  it("restores a newer copy, refuses an expired copy with its own reason, and stops", async () => {
+    // Fake only Date: the UI stays on its rendered rows while the clock moves past 24 hours.
     vi.useFakeTimers({ toFake: ["Date"] });
     const base = new Date(2026, 11, 24, 12, 0, 0).getTime();
     vi.setSystemTime(base);
     try {
       const storage = getBrowserUndoStorage();
       if (!storage) throw new Error("missing storage");
+      const milk = makeItem({ id: "milk", title: "Milk", category: "Food", quantity: 1 });
       const before = makeItem({ id: "b", title: "Card B", nextAction: "Old next step." });
       const after = { ...before, nextAction: "New next step." };
       seedItems([after]);
+      deletedItemUndoStore.persist(
+        storage,
+        createDeletedItemUndoRecord(
+          { item: milk, index: 0, historyEntryId: null, restockPurchases: [] },
+          new Date(base - 2 * HOUR),
+        ),
+      );
       cardEditUndoStore.persist(
         storage,
         createCardEditUndoRecord(
@@ -997,7 +1020,13 @@ describe("Recovery Undo history and Undo all", () => {
       );
 
       const session = await mountApp({ recovery: true });
-      expect(session.container.textContent).toContain("Card edit");
+      const rows = Array.from(
+        session.container.querySelectorAll("[data-kept-undo-history-row]"),
+      );
+      expect(rows.map((row) => row.getAttribute("data-kept-undo-history-row"))).toEqual([
+        "deletedItem",
+        "cardEdit",
+      ]);
 
       vi.setSystemTime(base + 2000);
       await React.act(async () => {
@@ -1006,10 +1035,80 @@ describe("Recovery Undo history and Undo all", () => {
 
       expect(
         session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
-      ).toBe("Undid 0 of 1. Stopped at Card edit: The 24-hour Undo copy has expired. Nothing changed.");
+      ).toBe(
+        "Undid 1 of 2. Stopped at Card edit: The 24-hour Undo copy has expired. Nothing changed.",
+      );
       expect(document.body.textContent).toContain("Could not undo all copies");
+      expect(readStoredItems().some((item) => item.id === "milk")).toBe(true);
       expect(readStoredItems().find((item) => item.id === "b")?.nextAction).toBe("New next step.");
+      expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
       expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardEdit)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports an expired shopping trip copy from Undo all instead of trying it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const base = new Date(2026, 11, 24, 12, 0, 0).getTime();
+    vi.setSystemTime(base);
+    try {
+      const storage = getBrowserUndoStorage();
+      if (!storage) throw new Error("missing storage");
+      const pasta = makeItem({
+        id: "pasta",
+        title: "Pasta",
+        category: "Food",
+        nextAction: "Cook it.",
+        locationHint: "Cupboard",
+        quantity: 0,
+        unit: "box",
+        lowStockThreshold: 2,
+        expiresAt: new Date(base + 5 * DAY).toISOString(),
+      });
+      const row: ShoppingItem = {
+        key: "pasta",
+        title: "Pasta",
+        quantity: 0,
+        unit: "box",
+        group: "low",
+        reasons: ["Low stock"],
+      };
+      const data: PantryDataState = {
+        items: [pasta],
+        restockState: emptyRestockState(),
+        itemHistory: [],
+        shoppingState: emptyShoppingState(),
+      };
+      let nextId = 0;
+      const outcome = completeShoppingTrip(
+        data,
+        [{ entry: row, newExpiry: toDateInputValue(new Date(base + 7 * DAY)), quantity: 2 }],
+        new Date(base),
+        () => `trip-${++nextId}`,
+      );
+      if (!outcome) throw new Error("trip did not complete");
+      seedItems(outcome.data.items);
+      seedPantrySections(outcome.data);
+      persistStoredShoppingTripSummary(storage, {
+        summary: outcome.result,
+        completedAt: new Date(base - (DAY - 1000)).toISOString(),
+      });
+
+      const session = await mountApp({ recovery: true });
+      expect(session.container.textContent).toContain("Shopping trip");
+
+      vi.setSystemTime(base + 2000);
+      await React.act(async () => {
+        buttonByText("Undo all", session.container).click();
+      });
+
+      expect(
+        session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
+      ).toBe(
+        "Undid 0 of 1. Stopped at Shopping trip: The 24-hour Undo copy has expired. Nothing changed.",
+      );
+      expect(document.body.textContent).toContain("Could not undo all copies");
     } finally {
       vi.useRealTimers();
     }
