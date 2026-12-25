@@ -18,15 +18,11 @@ import {
 } from "@/lib/kept-undo-catalog";
 import { KEPT_UNDO_KEYS } from "@/lib/kept-undo-keys";
 import {
-  SKIPPED_UNDO_ALL_STORAGE_KEY,
   addSkippedUndoAllCopy,
-  persistStoredSkippedUndoAllCopies,
-  readStoredSkippedUndoAllCopies,
-  reconcileSkippedUndoAllCopies,
-  sameSkippedUndoAllCopies,
   skippedUndoAllCopyKey,
   type SkippedUndoAllCopy,
 } from "@/lib/kept-undo-skipped";
+import { useKeptUndoSkipSync } from "@/components/use-kept-undo-skip-sync";
 import { SHOPPING_TRIP_SUMMARY_CHANGED_EVENT } from "@/lib/shopping-trip";
 import type { ToastOptions } from "@/lib/toast-state";
 
@@ -50,6 +46,16 @@ export interface PreviewDroppedCopy {
   description: string;
 }
 
+/** The part of a preflight result that a batch action needs. */
+export interface KeptUndoBatchCheck {
+  ready: readonly {
+    id: KeptUndoRecoveryId;
+    savedAt: string;
+    fingerprint?: string;
+  }[];
+  dropped: readonly PreviewDroppedCopy[];
+}
+
 interface PendingUndoAll {
   stopped: SkippedUndoAllCopy;
   remaining: UndoAllCandidate[];
@@ -60,11 +66,32 @@ interface PendingUndoAll {
 export interface UseKeptUndoRecoveryOptions {
   app: KeptUndoRecoveryApp | null;
   toastContext: KeptUndoRecoveryToast | null;
+  /**
+   * Fresh live check before any batch write. Every Undo all and Continue
+   * action, header or preview panel, uses this same check. When omitted, all
+   * entries are treated as ready (for hook tests with a mocked app).
+   */
+  preflightBatch?: (entries: readonly KeptUndoRecoveryEntry[]) => KeptUndoBatchCheck;
   /** Test seam: counts every Recovery list refresh. */
   loadEntries?: (
     storage: Parameters<typeof loadKeptUndoRecoveryEntries>[0],
     now: Date,
   ) => KeptUndoRecoveryEntry[];
+}
+
+function defaultBatchCheck(entries: readonly KeptUndoRecoveryEntry[]): KeptUndoBatchCheck {
+  return {
+    ready: entries.map((entry) => ({
+      id: entry.id,
+      savedAt: entry.savedAt,
+      fingerprint: entry.fingerprint,
+    })),
+    dropped: [],
+  };
+}
+
+function copyKey(copy: { id: string; savedAt: string; fingerprint?: string }): string {
+  return `${copy.id}\u0000${copy.savedAt}\u0000${copy.fingerprint ?? ""}`;
 }
 
 function formatSkippedCopyLabels(labels: readonly string[]): string {
@@ -114,25 +141,29 @@ function noCopiesRestoredMessage(dropped: readonly PreviewDroppedCopy[]): string
 }
 
 /**
- * One hook for the Recovery list, Undo all, and Continue. It owns skipped-copy
- * persistence, syncs skips with other tabs, defers list refreshes while a
- * batch runs, and refreshes the Recovery list exactly once at the end of each
- * batch.
+ * One hook for the Recovery list, Undo all, and Continue. It owns the batch
+ * orchestration, uses the shared skip sync hook, runs the same preflight check
+ * before every batch write, defers list refreshes while a batch runs, and
+ * refreshes the Recovery list exactly once at the end of each batch.
  */
 export function useKeptUndoRecovery({
   app,
   toastContext,
+  preflightBatch,
   loadEntries = loadKeptUndoRecoveryEntries,
 }: UseKeptUndoRecoveryOptions) {
   const [entries, setEntries] = React.useState<KeptUndoRecoveryEntry[]>([]);
   const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
   const [undoAllMessage, setUndoAllMessage] = React.useState<string | null>(null);
-  const [skippedCopies, setSkippedCopies] = React.useState<SkippedUndoAllCopy[]>([]);
   const [pendingUndoAll, setPendingUndoAll] = React.useState<PendingUndoAll | null>(null);
+  const [batchDropped, setBatchDropped] = React.useState<PreviewDroppedCopy[]>([]);
   const undoingAllRef = React.useRef(false);
-  const pendingSkippedSyncRef = React.useRef(false);
-  const skippedRef = React.useRef<SkippedUndoAllCopy[]>([]);
   const entriesRef = React.useRef<KeptUndoRecoveryEntry[]>([]);
+
+  const { skippedCopies, updateSkipped, flushRemote, syncEntries } =
+    useKeptUndoSkipSync({
+      isDeferred: () => undoingAllRef.current,
+    });
 
   const refresh = React.useCallback(() => {
     const now = new Date();
@@ -145,76 +176,46 @@ export function useKeptUndoRecovery({
     }
     entriesRef.current = next;
     setEntries(next);
-    const reconciled = reconcileSkippedUndoAllCopies(skippedRef.current, next);
-    if (!sameSkippedUndoAllCopies(reconciled, skippedRef.current)) {
-      skippedRef.current = reconciled;
-      setSkippedCopies(reconciled);
-      persistStoredSkippedUndoAllCopies(getBrowserUndoStorage(), reconciled);
-    }
-  }, [loadEntries]);
-
-  // Reads the skipped list written by another tab and reconciles it with the
-  // active copies this tab already shows.
-  const syncSkippedFromStorage = React.useCallback(() => {
-    const stored = readStoredSkippedUndoAllCopies(getBrowserUndoStorage());
-    const reconciled = reconcileSkippedUndoAllCopies(stored, entriesRef.current);
-    if (!sameSkippedUndoAllCopies(reconciled, skippedRef.current)) {
-      skippedRef.current = reconciled;
-      setSkippedCopies(reconciled);
-    }
-    if (!sameSkippedUndoAllCopies(reconciled, stored)) {
-      persistStoredSkippedUndoAllCopies(getBrowserUndoStorage(), reconciled);
-    }
-  }, []);
+    syncEntries(next);
+  }, [loadEntries, syncEntries]);
 
   React.useEffect(() => {
-    const loaded = readStoredSkippedUndoAllCopies(getBrowserUndoStorage());
-    skippedRef.current = loaded;
-    setSkippedCopies(loaded);
     refresh();
-    const onCopiesChanged = () => {
-      setUndoAllMessage(null);
+    // A new copy clears the last batch result. Removing an expired or stale
+    // copy does not, so dropped-copy reasons stay readable after a timer prunes one.
+    const onCopiesChanged = (clearResult = true) => {
       if (undoingAllRef.current) return;
+      if (clearResult) {
+        setUndoAllMessage(null);
+        setBatchDropped([]);
+      }
       refresh();
     };
     const onStorage = (event: StorageEvent) => {
       const key = event.key;
-      if (key === SKIPPED_UNDO_ALL_STORAGE_KEY) {
-        if (undoingAllRef.current) {
-          pendingSkippedSyncRef.current = true;
-          return;
-        }
-        syncSkippedFromStorage();
-        return;
-      }
       if (key === null || Object.values(KEPT_UNDO_KEYS).includes(key as never)) {
-        onCopiesChanged();
+        onCopiesChanged(event.newValue !== null);
       }
     };
+    const onShoppingChanged = () => onCopiesChanged(true);
     window.addEventListener("storage", onStorage);
-    window.addEventListener(SHOPPING_TRIP_SUMMARY_CHANGED_EVENT, onCopiesChanged);
+    window.addEventListener(SHOPPING_TRIP_SUMMARY_CHANGED_EVENT, onShoppingChanged);
     const timer = window.setInterval(refresh, 15_000);
     return () => {
       window.removeEventListener("storage", onStorage);
-      window.removeEventListener(SHOPPING_TRIP_SUMMARY_CHANGED_EVENT, onCopiesChanged);
+      window.removeEventListener(SHOPPING_TRIP_SUMMARY_CHANGED_EVENT, onShoppingChanged);
       window.clearInterval(timer);
     };
-  }, [refresh, syncSkippedFromStorage]);
+  }, [refresh]);
 
   // Remove expired entries at their exact 24-hour boundary, not on the next tick.
   React.useEffect(() => {
     if (entries.length === 0) return;
     const soonestExpiry = Math.min(...entries.map((entry) => entry.expiresAt));
-    const delay = Math.max(0, Math.min(soonestExpiry - Date.now() + 25, 2_147_483_647));
+    const delay = Math.max(0, Math.min(soonestExpiry - Date.now() + 25, 2_147_483_648));
     const timer = window.setTimeout(refresh, delay);
     return () => window.clearTimeout(timer);
   }, [entries, refresh]);
-
-  const updateSkipped = React.useCallback((next: SkippedUndoAllCopy[]) => {
-    skippedRef.current = next;
-    setSkippedCopies(next);
-    persistStoredSkippedUndoAllCopies(getBrowserUndoStorage(), next);
-  }, []);
 
   const tokenFor = React.useCallback(
     (id: KeptUndoRecoveryId): string | null => app?.getKeptUndoCopyToken(id) ?? null,
@@ -274,21 +275,46 @@ export function useKeptUndoRecovery({
     return labels;
   }, [canContinue, pendingDropped, pendingUndoAll, skippedCopies]);
 
+  const batchSkippedCopyKeys = React.useMemo(() => {
+    const keys = new Set<string>(skippedKeys);
+    if (canContinue && pendingUndoAll) {
+      keys.add(skippedUndoAllCopyKey(pendingUndoAll.stopped));
+      for (const copy of pendingUndoAll.skipped) keys.add(skippedUndoAllCopyKey(copy));
+      for (const candidate of pendingDropped) keys.add(skippedUndoAllCopyKey(candidate.entry));
+    }
+    return keys as ReadonlySet<string>;
+  }, [skippedKeys, canContinue, pendingUndoAll, pendingDropped]);
+
   const handleClear = React.useCallback(
     (id: KeptUndoRecoveryId) => {
       clearBrowserStorageValue(keptUndoStorageKey(id));
       setUndoAllMessage(null);
       setPendingUndoAll(null);
+      setBatchDropped([]);
       refresh();
     },
     [refresh],
   );
 
-  const handleUndoDone = React.useCallback(() => {
-    setUndoAllMessage(null);
-    setPendingUndoAll(null);
-    refresh();
-  }, [refresh]);
+  const handleUndoDone = React.useCallback(
+    (undoneId?: KeptUndoRecoveryId) => {
+      setUndoAllMessage(null);
+      setBatchDropped([]);
+      // One row undo removes only that copy from a pending Continue run; other
+      // remaining copies stay ready for Continue.
+      setPendingUndoAll((current) => {
+        if (!current || !undoneId) return current;
+        const remaining = current.remaining.filter(
+          (candidate) => candidate.entry.id !== undoneId,
+        );
+        return remaining.length > 0 ? { ...current, remaining } : null;
+      });
+      refresh();
+    },
+    [refresh],
+  );
+
+  const clearBatchDropped = React.useCallback(() => setBatchDropped([]), []);
 
   const applyUndoAllResult = React.useCallback(
     (
@@ -338,6 +364,7 @@ export function useKeptUndoRecovery({
           title: "Could not undo all copies",
           description: withDroppedMessage(`${label}: ${description}`, dropped),
           tone: "danger",
+          announce: false,
         });
         return;
       }
@@ -352,12 +379,14 @@ export function useKeptUndoRecovery({
           title: "Kept copies undone",
           description: message,
           tone: "success",
+          announce: false,
         });
       } else if (skippedLabels.length > 0 || dropped.length > 0) {
         toastContext?.toast({
           title: skippedLabels.length === 0 ? "No copies restored" : "No more copies to undo",
           description: message,
           tone: "default",
+          announce: false,
         });
       }
     },
@@ -385,65 +414,54 @@ export function useKeptUndoRecovery({
           undoingAllRef.current = false;
         }
       }
-      // Storage events from the run were deferred; read a remote skip change
-      // and refresh the list once at the end.
-      if (pendingSkippedSyncRef.current) {
-        pendingSkippedSyncRef.current = false;
-        syncSkippedFromStorage();
-      }
+      // Remote skip changes that arrived during the run are read once now.
+      flushRemote();
       refresh();
       return { result, candidates: list };
     },
-    [app, refresh, syncSkippedFromStorage],
+    [app, flushRemote, refresh],
   );
 
-  const handleUndoAll = React.useCallback(() => {
-    if (!app || eligibleEntries.length === 0) return;
-    const candidates = eligibleEntries.map((entry) => ({
-      entry,
-      token: tokenFor(entry.id),
-    }));
-    const batch = runUndoAllCandidates(candidates, skippedCopies);
-    if (!batch) return;
-    applyUndoAllResult(batch.result, batch.candidates, skippedCopies);
-  }, [app, eligibleEntries, skippedCopies, tokenFor, runUndoAllCandidates, applyUndoAllResult]);
-
-  const handleContinue = React.useCallback(() => {
-    if (!app || !pendingUndoAll || pendingCandidates.length === 0) return;
-    const skippedForBatch = addSkippedUndoAllCopy(
-      pendingUndoAll.skipped,
-      pendingUndoAll.stopped,
-    );
-    updateSkipped(
-      addSkippedUndoAllCopy(skippedCopies, pendingUndoAll.stopped),
-    );
-    const batch = runUndoAllCandidates(pendingCandidates, skippedForBatch);
-    if (!batch) return;
-    applyUndoAllResult(batch.result, batch.candidates, skippedForBatch);
-  }, [
-    app,
-    pendingUndoAll,
-    pendingCandidates,
-    skippedCopies,
-    updateSkipped,
-    runUndoAllCandidates,
-    applyUndoAllResult,
-  ]);
-
-  const handlePreviewUndoAll = React.useCallback(
-    (readyEntries: readonly KeptUndoRecoveryEntry[], dropped: readonly PreviewDroppedCopy[]) => {
+  const runPreflightedBatch = React.useCallback(
+    (entriesToCheck: readonly KeptUndoRecoveryEntry[], continueMode: boolean) => {
       if (!app) return;
+      if (continueMode && !pendingUndoAll) return;
+      const check = (preflightBatch ?? defaultBatchCheck)(entriesToCheck);
+      const readyKeys = new Set(check.ready.map(copyKey));
+      const readyEntries = entriesToCheck.filter((entry) => readyKeys.has(copyKey(entry)));
+      const dropped = check.dropped.map((copy) => ({
+        label: copy.label,
+        description: copy.description,
+      }));
+      setBatchDropped(dropped);
+
       if (readyEntries.length === 0) {
+        if (continueMode) setPendingUndoAll(null);
         const message = noCopiesRestoredMessage(dropped);
         setUndoAllMessage(message);
         toastContext?.toast({
           title: "No copies restored",
           description: message,
           tone: "default",
+          announce: false,
         });
         refresh();
         return;
       }
+
+      if (continueMode && pendingUndoAll) {
+        const skippedForBatch = addSkippedUndoAllCopy(
+          pendingUndoAll.skipped,
+          pendingUndoAll.stopped,
+        );
+        updateSkipped(addSkippedUndoAllCopy(skippedCopies, pendingUndoAll.stopped));
+        const candidates = readyEntries.map((entry) => ({ entry, token: tokenFor(entry.id) }));
+        const batch = runUndoAllCandidates(candidates, skippedForBatch);
+        if (!batch) return;
+        applyUndoAllResult(batch.result, batch.candidates, skippedForBatch, dropped);
+        return;
+      }
+
       const candidates = readyEntries.map((entry) => ({ entry, token: tokenFor(entry.id) }));
       const batch = runUndoAllCandidates(candidates, skippedCopies);
       if (!batch) return;
@@ -451,42 +469,7 @@ export function useKeptUndoRecovery({
     },
     [
       app,
-      toastContext,
-      skippedCopies,
-      tokenFor,
-      refresh,
-      runUndoAllCandidates,
-      applyUndoAllResult,
-    ],
-  );
-
-  const handlePreviewContinue = React.useCallback(
-    (readyEntries: readonly KeptUndoRecoveryEntry[], dropped: readonly PreviewDroppedCopy[]) => {
-      if (!app || !pendingUndoAll) return;
-      if (readyEntries.length === 0) {
-        setPendingUndoAll(null);
-        const message = noCopiesRestoredMessage(dropped);
-        setUndoAllMessage(message);
-        toastContext?.toast({
-          title: "No copies restored",
-          description: message,
-          tone: "default",
-        });
-        refresh();
-        return;
-      }
-      const skippedForBatch = addSkippedUndoAllCopy(
-        pendingUndoAll.skipped,
-        pendingUndoAll.stopped,
-      );
-      updateSkipped(addSkippedUndoAllCopy(skippedCopies, pendingUndoAll.stopped));
-      const candidates = readyEntries.map((entry) => ({ entry, token: tokenFor(entry.id) }));
-      const batch = runUndoAllCandidates(candidates, skippedForBatch);
-      if (!batch) return;
-      applyUndoAllResult(batch.result, batch.candidates, skippedForBatch, dropped);
-    },
-    [
-      app,
+      preflightBatch,
       toastContext,
       pendingUndoAll,
       skippedCopies,
@@ -498,6 +481,19 @@ export function useKeptUndoRecovery({
     ],
   );
 
+  const handleUndoAll = React.useCallback(() => {
+    if (!app || eligibleEntries.length === 0) return;
+    runPreflightedBatch(eligibleEntries, false);
+  }, [app, eligibleEntries, runPreflightedBatch]);
+
+  const handleContinue = React.useCallback(() => {
+    if (!app || !pendingUndoAll || pendingCandidates.length === 0) return;
+    runPreflightedBatch(
+      pendingCandidates.map((candidate) => candidate.entry),
+      true,
+    );
+  }, [app, pendingUndoAll, pendingCandidates, runPreflightedBatch]);
+
   return {
     entries,
     nowMs,
@@ -507,11 +503,12 @@ export function useKeptUndoRecovery({
     batchEntries,
     batchSkippedLabels,
     skippedCopyKeys: skippedKeys as ReadonlySet<string>,
+    batchSkippedCopyKeys,
+    batchDropped,
+    clearBatchDropped,
     handleClear,
     handleUndoDone,
     handleUndoAll,
     handleContinue,
-    handlePreviewUndoAll,
-    handlePreviewContinue,
   };
 }

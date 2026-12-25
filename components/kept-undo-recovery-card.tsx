@@ -8,7 +8,7 @@ import { useOptionalApp } from "@/components/app-provider";
 import { useOptionalToast } from "@/components/ui/toast";
 import {
   useKeptUndoRecovery,
-  type PreviewDroppedCopy,
+  type KeptUndoBatchCheck,
 } from "@/components/use-kept-undo-recovery";
 import { skippedUndoAllCopyKey } from "@/lib/kept-undo-skipped";
 import { keptUndoOutcomeToast } from "@/lib/kept-undo";
@@ -25,17 +25,30 @@ import {
   type KeptUndoBatchPreflightResult,
 } from "@/lib/kept-undo-preview";
 
+function toBatchPreflightEntries(entries: readonly KeptUndoRecoveryEntry[]) {
+  return entries.map((entry) => ({
+    id: entry.id,
+    savedAt: entry.savedAt,
+    fingerprint: entry.fingerprint,
+    label: entry.label,
+    failureChanged: entry.copy.failureChanged,
+  }));
+}
+
 /** Undo button for one active copy; every row uses its own slot metadata. */
-function RecoveryUndoAction({
+function CopyUndoButton({
   entry,
   onDone,
+  scope = "history",
 }: {
   entry: KeptUndoRecoveryEntry;
-  onDone?: () => void;
+  onDone?: (id: KeptUndoRecoveryId) => void;
+  scope?: "history" | "batch";
 }) {
   const app = useOptionalApp();
   const toastContext = useOptionalToast();
   const token = app ? app.getKeptUndoCopyToken(entry.id) : null;
+  const inBatch = scope === "batch";
   return (
     <Button
       type="button"
@@ -46,9 +59,12 @@ function RecoveryUndoAction({
         if (!app || !token) return;
         const outcome = app.undoKeptCopy(entry.id, token);
         toastContext?.toast(keptUndoOutcomeToast(outcome, entry.copy));
-        onDone?.();
+        onDone?.(entry.id);
       }}
-      aria-label={`Undo kept copy: ${entry.label}`}
+      aria-label={
+        inBatch ? `Undo copy in batch: ${entry.label}` : `Undo kept copy: ${entry.label}`
+      }
+      {...(inBatch ? { "data-kept-undo-batch-row-undo": "" } : {})}
       className="h-11 shrink-0 px-3 text-xs"
     >
       Undo
@@ -84,6 +100,76 @@ function RecoveryPreviewButton({
   );
 }
 
+/** One copy row inside the batch preview panel with its own Preview and Undo. */
+function BatchCopyRow({
+  entry,
+  nowMs,
+  skipped,
+  onUndoDone,
+}: {
+  entry: KeptUndoRecoveryEntry;
+  nowMs: number;
+  skipped: boolean;
+  onUndoDone?: (id: KeptUndoRecoveryId) => void;
+}) {
+  const [previewOpen, setPreviewOpen] = React.useState(false);
+  const togglePreview = React.useCallback(() => {
+    setPreviewOpen((open) => !open);
+  }, []);
+
+  return (
+    <li
+      data-kept-undo-batch-row={entry.id}
+      className="rounded-xl border border-line/70 bg-canvas/30 px-2.5 py-2"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1.5">
+        <div className="min-w-0 flex-1 basis-full sm:basis-auto">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <p className="text-xs font-semibold text-ink">{entry.label}</p>
+            <span className="rounded-full border border-line bg-canvas/45 px-2 py-0.5 text-[10px] font-bold text-muted">
+              {formatKeptUndoTimeLeft(entry.expiresAt, nowMs)}
+            </span>
+            {skipped ? (
+              <span
+                data-kept-undo-batch-skipped-badge
+                className="rounded-full border border-warn/40 bg-warn/10 px-2 py-0.5 text-[10px] font-bold text-warn"
+              >
+                Skipped
+              </span>
+            ) : null}
+          </div>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+            Restores {entry.restores}.
+          </p>
+        </div>
+        <div className="flex w-full flex-wrap items-center justify-end gap-1.5 sm:w-auto">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={togglePreview}
+            aria-label={`Preview copy in batch: ${entry.label}`}
+            aria-expanded={previewOpen}
+            data-kept-undo-batch-row-preview
+            className="h-11 shrink-0 px-3 text-xs"
+          >
+            {previewOpen ? "Hide" : "Preview"}
+          </Button>
+          <CopyUndoButton entry={entry} onDone={onUndoDone} scope="batch" />
+        </div>
+      </div>
+      {previewOpen ? (
+        <div className="mt-2 w-full" data-kept-undo-batch-row-preview-panel>
+          <KeptUndoPreviewPanel
+            target={keptUndoPreviewTarget(entry)}
+            titleId={`kept-undo-batch-row-preview-${entry.id}`}
+          />
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
 function KeptUndoRecoveryRow({
   entry,
   nowMs,
@@ -95,7 +181,7 @@ function KeptUndoRecoveryRow({
   nowMs: number;
   skipped: boolean;
   onClear: (id: KeptUndoRecoveryId) => void;
-  onUndoDone?: () => void;
+  onUndoDone?: (id: KeptUndoRecoveryId) => void;
 }) {
   const [previewOpen, setPreviewOpen] = React.useState(false);
   const togglePreview = React.useCallback(() => {
@@ -136,7 +222,7 @@ function KeptUndoRecoveryRow({
             onToggle={togglePreview}
             open={previewOpen}
           />
-          <RecoveryUndoAction entry={entry} onDone={onUndoDone} />
+          <CopyUndoButton entry={entry} onDone={onUndoDone} />
           <Button
             type="button"
             variant="secondary"
@@ -173,7 +259,7 @@ function KeptUndoRecoveryList({
   nowMs: number;
   skippedCopyKeys: ReadonlySet<string>;
   onClear: (id: KeptUndoRecoveryId) => void;
-  onUndoDone?: () => void;
+  onUndoDone?: (id: KeptUndoRecoveryId) => void;
 }) {
   return (
     <>
@@ -220,12 +306,29 @@ function batchPreviewNote(
 /**
  * Settings Recovery card. It lists active copies newest first, follows storage
  * changes, previews each row and the whole batch without changing data, saves
- * skipped copies across reloads and tabs, and runs Undo all and Continue
- * through one orchestration hook.
+ * skipped copies across reloads and tabs, and runs every batch action through
+ * one orchestration hook and one fresh preflight check.
  */
 export function KeptUndoRecoveryCard() {
   const app = useOptionalApp();
   const toastContext = useOptionalToast();
+  // One preflight builder feeds both the read-only batch preview and every
+  // batch action, from the header or from inside the panel.
+  const checkBatch = React.useCallback(
+    (list: readonly KeptUndoRecoveryEntry[]): KeptUndoBatchPreflightResult | null => {
+      if (!app) return null;
+      return preflightKeptUndoBatch({
+        entries: toBatchPreflightEntries(list),
+        ...keptUndoPreviewRuntime(app),
+      });
+    },
+    [app],
+  );
+  const preflightBatch = React.useCallback(
+    (list: readonly KeptUndoRecoveryEntry[]): KeptUndoBatchCheck =>
+      checkBatch(list) ?? { ready: [], dropped: [] },
+    [checkBatch],
+  );
   const {
     entries,
     nowMs,
@@ -235,15 +338,15 @@ export function KeptUndoRecoveryCard() {
     batchEntries,
     batchSkippedLabels,
     skippedCopyKeys,
+    batchSkippedCopyKeys,
+    batchDropped,
+    clearBatchDropped,
     handleClear,
     handleUndoDone,
     handleUndoAll,
     handleContinue,
-    handlePreviewUndoAll,
-    handlePreviewContinue,
-  } = useKeptUndoRecovery({ app, toastContext });
+  } = useKeptUndoRecovery({ app, toastContext, preflightBatch });
   const [batchPreviewOpen, setBatchPreviewOpen] = React.useState(false);
-  const [previewDropped, setPreviewDropped] = React.useState<PreviewDroppedCopy[]>([]);
   const [batchLive, setBatchLive] = React.useState("");
   const [skipLive, setSkipLive] = React.useState("");
   const skippedSignature = batchSkippedLabels.join("\u0000");
@@ -276,51 +379,11 @@ export function KeptUndoRecoveryCard() {
     if (parts.length > 0) setSkipLive(parts.join(" "));
   }, [batchSkippedLabels, entries.length, skippedSignature]);
 
-  // The preview and the panel action use the same preflight model so the
-  // panel never shows fewer copies than the action would restore.
+  // The preview uses the same preflight helper as every batch action.
   let batchPreview: KeptUndoBatchPreflightResult | null = null;
   if (batchPreviewOpen && app && entries.length > 0) {
-    batchPreview = preflightKeptUndoBatch({
-      entries: batchEntries.map((entry) => ({
-        id: entry.id,
-        savedAt: entry.savedAt,
-        fingerprint: entry.fingerprint,
-        label: entry.label,
-        failureChanged: entry.copy.failureChanged,
-      })),
-      ...keptUndoPreviewRuntime(app),
-    });
+    batchPreview = checkBatch(batchEntries);
   }
-
-  const runBatchFromPreview = React.useCallback(() => {
-    if (!app || batchEntries.length === 0) return;
-    const check = preflightKeptUndoBatch({
-      entries: batchEntries.map((entry) => ({
-        id: entry.id,
-        savedAt: entry.savedAt,
-        fingerprint: entry.fingerprint,
-        label: entry.label,
-        failureChanged: entry.copy.failureChanged,
-      })),
-      ...keptUndoPreviewRuntime(app),
-    });
-    const readyKeys = new Set(
-      check.ready.map((entry) => `${entry.id}\u0000${entry.savedAt}\u0000${entry.fingerprint ?? ""}`),
-    );
-    const readyEntries = batchEntries.filter((entry) =>
-      readyKeys.has(`${entry.id}\u0000${entry.savedAt}\u0000${entry.fingerprint}`),
-    );
-    const dropped = check.dropped.map((copy) => ({
-      label: copy.label,
-      description: copy.description,
-    }));
-    setPreviewDropped(dropped);
-    if (canContinue) {
-      handlePreviewContinue(readyEntries, dropped);
-    } else {
-      handlePreviewUndoAll(readyEntries, dropped);
-    }
-  }, [app, batchEntries, canContinue, handlePreviewContinue, handlePreviewUndoAll]);
 
   return (
     <section
@@ -355,11 +418,11 @@ export function KeptUndoRecoveryCard() {
       </p>
       <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
         Every active Undo copy is kept for 24 hours. Preview shows what an Undo will restore without
-        changing anything. Preview batch shows the combined result and holds Undo all or Continue.
-        Each copy is checked again before writing; a copy that cannot restore is dropped with the
-        reason. Undo puts it back. Clear removes the copy right away. Undo all runs the list from
-        newest to oldest. If a copy cannot restore, Undo all stops and says why. Continue skips that
-        copy and undoes the older usable copies.
+        changing anything. Preview batch shows the combined result, lists each copy with its own
+        Preview and Undo buttons, and holds Undo all or Continue. Every batch action checks each
+        copy again before writing; a copy that cannot restore is dropped with the reason, and ready
+        copies still run. Undo puts it back. Clear removes the copy right away. Undo all runs the
+        list from newest to oldest. Continue checks the remaining copies the same way.
       </p>
       {entries.length > 0 ? (
         <div className="mt-4 flex flex-wrap items-end justify-between gap-2">
@@ -374,7 +437,7 @@ export function KeptUndoRecoveryCard() {
               size="sm"
               disabled={!app}
               onClick={() => {
-                if (batchPreviewOpen) setPreviewDropped([]);
+                if (batchPreviewOpen) clearBatchDropped();
                 setBatchPreviewOpen((open) => !open);
               }}
               aria-expanded={batchPreviewOpen}
@@ -438,7 +501,34 @@ export function KeptUndoRecoveryCard() {
                   : "No changes. The copies match what is already here."
             }
           />
-          {previewDropped.length === 0 && batchPreview.dropped.length > 0 ? (
+          <div
+            data-kept-undo-batch-rows
+            className="rounded-2xl border border-line/70 bg-canvas/40 px-3 py-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-bold text-ink">Active copies</h3>
+              <span className="rounded-full border border-line px-2 py-0.5 text-[10px] font-bold text-muted">
+                {entries.length} {entries.length === 1 ? "copy" : "copies"}
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] leading-relaxed text-muted">
+              {batchEntries.length} {batchEntries.length === 1 ? "copy" : "copies"} in this
+              batch. Undo or preview one copy on its own. Skipped copies stay out of the batch
+              actions.
+            </p>
+            <ul className="mt-2 space-y-1.5" aria-label="Active copies in Recovery">
+              {entries.map((entry) => (
+                <BatchCopyRow
+                  key={entry.id}
+                  entry={entry}
+                  nowMs={nowMs}
+                  skipped={batchSkippedCopyKeys.has(skippedUndoAllCopyKey(entry))}
+                  onUndoDone={handleUndoDone}
+                />
+              ))}
+            </ul>
+          </div>
+          {batchDropped.length === 0 && batchPreview.dropped.length > 0 ? (
             <div
               data-kept-undo-batch-will-drop
               className="rounded-2xl border border-warn/30 bg-warn/[0.06] px-3 py-2 text-[11px] leading-relaxed text-muted"
@@ -471,7 +561,7 @@ export function KeptUndoRecoveryCard() {
                   variant="primary"
                   size="sm"
                   disabled={!app}
-                  onClick={runBatchFromPreview}
+                  onClick={handleContinue}
                   data-kept-undo-preview-continue
                   className="h-11 shrink-0 px-4 text-xs"
                 >
@@ -483,7 +573,7 @@ export function KeptUndoRecoveryCard() {
                   variant="primary"
                   size="sm"
                   disabled={!app}
-                  onClick={runBatchFromPreview}
+                  onClick={handleUndoAll}
                   data-kept-undo-preview-undo-all
                   className="h-11 shrink-0 px-4 text-xs"
                 >
@@ -494,14 +584,14 @@ export function KeptUndoRecoveryCard() {
           ) : null}
         </div>
       ) : null}
-      {previewDropped.length > 0 ? (
+      {batchDropped.length > 0 ? (
         <div
           data-kept-undo-batch-dropped
           className="mt-3 rounded-2xl border border-warn/30 bg-warn/[0.06] px-3 py-2 text-[11px] leading-relaxed text-muted"
         >
           <p className="font-bold uppercase tracking-[0.12em] text-ink">Dropped before writing</p>
           <ul className="mt-1 space-y-0.5">
-            {previewDropped.map((copy, index) => (
+            {batchDropped.map((copy, index) => (
               <li key={`${copy.label}-${index}`}>
                 <span className="font-semibold text-ink">{copy.label}</span>: {copy.description}
               </li>

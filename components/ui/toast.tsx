@@ -43,8 +43,6 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {mounted
         ? createPortal(
             <div
-              aria-live="polite"
-              aria-atomic="false"
               className="pointer-events-none fixed inset-x-0 bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-[100] flex flex-col items-center gap-2 px-4 lg:bottom-6"
             >
               {toasts.map((entry) => (
@@ -60,10 +58,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
 function ToastCard({ entry, onDismiss }: { entry: ToastRecord; onDismiss: () => void }) {
   const tone = entry.tone ?? "default";
+  const announce = entry.announce !== false;
   const Icon = tone === "success" ? CheckCircle2 : tone === "danger" ? AlertTriangle : Info;
   return (
     <div
-      role="status"
+      role={announce ? "status" : undefined}
+      data-toast-announce={announce ? "true" : "false"}
       className="pointer-events-auto flex w-full max-w-md animate-toast-in items-start gap-3 rounded-2xl border border-line-strong bg-surface-2/95 p-3.5 pr-2.5 text-ink shadow-[0_24px_60px_-18px_rgba(0,0,0,0.95)] backdrop-blur-xl"
     >
       <span

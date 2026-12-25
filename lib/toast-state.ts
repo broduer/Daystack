@@ -15,6 +15,8 @@ export interface ToastOptions {
   preview?: ToastAction;
   /** Several buttons shown under the message, such as snooze choices. */
   actions?: ToastAction[];
+  /** Set false when another live region already announces this result. */
+  announce?: boolean;
   duration?: number;
 }
 

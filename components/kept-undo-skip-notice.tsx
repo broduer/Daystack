@@ -3,13 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { X } from "lucide-react";
-import { getBrowserUndoStorage } from "@/lib/browser-storage";
-import {
-  SKIPPED_UNDO_ALL_STORAGE_KEY,
-  describeSkippedUndoAllChange,
-  readStoredSkippedUndoAllCopies,
-  type SkippedUndoAllCopy,
-} from "@/lib/kept-undo-skipped";
+import { useKeptUndoSkipSync } from "@/components/use-kept-undo-skip-sync";
 
 /**
  * Shows a short notice when another tab adds or clears a skipped Undo-all
@@ -17,23 +11,12 @@ import {
  * to the Recovery card in Settings.
  */
 export function KeptUndoSkipNotice({ announce = true }: { announce?: boolean } = {}) {
-  const previousRef = React.useRef<SkippedUndoAllCopy[] | null>(null);
   const [notice, setNotice] = React.useState<{ id: number; message: string } | null>(null);
-
-  React.useEffect(() => {
-    previousRef.current = readStoredSkippedUndoAllCopies(getBrowserUndoStorage());
-    const onStorage = (event: StorageEvent) => {
-      if (event.key !== null && event.key !== SKIPPED_UNDO_ALL_STORAGE_KEY) return;
-      const previous = previousRef.current ?? [];
-      const next = readStoredSkippedUndoAllCopies(getBrowserUndoStorage());
-      previousRef.current = next;
-      const message = describeSkippedUndoAllChange(previous, next);
-      if (!message) return;
+  useKeptUndoSkipSync({
+    onRemoteChange: (message) => {
       setNotice((current) => ({ id: (current?.id ?? 0) + 1, message }));
-    };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
-  }, []);
+    },
+  });
 
   return (
     <>
