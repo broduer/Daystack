@@ -844,3 +844,175 @@ describe("shared kept notice time left for a fresh copy", () => {
     }
   });
 });
+
+describe("Recovery Undo history and Undo all", () => {
+  it("lists Undo history newest first with made time, and Undo all restores every copy", async () => {
+    const now = Date.now();
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing storage");
+    const milk = makeItem({ id: "milk", title: "Milk", category: "Food", quantity: 1 });
+    const before = makeItem({ id: "b", title: "Card B", nextAction: "Old next step." });
+    const after = { ...before, nextAction: "New next step." };
+    seedItems([after]);
+    deletedItemUndoStore.persist(
+      storage,
+      createDeletedItemUndoRecord(
+        { item: milk, index: 0, historyEntryId: null, restockPurchases: [] },
+        new Date(now - 2 * HOUR),
+      ),
+    );
+    cardEditUndoStore.persist(
+      storage,
+      createCardEditUndoRecord(
+        { itemId: "b", previous: before, after, historyEntryIds: [] },
+        "Card B",
+        new Date(now - HOUR),
+      ),
+    );
+
+    const session = await mountApp({ recovery: true });
+    const rows = Array.from(
+      session.container.querySelectorAll("[data-kept-undo-history-row]"),
+    );
+    expect(rows.map((row) => row.getAttribute("data-kept-undo-history-row"))).toEqual([
+      "cardEdit",
+      "deletedItem",
+    ]);
+    for (const row of rows) {
+      expect(row.querySelector("[data-kept-undo-made]")?.textContent).toMatch(/^Made /);
+      expect(row.textContent).toMatch(/left/);
+    }
+
+    await React.act(async () => {
+      buttonByText("Undo all", session.container).click();
+    });
+
+    expect(
+      session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
+    ).toBe("2 kept copies undone.");
+    expect(document.body.textContent).toContain("Kept copies undone");
+    expect(readStoredItems().find((item) => item.id === "b")?.nextAction).toBe("Old next step.");
+    expect(readStoredItems().some((item) => item.id === "milk")).toBe(true);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardEdit)).toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBeNull();
+    expect(session.container.querySelector("[data-kept-undo-history-row]")).toBeNull();
+    expect(
+      Array.from(session.container.querySelectorAll("button")).some(
+        (button) => button.textContent?.trim() === "Undo all",
+      ),
+    ).toBe(false);
+  });
+
+  it("stops Undo all at the first copy that cannot restore, says why, and leaves later copies", async () => {
+    const now = Date.now();
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing storage");
+    const milk = makeItem({ id: "milk", title: "Milk", category: "Food", quantity: 1 });
+    const before = makeItem({ id: "b", title: "Card B", nextAction: "Old next step." });
+    const after = { ...before, nextAction: "New next step." };
+    const clearedEntries: ReviewMoveLogEntry[] = [1, 2].map((index) => ({
+      id: `move-old-${index}`,
+      movedAt: new Date(now - 3 * HOUR - index * 60_000).toISOString(),
+      itemId: `card-${index}`,
+      itemTitle: `Card ${index}`,
+      fromDate: "2026-12-20",
+      toDate: "2026-12-23",
+    }));
+    const liveEntries: ReviewMoveLogEntry[] = Array.from({ length: 20 }, (_, index) => ({
+      id: `move-new-${index}`,
+      movedAt: new Date(now - index * 60_000).toISOString(),
+      itemId: `new-${index}`,
+      itemTitle: `New ${index}`,
+      fromDate: "2026-12-20",
+      toDate: "2026-12-23",
+    }));
+    seedItems([after]);
+    window.localStorage.setItem(REVIEW_MOVE_LOG_STORAGE_KEY, serializeReviewMoveLog(liveEntries));
+    persistStoredReviewClearUndo(
+      storage,
+      createReviewClearUndoRecord(clearedEntries, new Date(now - 90 * 60 * 1000)),
+    );
+    deletedItemUndoStore.persist(
+      storage,
+      createDeletedItemUndoRecord(
+        { item: milk, index: 0, historyEntryId: null, restockPurchases: [] },
+        new Date(now - 2 * HOUR),
+      ),
+    );
+    cardEditUndoStore.persist(
+      storage,
+      createCardEditUndoRecord(
+        { itemId: "b", previous: before, after, historyEntryIds: [] },
+        "Card B",
+        new Date(now - 30 * 60 * 1000),
+      ),
+    );
+
+    const session = await mountApp({ recovery: true });
+    const rows = Array.from(
+      session.container.querySelectorAll("[data-kept-undo-history-row]"),
+    );
+    expect(rows.map((row) => row.getAttribute("data-kept-undo-history-row"))).toEqual([
+      "cardEdit",
+      "reviewLog",
+      "deletedItem",
+    ]);
+
+    await React.act(async () => {
+      buttonByText("Undo all", session.container).click();
+    });
+
+    expect(
+      session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
+    ).toBe(
+      "Undid 1 of 3. Stopped at Review move log clear: The move log changed while Undo was running. Nothing changed.",
+    );
+    expect(document.body.textContent).toContain("Could not undo all copies");
+    expect(readStoredItems().find((item) => item.id === "b")?.nextAction).toBe("Old next step.");
+    expect(readStoredItems().some((item) => item.id === "milk")).toBe(false);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardEdit)).toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).not.toBeNull();
+    expect(session.container.textContent).toContain("Restores Deleted Pantry item “Milk” and its stock.");
+  });
+
+  it("never undoes an expired copy and says why", async () => {
+    // Fake only Date: the UI stays on its rendered row while the clock moves past 24 hours.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const base = new Date(2026, 11, 24, 12, 0, 0).getTime();
+    vi.setSystemTime(base);
+    try {
+      const storage = getBrowserUndoStorage();
+      if (!storage) throw new Error("missing storage");
+      const before = makeItem({ id: "b", title: "Card B", nextAction: "Old next step." });
+      const after = { ...before, nextAction: "New next step." };
+      seedItems([after]);
+      cardEditUndoStore.persist(
+        storage,
+        createCardEditUndoRecord(
+          { itemId: "b", previous: before, after, historyEntryIds: [] },
+          "Card B",
+          new Date(base - (DAY - 1000)),
+        ),
+      );
+
+      const session = await mountApp({ recovery: true });
+      expect(session.container.textContent).toContain("Card edit");
+
+      vi.setSystemTime(base + 2000);
+      await React.act(async () => {
+        buttonByText("Undo all", session.container).click();
+      });
+
+      expect(
+        session.container.querySelector("[data-kept-undo-all-message]")?.textContent,
+      ).toBe("Undid 0 of 1. Stopped at Card edit: The 24-hour Undo copy has expired. Nothing changed.");
+      expect(document.body.textContent).toContain("Could not undo all copies");
+      expect(readStoredItems().find((item) => item.id === "b")?.nextAction).toBe("New next step.");
+      expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardEdit)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+

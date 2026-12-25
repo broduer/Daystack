@@ -20,6 +20,7 @@ import {
   makeScenarioItem,
   type KeptUndoKind,
 } from "../helpers/kept-undo-scenarios";
+import type { KeptUndoRestoreExpectation } from "../helpers/kept-undo-restore-assertions";
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -32,6 +33,8 @@ export interface KeptUndoRealFlow {
   noticeAction: string;
   recoveryLabel: string;
   recoveryRestores: string;
+  /** Expected storage state after Undo, built from this flow's own data. */
+  restore: (now: number) => KeptUndoRestoreExpectation;
   otherRoute: string;
   prepare: (page: Page, now: number) => Promise<void>;
   act: (page: Page, now: number) => Promise<void>;
@@ -112,6 +115,7 @@ export const KEPT_UNDO_REAL_FLOWS: readonly KeptUndoRealFlow[] = [
     noticeAction: "Undo edit",
     recoveryLabel: "Card edit",
     recoveryRestores: "Card details for “Oat milk” from before the edit",
+        restore: () => ({ items: [{ id: "milk", title: "Milk" }] }),
     otherRoute: "/week",
     prepare: async (page, now) => {
       await openWith(page, now, "/", [makeScenarioItem(new Date(now))]);
@@ -132,6 +136,9 @@ export const KEPT_UNDO_REAL_FLOWS: readonly KeptUndoRealFlow[] = [
     noticeAction: "Undo repeat",
     recoveryLabel: "Repeat change",
     recoveryRestores: "Repeat schedule for “Milk” from before pausing the repeat",
+        restore: () => ({
+          items: [{ id: "milk", repeatPaused: false, repeatCycle: "weekly" }],
+        }),
     otherRoute: "/week",
     prepare: async (page, now) => {
       await openWith(page, now, "/", [
@@ -157,6 +164,7 @@ export const KEPT_UNDO_REAL_FLOWS: readonly KeptUndoRealFlow[] = [
     noticeAction: "Undo complete",
     recoveryLabel: "Completed card",
     recoveryRestores: "Completed card “Milk”",
+        restore: () => ({ items: [{ id: "milk", status: "open" }] }),
     otherRoute: "/week",
     prepare: async (page, now) => {
       await openWith(page, now, "/", [makeScenarioItem(new Date(now))]);
@@ -178,6 +186,10 @@ export const KEPT_UNDO_REAL_FLOWS: readonly KeptUndoRealFlow[] = [
     noticeAction: "Undo split",
     recoveryLabel: "Split card",
     recoveryRestores: "Card “Milk” and its 2-minute first step",
+        restore: () => ({
+          exactItemIds: ["milk"],
+          items: [{ id: "milk", effortMins: 5 }],
+        }),
     otherRoute: "/week",
     prepare: async (page, now) => {
       await openWith(page, now, "/", [makeScenarioItem(new Date(now))]);
@@ -198,6 +210,7 @@ export const KEPT_UNDO_REAL_FLOWS: readonly KeptUndoRealFlow[] = [
     noticeAction: "Undo add",
     recoveryLabel: "Pantry add",
     recoveryRestores: "Pantry stock and shopping row for “Milk” from before Add to Pantry",
+        restore: () => ({ items: [{ id: "milk", quantity: 1 }] }),
     otherRoute: "/week",
     prepare: async (page, now) => {
       await openWith(page, now, "/pantry", [
@@ -221,6 +234,12 @@ export const KEPT_UNDO_REAL_FLOWS: readonly KeptUndoRealFlow[] = [
     noticeAction: "Undo bulk change",
     recoveryLabel: "Bulk close (2 cards)",
     recoveryRestores: "2 closed cards and their repeat copies",
+        restore: () => ({
+          items: [
+            { id: "milk", status: "open" },
+            { id: "eggs", status: "open" },
+          ],
+        }),
     otherRoute: "/week",
     prepare: async (page, now) => {
       await openWith(page, now, "/search", [
@@ -249,6 +268,12 @@ export const KEPT_UNDO_REAL_FLOWS: readonly KeptUndoRealFlow[] = [
     noticeAction: "Undo bulk change",
     recoveryLabel: "Bulk snooze (2 cards)",
     recoveryRestores: "2 snoozed cards",
+        restore: () => ({
+          items: [
+            { id: "milk", status: "open" },
+            { id: "eggs", status: "open" },
+          ],
+        }),
     otherRoute: "/week",
     prepare: async (page, now) => {
       await openWith(page, now, "/search", [
@@ -277,6 +302,15 @@ export const KEPT_UNDO_REAL_FLOWS: readonly KeptUndoRealFlow[] = [
     noticeAction: "Undo bulk move",
     recoveryLabel: "Bulk move (2 cards)",
     recoveryRestores: "2 cards back on their old days",
+        restore: (now) => {
+          const oldDue = new Date(now - 2 * DAY).toISOString();
+          return {
+            items: [
+              { id: "milk", dueAt: oldDue },
+              { id: "eggs", dueAt: oldDue },
+            ],
+          };
+        },
     otherRoute: "/pantry",
     prepare: async (page, now) => {
       const oldDue = new Date(now - 2 * DAY).toISOString();
@@ -306,6 +340,7 @@ export const KEPT_UNDO_REAL_FLOWS: readonly KeptUndoRealFlow[] = [
     noticeAction: "Undo clear",
     recoveryLabel: "Review move log clear",
     recoveryRestores: "1 cleared move in the Week review move log",
+        restore: () => ({ reviewLogIds: ["move-1"] }),
     otherRoute: "/pantry",
     prepare: async (page, now) => {
       await openWith(page, now, "/week", [], {
@@ -329,6 +364,7 @@ export const KEPT_UNDO_REAL_FLOWS: readonly KeptUndoRealFlow[] = [
     noticeAction: "Undo clear",
     recoveryLabel: "Reminder history clear",
     recoveryRestores: "2 cleared reminders in reminder history",
+        restore: () => ({ reminderCount: 2 }),
     otherRoute: "/week",
     prepare: async (page, now) => {
       await openWith(page, now, "/settings", [], {
@@ -352,6 +388,7 @@ export const KEPT_UNDO_REAL_FLOWS: readonly KeptUndoRealFlow[] = [
     noticeAction: "Undo clear",
     recoveryLabel: "Focus history clear",
     recoveryRestores: "2 cleared focus sessions",
+        restore: () => ({ focusLogIds: ["f-1", "f-2"] }),
     otherRoute: "/pantry",
     prepare: async (page, now) => {
       await openWith(page, now, "/week", [], {
@@ -375,6 +412,10 @@ export const KEPT_UNDO_REAL_FLOWS: readonly KeptUndoRealFlow[] = [
     noticeAction: "Undo delete",
     recoveryLabel: "Deleted Pantry item",
     recoveryRestores: "Deleted Pantry item “Milk” and its stock",
+        restore: () => ({
+          exactItemIds: ["milk"],
+          items: [{ id: "milk", title: "Milk" }],
+        }),
     otherRoute: "/week",
     prepare: async (page, now) => {
       await openWith(page, now, "/pantry", [makeScenarioItem(new Date(now))]);
@@ -397,6 +438,7 @@ export const KEPT_UNDO_REAL_FLOWS: readonly KeptUndoRealFlow[] = [
     noticeAction: "Undo change",
     recoveryLabel: "Restock change",
     recoveryRestores: "Restock purchase for “Milk” on the shopping list",
+        restore: () => ({ restockPurchaseCount: 0 }),
     otherRoute: "/week",
     prepare: async (page, now) => {
       await openWith(page, now, "/pantry", [
@@ -420,6 +462,7 @@ export const KEPT_UNDO_REAL_FLOWS: readonly KeptUndoRealFlow[] = [
     noticeAction: "Undo change",
     recoveryLabel: "Shopping row change",
     recoveryRestores: "Shopping row “Milk” removed by Got it",
+        restore: () => ({ absentShoppingRowIds: ["milk"] }),
     otherRoute: "/week",
     prepare: async (page, now) => {
       await openWith(page, now, "/pantry", [

@@ -76,6 +76,7 @@ import {
 } from "../../lib/shopping-trip";
 import { emptyReset, serializePersisted, STORAGE_KEY } from "../../lib/storage";
 import type { Item } from "../../lib/types";
+import type { KeptUndoRestoreExpectation } from "./kept-undo-restore-assertions";
 
 export type KeptUndoKind = KeptUndoKeyName;
 
@@ -107,6 +108,8 @@ export interface KeptUndoScenario {
   noticeAction: string;
   recoveryLabel: string;
   recoveryRestores: string;
+  /** Expected storage state after Undo, supplied to the shared assertion helper. */
+  restoreExpectation: KeptUndoRestoreExpectation;
 }
 
 const HOUR = 60 * 60 * 1000;
@@ -242,6 +245,10 @@ export function buildKeptUndoScenario(
         noticeAction: "Undo delete",
         recoveryLabel: "Deleted Pantry item",
         recoveryRestores: "Deleted Pantry item “Milk” and its stock",
+        restoreExpectation: {
+          exactItemIds: ["milk"],
+          items: [{ id: "milk", title: "Milk" }],
+        },
       };
 
     case "restock": {
@@ -271,6 +278,7 @@ export function buildKeptUndoScenario(
         noticeAction: "Undo change",
         recoveryLabel: "Restock change",
         recoveryRestores: "Restock purchase for “Milk” on the shopping list",
+        restoreExpectation: { restockPurchaseCount: 0 },
       };
     }
 
@@ -309,6 +317,7 @@ export function buildKeptUndoScenario(
         noticeAction: "Undo change",
         recoveryLabel: "Shopping row change",
         recoveryRestores: "Shopping row “Milk” removed by Got it",
+        restoreExpectation: { absentShoppingRowIds: ["milk"] },
       };
     }
 
@@ -331,6 +340,7 @@ export function buildKeptUndoScenario(
         noticeAction: "Undo edit",
         recoveryLabel: "Card edit",
         recoveryRestores: "Card details for “Oat milk” from before the edit",
+        restoreExpectation: { items: [{ id: "milk", title: "Milk" }] },
       };
     }
 
@@ -358,6 +368,9 @@ export function buildKeptUndoScenario(
         noticeAction: "Undo repeat",
         recoveryLabel: "Repeat change",
         recoveryRestores: "Repeat schedule for “Milk” from before pausing the repeat",
+        restoreExpectation: {
+          items: [{ id: "milk", repeatPaused: false, repeatCycle: "weekly" }],
+        },
       };
     }
 
@@ -388,6 +401,7 @@ export function buildKeptUndoScenario(
         noticeAction: "Undo complete",
         recoveryLabel: "Completed card",
         recoveryRestores: "Completed card “Milk”",
+        restoreExpectation: { items: [{ id: "milk", status: "open" }] },
       };
     }
 
@@ -423,6 +437,10 @@ export function buildKeptUndoScenario(
         noticeAction: "Undo split",
         recoveryLabel: "Split card",
         recoveryRestores: "Card “Milk” and its 2-minute first step",
+        restoreExpectation: {
+          exactItemIds: ["milk"],
+          items: [{ id: "milk", effortMins: 5 }],
+        },
       };
     }
 
@@ -456,6 +474,7 @@ export function buildKeptUndoScenario(
         recoveryLabel: "Pantry add",
         recoveryRestores:
           "Pantry stock and shopping row for “Milk” from before Add to Pantry",
+        restoreExpectation: { items: [{ id: "milk", quantity: 1 }] },
       };
     }
 
@@ -498,6 +517,12 @@ export function buildKeptUndoScenario(
         noticeAction: "Undo bulk change",
         recoveryLabel: "Bulk close (2 cards)",
         recoveryRestores: "2 closed cards and their repeat copies",
+        restoreExpectation: {
+          items: [
+            { id: "milk", status: "open" },
+            { id: "eggs", status: "open" },
+          ],
+        },
       };
     }
 
@@ -542,6 +567,12 @@ export function buildKeptUndoScenario(
         noticeAction: "Undo bulk move",
         recoveryLabel: "Bulk move (2 cards)",
         recoveryRestores: "2 cards back on their old days",
+        restoreExpectation: {
+          items: [
+            { id: "milk", dueAt: oldDue },
+            { id: "eggs", dueAt: oldDue },
+          ],
+        },
       };
     }
 
@@ -559,6 +590,7 @@ export function buildKeptUndoScenario(
         noticeAction: "Undo clear",
         recoveryLabel: "Review move log clear",
         recoveryRestores: "1 cleared move in the Week review move log",
+        restoreExpectation: { reviewLogIds: ["move-1"] },
       };
 
     case "reminderHistory":
@@ -578,6 +610,7 @@ export function buildKeptUndoScenario(
         noticeAction: "Undo clear",
         recoveryLabel: "Reminder history clear",
         recoveryRestores: "2 cleared reminders in reminder history",
+        restoreExpectation: { reminderCount: 2 },
       };
 
     case "focusHistory":
@@ -612,6 +645,7 @@ export function buildKeptUndoScenario(
         noticeAction: "Undo clear",
         recoveryLabel: "Focus history clear",
         recoveryRestores: "2 cleared focus sessions",
+        restoreExpectation: { focusLogIds: ["f-1", "f-2"] },
       };
 
     case "restore": {
@@ -643,6 +677,10 @@ export function buildKeptUndoScenario(
         recoveryLabel: "Restore undo",
         recoveryRestores:
           "Cards, Sunday Reset checklist, and saved sections from before the last restore",
+        restoreExpectation: {
+          exactItemIds: ["restored-card"],
+          items: [{ id: "restored-card", title: "Restored card", nextAction: "Back again." }],
+        },
       };
     }
 
@@ -703,6 +741,7 @@ export function buildKeptUndoScenario(
         noticeAction: "Undo trip",
         recoveryLabel: "Shopping trip",
         recoveryRestores: "Rows and stock from the last completed shopping trip",
+        restoreExpectation: { items: [{ id: "pasta", quantity: 0 }] },
       };
     }
   }

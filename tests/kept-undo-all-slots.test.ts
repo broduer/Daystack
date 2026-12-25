@@ -11,7 +11,6 @@ import { ToastProvider } from "../components/ui/toast";
 import {
   ALL_KEPT_UNDO_KINDS,
   buildKeptUndoScenario,
-  type KeptUndoKind,
   type KeptUndoScenario,
 } from "./helpers/kept-undo-scenarios";
 import {
@@ -30,11 +29,11 @@ function seedScenario(scenario: KeptUndoScenario): void {
   }
 }
 
-function expectScenarioRestored(id: KeptUndoKind, now: number): void {
+function expectScenarioRestored(scenario: KeptUndoScenario): void {
   const raw = Object.fromEntries(
     KEPT_UNDO_RESTORE_STORAGE_KEYS.map((key) => [key, window.localStorage.getItem(key)]),
   );
-  expect(keptUndoRestoreMismatch(id, raw, now)).toBeNull();
+  expect(keptUndoRestoreMismatch(raw, scenario.restoreExpectation)).toBeNull();
 }
 
 async function mountTree(element: React.ReactElement): Promise<HTMLDivElement> {
@@ -111,7 +110,7 @@ describe("every kept Undo slot kind in Recovery", () => {
 
       expect(window.localStorage.getItem(scenario.copyKey)).toBeNull();
       expect(container.textContent).not.toContain(`Restores ${scenario.recoveryRestores}.`);
-      expectScenarioRestored(id, now);
+      expectScenarioRestored(scenario);
     });
   }
 });
@@ -149,7 +148,7 @@ describe("every kept Undo slot kind as a shared notice", () => {
 
       expect(window.localStorage.getItem(scenario.copyKey)).toBeNull();
       expect(container.querySelectorAll("[data-kept-undo-notice]")).toHaveLength(0);
-      expectScenarioRestored(id, now);
+      expectScenarioRestored(scenario);
     });
   }
 });

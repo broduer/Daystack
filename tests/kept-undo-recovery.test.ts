@@ -31,12 +31,14 @@ import { KEPT_UNDO_TTL_MS } from "../lib/kept-undo";
 import {
   captureKeptUndoRawValues,
   clearAllStoredKeptUndos,
+  formatKeptUndoMadeAt,
   formatKeptUndoTimeLeft,
   loadKeptUndoRecoveryEntries,
   removeStoredKeptUndoCopy,
   restoreKeptUndoRawValues,
 } from "../lib/kept-undo-catalog";
 import { KEPT_UNDO_KEYS } from "../lib/kept-undo-keys";
+import { formatShortDate, formatTime } from "../lib/dates";
 import { emptyRestockState } from "../lib/pantry";
 import {
   completeShoppingTrip,
@@ -549,6 +551,37 @@ describe("kept Undo recovery catalog", () => {
       new Date(NOW.getTime() + KEPT_UNDO_TTL_MS),
     );
     expect(expiredWrites).toEqual([]);
+  });
+
+  it("lists newest copies first and formats when each copy was made", () => {
+    const storage = fakeStorage();
+    const older = new Date(NOW.getTime() - HOUR);
+    const newer = new Date(NOW.getTime() + 30 * 60 * 1000);
+    deletedItemUndoStore.persist(
+      storage,
+      createDeletedItemUndoRecord(
+        { item: item(), index: 0, historyEntryId: null, restockPurchases: [] },
+        older,
+      ),
+    );
+    restockUndoStore.persist(
+      storage,
+      createRestockUndoRecord(
+        { kind: "buy", purchaseId: "buy-milk", itemId: "milk" },
+        "Milk",
+        newer,
+      ),
+    );
+
+    const entries = loadKeptUndoRecoveryEntries(storage, new Date(NOW.getTime() + 2 * HOUR));
+    expect(entries.map((entry) => entry.id)).toEqual(["restock", "deletedItem"]);
+    expect(entries[0]?.savedAt).toBe(newer.toISOString());
+    expect(entries[1]?.savedAt).toBe(older.toISOString());
+
+    expect(formatKeptUndoMadeAt(older.toISOString())).toBe(
+      `Made ${formatShortDate(older)}, ${formatTime(older)}`,
+    );
+    expect(formatKeptUndoMadeAt("not-a-date")).toBe("Made at an unknown time");
   });
 
   it("formats the time left in whole minutes, rounded up", () => {
