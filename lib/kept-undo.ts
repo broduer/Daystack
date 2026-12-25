@@ -40,6 +40,26 @@ export interface KeptUndoActiveCopy {
   copy: KeptUndoCopyMeta;
 }
 
+/** One displayed copy in newest-first order for the Recovery "Undo all" command. */
+export interface KeptUndoAllCommand {
+  id: KeptUndoKeyName;
+  savedAt: string;
+  token: string | null;
+}
+
+export interface KeptUndoAllResult {
+  /** Copies restored before the run stopped or finished. */
+  undone: number;
+  /** Copies the command tried to restore, newest first. */
+  total: number;
+  /** The first copy that could not restore and its refusal. */
+  stopped?: {
+    id: KeptUndoKeyName;
+    savedAt: string;
+    outcome: KeptUndoOutcome;
+  };
+}
+
 export interface KeptUndoToastOptions {
   title: string;
   description: string;

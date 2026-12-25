@@ -197,11 +197,46 @@ function defineClearSlot<TEntry>(spec: {
   };
 }
 
-/** True when every cleared entry survived the live log merge, so nothing was dropped. */
+/** Deep value equality for two clear-log entries, independent of key order. */
+function sameEntryContent(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (
+    typeof left !== "object" ||
+    left === null ||
+    typeof right !== "object" ||
+    right === null
+  ) {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    return left.every((value, index) => sameEntryContent(value, right[index]));
+  }
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftRecord);
+  const rightKeys = Object.keys(rightRecord);
+  if (leftKeys.length !== rightKeys.length) return false;
+  return leftKeys.every(
+    (key) =>
+      Object.prototype.hasOwnProperty.call(rightRecord, key) &&
+      sameEntryContent(leftRecord[key], rightRecord[key]),
+  );
+}
+
+/**
+ * True when every cleared entry survived the live log merge with the same
+ * content, so nothing was dropped and no same-id live entry was edited.
+ */
 function restoredAllCleared<T extends { id: string }>(restored: T[], cleared: T[]): boolean {
   if (cleared.length === 0) return true;
-  const ids = new Set(restored.map((entry) => entry.id));
-  return cleared.every((entry) => ids.has(entry.id));
+  const restoredById = new Map(restored.map((entry) => [entry.id, entry]));
+  return cleared.every((entry) => {
+    const restoredEntry = restoredById.get(entry.id);
+    return restoredEntry !== undefined && sameEntryContent(restoredEntry, entry);
+  });
 }
 
 function restockRestores(record: KeptActionRecord<RestockUndoPayload>): string {

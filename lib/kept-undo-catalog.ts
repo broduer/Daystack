@@ -1,3 +1,4 @@
+import { formatShortDate, formatTime, parseIso } from "./dates";
 import { KEPT_UNDO_KEYS, type KeptUndoKeyName } from "./kept-undo-keys";
 import {
   KEPT_UNDO_SLOTS,
@@ -207,7 +208,17 @@ export function loadKeptUndoRecoveryEntries(
     });
   }
 
-  return entries.sort((a, b) => a.expiresAt - b.expiresAt);
+  return entries.sort((a, b) => {
+    const savedDiff = Date.parse(b.savedAt) - Date.parse(a.savedAt);
+    return savedDiff !== 0 ? savedDiff : a.id.localeCompare(b.id);
+  });
+}
+
+/** Plain time when a kept copy was made, such as “Made Dec 24, 11:30 PM”. */
+export function formatKeptUndoMadeAt(savedAt: string): string {
+  const date = parseIso(savedAt);
+  if (!date) return "Made at an unknown time";
+  return `Made ${formatShortDate(date)}, ${formatTime(date)}`;
 }
 
 /** Time left text for a kept Undo copy, rounded up to the next minute. */

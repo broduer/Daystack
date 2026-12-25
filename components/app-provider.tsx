@@ -15,6 +15,8 @@ import {
   keptUndoCopyToken,
   type KeptClearUndoInfo,
   type KeptUndoActiveCopy,
+  type KeptUndoAllCommand,
+  type KeptUndoAllResult,
   type KeptUndoOutcome,
 } from "@/lib/kept-undo";
 import type {
@@ -158,6 +160,8 @@ interface AppContextValue {
   undoKeptCopy: (id: KeptUndoRecoveryId, expectedToken?: string) => KeptUndoOutcome;
   /** Undoes the newest active kept copy, refusing a stale command token. */
   undoNewestKeptCopy: (expectedToken?: string) => KeptUndoOutcome;
+  /** Undoes copies newest first and stops at the first copy that cannot restore. */
+  undoAllKeptCopies: (command?: readonly KeptUndoAllCommand[]) => KeptUndoAllResult;
   quickRepeatAction: (id: string, action: QuickRepeatAction) => QuickRepeatResult | null;
   changeQuickRepeatCycle: (
     id: string,
@@ -529,6 +533,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [liveKeptCopies, undoKeptCopy],
   );
 
+  const undoAllKeptCopies = React.useCallback(
+    (command?: readonly KeptUndoAllCommand[]): KeptUndoAllResult => {
+      const list: KeptUndoAllCommand[] = command
+        ? command.map((entry) => ({ ...entry }))
+        : liveKeptCopies(new Date()).map((copy) => ({
+            id: copy.id,
+            savedAt: copy.savedAt,
+            token: copy.token,
+          }));
+      list.sort((a, b) => {
+        const time = Date.parse(b.savedAt) - Date.parse(a.savedAt);
+        return time !== 0 ? time : a.id.localeCompare(b.id);
+      });
+      let undone = 0;
+      for (const entry of list) {
+        const outcome: KeptUndoOutcome =
+          entry.token === null
+            ? { undone: false, reason: "missing" }
+            : undoKeptCopy(entry.id, entry.token);
+        if (!outcome.undone) {
+          return {
+            undone,
+            total: list.length,
+            stopped: { id: entry.id, savedAt: entry.savedAt, outcome },
+          };
+        }
+        undone += 1;
+      }
+      return { undone, total: list.length };
+    },
+    [liveKeptCopies, undoKeptCopy],
+  );
+
   // Load once from local storage after mount, so server and client HTML match.
   React.useEffect(() => {
     let loaded: PersistedState | null = null;
@@ -794,6 +831,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       getKeptUndoCopyToken,
       undoKeptCopy,
       undoNewestKeptCopy,
+      undoAllKeptCopies,
       getShoppingTripUndoToken,
       undoShoppingTripSummary,
       moveReviewToToday,
@@ -833,6 +871,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       getKeptUndoCopyToken,
       undoKeptCopy,
       undoNewestKeptCopy,
+      undoAllKeptCopies,
       getShoppingTripUndoToken,
       undoShoppingTripSummary,
       moveReviewToToday,
