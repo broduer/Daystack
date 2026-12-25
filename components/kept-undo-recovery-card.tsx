@@ -8,7 +8,11 @@ import {
   clearBrowserStorageValue,
   getBrowserUndoStorage,
 } from "@/lib/browser-storage";
-import { keptUndoFailureDescription, keptUndoOutcomeToast } from "@/lib/kept-undo";
+import {
+  keptUndoFailureDescription,
+  keptUndoOutcomeToast,
+  type KeptUndoAllResult,
+} from "@/lib/kept-undo";
 import {
   formatKeptUndoMadeAt,
   formatKeptUndoTimeLeft,
@@ -114,10 +118,56 @@ export function KeptUndoRecoveryList({
   );
 }
 
+interface SkippedUndoAllCopy {
+  id: KeptUndoRecoveryId;
+  savedAt: string;
+  label: string;
+}
+
+interface PendingUndoAll {
+  stopped: SkippedUndoAllCopy;
+  remaining: KeptUndoRecoveryEntry[];
+}
+
+function undoAllCopyKey(entry: { id: KeptUndoRecoveryId; savedAt: string }): string {
+  return `${entry.id}@${entry.savedAt}`;
+}
+
+function formatSkippedCopyLabels(labels: readonly string[]): string {
+  const unique = labels.filter((label, index) => labels.indexOf(label) === index);
+  if (unique.length === 0) return "";
+  if (unique.length === 1) return unique[0]!;
+  return `${unique.slice(0, -1).join(", ")} and ${unique[unique.length - 1]!}`;
+}
+
+function undoAllFinishedMessage(undone: number, skippedLabels: readonly string[]): string {
+  const skipped = formatSkippedCopyLabels(skippedLabels);
+  const base =
+    undone === 0
+      ? "No more copies to undo."
+      : undone === 1
+        ? "1 kept copy undone."
+        : `${undone} kept copies undone.`;
+  return skipped ? `Skipped ${skipped}. ${base}` : base;
+}
+
+function undoAllStoppedMessage(
+  undone: number,
+  total: number,
+  label: string,
+  description: string,
+  skippedLabels: readonly string[],
+): string {
+  const skipped = formatSkippedCopyLabels(skippedLabels);
+  const skippedPart = skipped ? ` Skipped ${skipped}.` : "";
+  return `Undid ${undone} of ${total}.${skippedPart} Stopped at ${label}: ${description}`;
+}
+
 /**
  * Settings Recovery card. It loads the Undo history newest first, follows
  * storage changes, updates the time left, never lists an expired copy, and
  * runs one plain "Undo all" that stops at the first copy that cannot restore.
+ * Continue skips the stopped copy and runs the older copies that remain.
  */
 export function KeptUndoRecoveryCard() {
   const app = useOptionalApp();
@@ -125,6 +175,9 @@ export function KeptUndoRecoveryCard() {
   const [entries, setEntries] = React.useState<KeptUndoRecoveryEntry[]>([]);
   const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
   const [undoAllMessage, setUndoAllMessage] = React.useState<string | null>(null);
+  const [skippedCopies, setSkippedCopies] = React.useState<SkippedUndoAllCopy[]>([]);
+  const [pendingUndoAll, setPendingUndoAll] = React.useState<PendingUndoAll | null>(null);
+  const undoingAllRef = React.useRef(false);
 
   const refresh = React.useCallback(() => {
     const now = new Date();
@@ -142,6 +195,7 @@ export function KeptUndoRecoveryCard() {
     refresh();
     const onCopiesChanged = () => {
       setUndoAllMessage(null);
+      if (undoingAllRef.current) return;
       refresh();
     };
     const onStorage = (event: StorageEvent) => {
@@ -168,6 +222,15 @@ export function KeptUndoRecoveryCard() {
     return () => window.clearTimeout(timer);
   }, [entries, refresh]);
 
+  const skippedKeys = React.useMemo(
+    () => new Set(skippedCopies.map(undoAllCopyKey)),
+    [skippedCopies],
+  );
+  const eligibleEntries = React.useMemo(
+    () => entries.filter((entry) => !skippedKeys.has(undoAllCopyKey(entry))),
+    [entries, skippedKeys],
+  );
+
   const handleClear = React.useCallback(
     (id: KeptUndoRecoveryId) => {
       clearBrowserStorageValue(keptUndoStorageKey(id));
@@ -182,42 +245,102 @@ export function KeptUndoRecoveryCard() {
     refresh();
   }, [refresh]);
 
+  const applyUndoAllResult = React.useCallback(
+    (
+      result: KeptUndoAllResult,
+      candidates: KeptUndoRecoveryEntry[],
+      skipped: SkippedUndoAllCopy[],
+    ) => {
+      const skippedLabels = skipped.map((copy) => copy.label);
+      if (result.stopped) {
+        const stoppedIndex = candidates.findIndex(
+          (entry) =>
+            entry.id === result.stopped!.id && entry.savedAt === result.stopped!.savedAt,
+        );
+        const stoppedEntry =
+          stoppedIndex >= 0
+            ? candidates[stoppedIndex]
+            : candidates.find((entry) => entry.id === result.stopped!.id);
+        const label = stoppedEntry?.label ?? result.stopped.id;
+        const description = keptUndoFailureDescription(
+          result.stopped.outcome.reason,
+          stoppedEntry?.copy ?? { failureChanged: "This kept copy could not restore." },
+        );
+        setPendingUndoAll({
+          stopped: { id: result.stopped.id, savedAt: result.stopped.savedAt, label },
+          remaining: stoppedIndex >= 0 ? candidates.slice(stoppedIndex + 1) : [],
+        });
+        setUndoAllMessage(
+          undoAllStoppedMessage(result.undone, result.total, label, description, skippedLabels),
+        );
+        toastContext?.toast({
+          title: "Could not undo all copies",
+          description: `${label}: ${description}`,
+          tone: "danger",
+        });
+        return;
+      }
+      setPendingUndoAll(null);
+      const message = undoAllFinishedMessage(result.undone, skippedLabels);
+      setUndoAllMessage(message);
+      if (result.undone > 0) {
+        toastContext?.toast({
+          title: "Kept copies undone",
+          description: message,
+          tone: "success",
+        });
+      } else if (skippedLabels.length > 0) {
+        toastContext?.toast({
+          title: "No more copies to undo",
+          description: message,
+          tone: "default",
+        });
+      }
+    },
+    [toastContext],
+  );
+
+  const runUndoAllCandidates = React.useCallback(
+    (candidates: KeptUndoRecoveryEntry[], skipped: SkippedUndoAllCopy[]) => {
+      if (!app) return null;
+      const skippedSet = new Set(skipped.map(undoAllCopyKey));
+      const list = candidates.filter((entry) => !skippedSet.has(undoAllCopyKey(entry)));
+      let result: KeptUndoAllResult = { undone: 0, total: 0 };
+      if (list.length > 0) {
+        const commands = list.map((entry) => ({
+          id: entry.id,
+          savedAt: entry.savedAt,
+          token: app.getKeptUndoCopyToken(entry.id),
+        }));
+        undoingAllRef.current = true;
+        try {
+          result = app.undoAllKeptCopies(commands);
+        } finally {
+          undoingAllRef.current = false;
+        }
+      }
+      // Storage events from the run were deferred; refresh the list once at the end.
+      refresh();
+      return { result, candidates: list };
+    },
+    [app, refresh],
+  );
+
   const handleUndoAll = React.useCallback(() => {
-    if (!app || entries.length === 0) return;
-    const displayEntries = [...entries];
-    const result = app.undoAllKeptCopies(
-      displayEntries.map((entry) => ({
-        id: entry.id,
-        savedAt: entry.savedAt,
-        token: app.getKeptUndoCopyToken(entry.id),
-      })),
-    );
-    if (result.stopped) {
-      const stoppedEntry = displayEntries.find((entry) => entry.id === result.stopped?.id);
-      const label = stoppedEntry?.label ?? result.stopped.id;
-      const description = keptUndoFailureDescription(
-        result.stopped.outcome.reason,
-        stoppedEntry?.copy ?? { failureChanged: "This kept copy could not restore." },
-      );
-      const message = `Undid ${result.undone} of ${result.total}. Stopped at ${label}: ${description}`;
-      setUndoAllMessage(message);
-      toastContext?.toast({
-        title: "Could not undo all copies",
-        description: `${label}: ${description}`,
-        tone: "danger",
-      });
-    } else {
-      const message =
-        result.undone === 1 ? "1 kept copy undone." : `${result.undone} kept copies undone.`;
-      setUndoAllMessage(message);
-      toastContext?.toast({
-        title: "Kept copies undone",
-        description: message,
-        tone: "success",
-      });
-    }
-    refresh();
-  }, [app, entries, refresh, toastContext]);
+    if (!app || eligibleEntries.length === 0) return;
+    const batch = runUndoAllCandidates(eligibleEntries, skippedCopies);
+    if (!batch) return;
+    applyUndoAllResult(batch.result, batch.candidates, skippedCopies);
+  }, [app, eligibleEntries, skippedCopies, runUndoAllCandidates, applyUndoAllResult]);
+
+  const handleContinue = React.useCallback(() => {
+    if (!app || !pendingUndoAll) return;
+    const skipped = [...skippedCopies, pendingUndoAll.stopped];
+    setSkippedCopies(skipped);
+    const batch = runUndoAllCandidates(pendingUndoAll.remaining, skipped);
+    if (!batch) return;
+    applyUndoAllResult(batch.result, batch.candidates, skipped);
+  }, [app, pendingUndoAll, skippedCopies, runUndoAllCandidates, applyUndoAllResult]);
 
   return (
     <section
@@ -233,8 +356,8 @@ export function KeptUndoRecoveryCard() {
       </h2>
       <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
         Every active Undo copy is kept for 24 hours. Undo puts it back. Clear removes the copy right
-        away. Undo all runs the list from newest to oldest and stops at the first copy that cannot
-        restore.
+        away. Undo all runs the list from newest to oldest. If a copy cannot restore, Undo all stops
+        and says why. Continue skips that copy and undoes the older usable copies.
       </p>
       {entries.length > 0 ? (
         <div className="mt-4 flex flex-wrap items-end justify-between gap-2">
@@ -242,16 +365,29 @@ export function KeptUndoRecoveryCard() {
             <h3 className="text-sm font-semibold text-ink">Undo history</h3>
             <p className="mt-0.5 text-[11px] text-faint">Newest copies first.</p>
           </div>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={!app}
-            onClick={handleUndoAll}
-            className="h-11 shrink-0 px-4 text-xs"
-          >
-            Undo all
-          </Button>
+          {pendingUndoAll ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={!app}
+              onClick={handleContinue}
+              className="h-11 shrink-0 px-4 text-xs"
+            >
+              Continue
+            </Button>
+          ) : eligibleEntries.length > 0 ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={!app}
+              onClick={handleUndoAll}
+              className="h-11 shrink-0 px-4 text-xs"
+            >
+              Undo all
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {undoAllMessage ? (
