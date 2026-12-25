@@ -536,6 +536,23 @@ Result: PASSED — 9 checks passed (7 page routes, 2 endpoints).
 
 This round passed `npm run typecheck`, `npx tsc --noEmit --strict --noUnusedLocals --noUnusedParameters`, `npm test` (**595 tests** in 66 suites), `npm run test:browser` (51 Playwright tests at 390px on a fresh production build, 51 passed in 1.4m), `npm run build`, `npm run build:mobile`, and `npm run ios:sync` (Capacitor copied `out/` and wrote `@capacitor/local-notifications@9.0.1` into `Package.swift`). Production was inspected after the deploy: `published: true`, deployed at `2026-12-24T23:03:42.055Z`. The browser checks above ran on the local production build of the same commit; the live route check covered the deployed site. Commits: `b91822e` shared restore/trip notices and reason-aware clear-log refusals; `f02f6b0` unit tests; `d532b57` browser tests; `64f849e` README; `01487c4` fresh-notice clock fix from audit; `4c95e5a` key coverage and real restore/trip browser flows; `2d1f322` README test records. The audit fix makes the shared notice recompute its clock when copies change and clamp against the copy start time, so a new copy shows `24h left` and never `24h 1m left`.
 
+**Live verification for the preview batch actions, cross-tab skip notice, and focus return deploy (`2026-12-25T02:38:45Z`):** The deploy succeeded and production is published at [https://daystack.freebuff.site](https://daystack.freebuff.site); inspect showed `published: true` and deployed at `2026-12-25T02:38:45.008Z`. Commits pushed on branch `freebuff/755ba9025187d5bda780c8df`: `70bd312` (feature), `52627fb` (tests), and `6565fdf` (screenshots and README). Local checks before deploy: typecheck and strict unused checks pass; `npm test` passes 676 tests in 74 suites; production build, mobile export, and iOS sync pass; `npm run test:browser` passes 77 tests in 2.5 minutes, including Undo all from the batch preview with a changed copy dropped and a ready copy restored, a copy that expires while the panel is open dropping live, the cross-tab skip notice added and cleared with the Recovery link, and focus return from Preview. Review fixes: the batch preview and the panel action share one drop-and-continue preflight model so the panel shows copies that will drop before writing, an all-dropped Undo all refreshes Recovery rows, skip changes announce locally on Settings while the global notice suppresses its own live region there to avoid doubles, focus falls back to main content if a toast closes while its preview is open, and tests cover preview Continue with only dropped copies plus Escape and fallback focus return. `npm run check:live` passed all nine checks after the deploy:
+
+```text
+Daystack live check — https://daystack.freebuff.site
+Route          Status     Time       Bytes  Result
+/               200     1.00s     42650 B  OK
+/dump           200     0.93s     43043 B  OK
+/pantry         200     0.31s     43096 B  OK
+/vault          200     0.26s     42828 B  OK
+/week           200     0.21s     43082 B  OK
+/search         200     0.20s     42901 B  OK
+/settings       200     0.22s     42848 B  OK
+/api/parse      400     0.08s        40 B  OK (expected 400)
+/share-target   303     0.29s         0 B  OK (redirects to /dump)
+Result: PASSED — 9 checks passed (7 page routes, 2 endpoints).
+```
+
 **Live verification for the batch preview, notice/toast Preview, and cross-tab skip sync deploy (`2026-12-25T01:59:32Z`):** The deploy succeeded and production is published at [https://daystack.freebuff.site](https://daystack.freebuff.site); inspect showed `published: true` and deployed at `2026-12-25T01:59:32.006Z`. Commits pushed on branch `freebuff/755ba9025187d5bda780c8df`: `6dc5a60` (feature), `8e0afd9` (tests), and `f9b477e` (screenshots and README). Local checks before deploy: typecheck and strict unused checks pass; `npm test` passes 665 tests in 73 suites; production build, mobile export, and iOS sync pass; `npm run test:browser` passes 74 tests in 3.2 minutes, including batch preview full, skipped, and empty cases, kept notice and toast Preview with a refusal copy, and a two-tab skip added then cleared. Review fixes: an empty batch says no copies are ready and skipped copies stay skipped, the preview dialog says Undo stays on the notice or toast, toast Preview buttons have 44px targets, and a remaining copy changed before Continue is named in the batch preview. `npm run check:live` passed all nine checks after the deploy:
 
 ```text
