@@ -90,7 +90,7 @@ export function SearchView() {
     getKeptActionToken,
   } = useApp();
   const { toast } = useToast();
-  const { undoAction } = useKeptActionToast();
+  const { undoAction, previewAction } = useKeptActionToast();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -250,6 +250,7 @@ export function SearchView() {
         title: `Closed ${count} ${count === 1 ? "card" : "cards"}`,
         description: "They moved to Done and left the active stack.",
         tone: "success",
+        preview: previewAction("bulkCards"),
         action: undoAction(() => undoKeptAction("bulkCards", undoToken), {
           success: BULK_CARDS_UNDO_SUCCESS,
           failure: {
@@ -269,6 +270,7 @@ export function SearchView() {
       title: `Snoozed ${count} ${count === 1 ? "card" : "cards"}`,
       description: "They come back tomorrow at 8:00 AM.",
       tone: "default",
+      preview: previewAction("bulkCards"),
       action: undoAction(() => undoKeptAction("bulkCards", undoToken), {
         success: BULK_CARDS_UNDO_SUCCESS,
         failure: {

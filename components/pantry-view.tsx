@@ -91,7 +91,7 @@ export function PantryView() {
   } = useApp();
   const complete = useCompletion();
   const { toast } = useToast();
-  const { runUndo } = useKeptActionToast();
+  const { runUndo, previewAction } = useKeptActionToast();
   const now = useNow();
   const [addOpen, setAddOpen] = React.useState(false);
   const [deletingItem, setDeletingItem] = React.useState<Item | null>(null);
@@ -173,6 +173,7 @@ export function PantryView() {
       title: `Deleted · ${title}`,
       description: "Removed from Pantry. Its item history is kept. Undo is kept for 24 hours.",
       tone: "default",
+      preview: previewAction("deletedItem"),
       action: { label: "Undo", onClick: () => handleUndoDelete(undoToken) },
     });
   };
@@ -188,6 +189,7 @@ export function PantryView() {
         expiry ? ` New expiry ${formatShortDate(expiry)}.` : ""
       }`,
       tone: "success",
+      preview: previewAction("restock"),
       action: { label: "Undo", onClick: () => handleUndoRestock(undoToken) },
     });
   };
@@ -213,6 +215,7 @@ export function PantryView() {
         expiry ? ` New expiry ${formatShortDate(expiry)}.` : ""
       }`,
       tone: "success",
+      preview: previewAction("restock"),
       action: {
         label: "Undo",
         onClick: () => handleUndoRestock(undoToken),

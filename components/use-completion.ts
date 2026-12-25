@@ -19,7 +19,7 @@ interface CompleteToastOptions {
 export function useCompletion() {
   const { completeItem, undoKeptAction, getKeptActionToken } = useApp();
   const { toast } = useToast();
-  const { undoAction } = useKeptActionToast();
+  const { undoAction, previewAction } = useKeptActionToast();
 
   return React.useCallback(
     (item: Item, options: CompleteToastOptions): CompleteResult | null => {
@@ -30,6 +30,7 @@ export function useCompletion() {
         title: `${options.title} · ${result.title}`,
         description: options.describe(result),
         tone: "success",
+        preview: previewAction("cardComplete"),
         action: undoAction(() => undoKeptAction("cardComplete", undoToken), {
           success: {
             title: "Complete undone",
@@ -45,6 +46,6 @@ export function useCompletion() {
       });
       return result;
     },
-    [completeItem, undoKeptAction, getKeptActionToken, toast, undoAction],
+    [completeItem, undoKeptAction, getKeptActionToken, toast, undoAction, previewAction],
   );
 }

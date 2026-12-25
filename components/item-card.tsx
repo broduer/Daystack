@@ -48,7 +48,7 @@ export function ItemCard({ entry, now, index = 0 }: { entry: ScoredItem; now: Da
     useApp();
   const complete = useCompletion();
   const { toast } = useToast();
-  const { undoAction } = useKeptActionToast();
+  const { undoAction, previewAction } = useKeptActionToast();
   const [leaving, setLeaving] = React.useState(false);
   const timeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -107,6 +107,7 @@ export function ItemCard({ entry, now, index = 0 }: { entry: ScoredItem; now: Da
       title: "Split into a 2-minute start",
       description: "A small “Start:” card is waiting at the top of Do Now. The rest stays on this card.",
       tone: "success",
+      preview: previewAction("cardSplit"),
       action: undoAction(() => undoKeptAction("cardSplit", undoToken), {
         success: {
           title: "Split undone",

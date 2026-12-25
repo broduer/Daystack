@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
+import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { useApp } from "@/components/app-provider";
 import { useFocus } from "@/components/focus-provider";
 import { ReminderHistoryList } from "@/components/reminder-history-list";
@@ -31,6 +32,7 @@ export function SettingsView() {
   } = useApp();
   const { notify, toggleNotify } = useFocus();
   const { toast } = useToast();
+  const { previewAction } = useKeptActionToast();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const [nativePlatform] = React.useState<NativeReminderPlatform | null>(() =>
     getNativeReminderPlatform(),
@@ -110,6 +112,7 @@ export function SettingsView() {
       description: `${count === 1 ? "1 reminder is" : `${count} reminders are`} hidden for now. Undo is kept for 24 hours.`,
       tone: "success",
       duration: 7000,
+      preview: previewAction("reminderHistory"),
       action: {
         label: "Undo",
         onClick: () => handleUndoClearReminderHistory(count, undoToken),

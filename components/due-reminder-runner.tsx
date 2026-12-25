@@ -122,7 +122,7 @@ export function DueReminderRunner() {
   } = useApp();
   const { notify, hydrated: focusHydrated } = useFocus();
   const { toast } = useToast();
-  const { runUndo } = useKeptActionToast();
+  const { runUndo, previewAction } = useKeptActionToast();
   const toastRef = React.useRef(toast);
   toastRef.current = toast;
   const historyRef = React.useRef(reminderHistory);
@@ -163,6 +163,7 @@ export function DueReminderRunner() {
                 ? `Next one is scheduled for ${formatShortDate(result.nextDate)}.`
                 : `“${result.title}” marked done.`,
             tone: "success",
+            preview: previewAction("cardComplete"),
             action: {
               label: "Undo",
               onClick: () => {
@@ -218,6 +219,7 @@ export function DueReminderRunner() {
       undoKeptAction,
       getKeptActionToken,
       runUndo,
+      previewAction,
       snoozeDueReminder,
       items,
       recordReminderEvents,

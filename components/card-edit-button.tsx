@@ -68,7 +68,7 @@ export function CardEditButton({ item, className }: { item: Item; className?: st
 export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => void }) {
   const { updateItem, undoKeptAction, getKeptActionToken } = useApp();
   const { toast } = useToast();
-  const { undoAction } = useKeptActionToast();
+  const { undoAction, previewAction } = useKeptActionToast();
   const [input, setInput] = React.useState<CardEditInput>(() => cardEditInputFromItem(item));
   const [errors, setErrors] = React.useState<CardEditErrors>({});
   const idPrefix = `card-edit-${React.useId().replace(/:/g, "")}`;
@@ -154,6 +154,7 @@ export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => v
       title: "Card saved",
       description: `“${saved.title}” is updated.`,
       tone: "success",
+      preview: previewAction("cardEdit"),
       action: undoAction(() => undoKeptAction("cardEdit", undoToken), {
         success: {
           title: "Edit undone",

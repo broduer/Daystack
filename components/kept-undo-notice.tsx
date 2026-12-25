@@ -7,12 +7,16 @@ import { Button } from "@/components/ui/button";
 export function KeptUndoNotice({
   message,
   onUndo,
+  onPreview,
   actionLabel = "Undo clear",
+  previewLabel = "Preview kept Undo",
   timeLeft,
 }: {
   message: React.ReactNode;
   onUndo: () => void;
+  onPreview?: () => void;
   actionLabel?: string;
+  previewLabel?: string;
   timeLeft?: string;
 }) {
   return (
@@ -31,15 +35,30 @@ export function KeptUndoNotice({
           </p>
         ) : null}
       </div>
-      <Button
-        type="button"
-        variant="secondary"
-        size="sm"
-        onClick={() => onUndo()}
-        className="h-11 px-3 text-xs"
-      >
-        {actionLabel}
-      </Button>
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+        {onPreview ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => onPreview()}
+            aria-label={previewLabel}
+            data-kept-undo-notice-preview
+            className="h-11 px-3 text-xs"
+          >
+            Preview
+          </Button>
+        ) : null}
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() => onUndo()}
+          className="h-11 px-3 text-xs"
+        >
+          {actionLabel}
+        </Button>
+      </div>
     </div>
   );
 }

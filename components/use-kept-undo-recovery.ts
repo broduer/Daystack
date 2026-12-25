@@ -18,6 +18,7 @@ import {
 } from "@/lib/kept-undo-catalog";
 import { KEPT_UNDO_KEYS } from "@/lib/kept-undo-keys";
 import {
+  SKIPPED_UNDO_ALL_STORAGE_KEY,
   addSkippedUndoAllCopy,
   persistStoredSkippedUndoAllCopies,
   readStoredSkippedUndoAllCopies,
@@ -92,8 +93,9 @@ function undoAllStoppedMessage(
 
 /**
  * One hook for the Recovery list, Undo all, and Continue. It owns skipped-copy
- * persistence, defers list refreshes while a batch runs, and refreshes the
- * Recovery list exactly once at the end of each batch.
+ * persistence, syncs skips with other tabs, defers list refreshes while a
+ * batch runs, and refreshes the Recovery list exactly once at the end of each
+ * batch.
  */
 export function useKeptUndoRecovery({
   app,
@@ -106,7 +108,9 @@ export function useKeptUndoRecovery({
   const [skippedCopies, setSkippedCopies] = React.useState<SkippedUndoAllCopy[]>([]);
   const [pendingUndoAll, setPendingUndoAll] = React.useState<PendingUndoAll | null>(null);
   const undoingAllRef = React.useRef(false);
+  const pendingSkippedSyncRef = React.useRef(false);
   const skippedRef = React.useRef<SkippedUndoAllCopy[]>([]);
+  const entriesRef = React.useRef<KeptUndoRecoveryEntry[]>([]);
 
   const refresh = React.useCallback(() => {
     const now = new Date();
@@ -117,6 +121,7 @@ export function useKeptUndoRecovery({
     } catch {
       next = [];
     }
+    entriesRef.current = next;
     setEntries(next);
     const reconciled = reconcileSkippedUndoAllCopies(skippedRef.current, next);
     if (!sameSkippedUndoAllCopies(reconciled, skippedRef.current)) {
@@ -125,6 +130,20 @@ export function useKeptUndoRecovery({
       persistStoredSkippedUndoAllCopies(getBrowserUndoStorage(), reconciled);
     }
   }, [loadEntries]);
+
+  // Reads the skipped list written by another tab and reconciles it with the
+  // active copies this tab already shows.
+  const syncSkippedFromStorage = React.useCallback(() => {
+    const stored = readStoredSkippedUndoAllCopies(getBrowserUndoStorage());
+    const reconciled = reconcileSkippedUndoAllCopies(stored, entriesRef.current);
+    if (!sameSkippedUndoAllCopies(reconciled, skippedRef.current)) {
+      skippedRef.current = reconciled;
+      setSkippedCopies(reconciled);
+    }
+    if (!sameSkippedUndoAllCopies(reconciled, stored)) {
+      persistStoredSkippedUndoAllCopies(getBrowserUndoStorage(), reconciled);
+    }
+  }, []);
 
   React.useEffect(() => {
     const loaded = readStoredSkippedUndoAllCopies(getBrowserUndoStorage());
@@ -137,7 +156,16 @@ export function useKeptUndoRecovery({
       refresh();
     };
     const onStorage = (event: StorageEvent) => {
-      if (event.key === null || Object.values(KEPT_UNDO_KEYS).includes(event.key as never)) {
+      const key = event.key;
+      if (key === SKIPPED_UNDO_ALL_STORAGE_KEY) {
+        if (undoingAllRef.current) {
+          pendingSkippedSyncRef.current = true;
+          return;
+        }
+        syncSkippedFromStorage();
+        return;
+      }
+      if (key === null || Object.values(KEPT_UNDO_KEYS).includes(key as never)) {
         onCopiesChanged();
       }
     };
@@ -149,7 +177,7 @@ export function useKeptUndoRecovery({
       window.removeEventListener(SHOPPING_TRIP_SUMMARY_CHANGED_EVENT, onCopiesChanged);
       window.clearInterval(timer);
     };
-  }, [refresh]);
+  }, [refresh, syncSkippedFromStorage]);
 
   // Remove expired entries at their exact 24-hour boundary, not on the next tick.
   React.useEffect(() => {
@@ -191,6 +219,38 @@ export function useKeptUndoRecovery({
       return tokenFor(candidate.entry.id) === candidate.token;
     });
   }, [pendingUndoAll, skippedCopies, entries, tokenFor]);
+
+  const pendingDropped = React.useMemo(() => {
+    if (!pendingUndoAll) return [];
+    return pendingUndoAll.remaining.filter(
+      (candidate) => !pendingCandidates.includes(candidate),
+    );
+  }, [pendingUndoAll, pendingCandidates]);
+
+  const canContinue = pendingUndoAll !== null && pendingCandidates.length > 0;
+  const batchEntries = React.useMemo(
+    () => (canContinue ? pendingCandidates.map((candidate) => candidate.entry) : eligibleEntries),
+    [canContinue, pendingCandidates, eligibleEntries],
+  );
+  const batchSkippedLabels = React.useMemo(() => {
+    let copies: SkippedUndoAllCopy[] = [];
+    for (const copy of skippedCopies) copies = addSkippedUndoAllCopy(copies, copy);
+    if (canContinue && pendingUndoAll) {
+      for (const copy of [...pendingUndoAll.skipped, pendingUndoAll.stopped]) {
+        copies = addSkippedUndoAllCopy(copies, copy);
+      }
+    }
+    const labels = copies
+      .map((copy) => copy.label)
+      .filter((label, index, all) => all.indexOf(label) === index);
+    if (canContinue) {
+      for (const candidate of pendingDropped) {
+        const label = candidate.entry.label;
+        if (!labels.includes(label)) labels.push(label);
+      }
+    }
+    return labels;
+  }, [canContinue, pendingDropped, pendingUndoAll, skippedCopies]);
 
   const handleClear = React.useCallback(
     (id: KeptUndoRecoveryId) => {
@@ -297,11 +357,16 @@ export function useKeptUndoRecovery({
           undoingAllRef.current = false;
         }
       }
-      // Storage events from the run were deferred; refresh the list once at the end.
+      // Storage events from the run were deferred; read a remote skip change
+      // and refresh the list once at the end.
+      if (pendingSkippedSyncRef.current) {
+        pendingSkippedSyncRef.current = false;
+        syncSkippedFromStorage();
+      }
       refresh();
       return { result, candidates: list };
     },
-    [app, refresh],
+    [app, refresh, syncSkippedFromStorage],
   );
 
   const handleUndoAll = React.useCallback(() => {
@@ -342,7 +407,10 @@ export function useKeptUndoRecovery({
     nowMs,
     undoAllMessage,
     eligibleEntries,
-    canContinue: pendingUndoAll !== null && pendingCandidates.length > 0,
+    canContinue,
+    batchEntries,
+    batchSkippedLabels,
+    skippedCopyKeys: skippedKeys as ReadonlySet<string>,
     handleClear,
     handleUndoDone,
     handleUndoAll,

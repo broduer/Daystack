@@ -10,6 +10,8 @@ export interface ToastOptions {
   description?: string;
   tone?: ToastTone;
   action?: ToastAction;
+  /** Read-only Preview button shown beside the action, such as Undo. */
+  preview?: ToastAction;
   /** Several buttons shown under the message, such as snooze choices. */
   actions?: ToastAction[];
   duration?: number;
@@ -33,8 +35,13 @@ export function removeToastRecord(previous: ToastRecord[], id: number): ToastRec
 }
 
 /** Actions keep a toast open longer. A duration of 0 stays until dismissed. */
-export function toastDuration(options: Pick<ToastOptions, "action" | "actions" | "duration">): number {
+export function toastDuration(
+  options: Pick<ToastOptions, "action" | "preview" | "actions" | "duration">,
+): number {
   if (options.duration !== undefined) return options.duration;
-  const hasActions = Boolean(options.action) || (options.actions?.length ?? 0) > 0;
+  const hasActions =
+    Boolean(options.action) ||
+    Boolean(options.preview) ||
+    (options.actions?.length ?? 0) > 0;
   return hasActions ? TOAST_ACTION_DURATION_MS : TOAST_DEFAULT_DURATION_MS;
 }

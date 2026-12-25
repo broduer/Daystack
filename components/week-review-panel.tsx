@@ -54,7 +54,7 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
     getKeptActionToken,
   } = useApp();
   const { toast } = useToast();
-  const { undoAction } = useKeptActionToast();
+  const { undoAction, previewAction } = useKeptActionToast();
   const bulkMoveMessages = React.useMemo(
     () => ({
       success: BULK_CARDS_UNDO_SUCCESS,
@@ -142,6 +142,7 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
         description,
         tone: "success",
         duration: 7000,
+        preview: previewAction("reviewBulkMove"),
         action: undoAction(
           () => undoKeptAction("reviewBulkMove", undoToken),
           bulkMoveMessages,

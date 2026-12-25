@@ -3,6 +3,7 @@
 import * as React from "react";
 import { KeptUndoNotice } from "@/components/kept-undo-notice";
 import { useApp } from "@/components/app-provider";
+import { useOptionalKeptUndoPreviewDialog } from "@/components/kept-undo-preview-context";
 import { Button } from "@/components/ui/button";
 import { useOptionalToast } from "@/components/ui/toast";
 import { formatKeptUndoTimeLeft } from "@/lib/kept-undo-catalog";
@@ -11,6 +12,7 @@ import {
   keptUndoOutcomeToast,
   type KeptUndoActiveCopy,
 } from "@/lib/kept-undo";
+import { keptUndoPreviewTarget } from "@/lib/kept-undo-preview";
 
 /**
  * Shared kept notices for every slot copy, plus one command for the newest
@@ -20,6 +22,7 @@ import {
 export function KeptUndoNotices() {
   const { keptUndoActiveCopies, undoKeptCopy, undoNewestKeptCopy } = useApp();
   const toastContext = useOptionalToast();
+  const previewDialog = useOptionalKeptUndoPreviewDialog();
   const newest = keptUndoActiveCopies[0] ?? null;
   const newestToken = newest ? keptUndoCopyToken(newest) : null;
   const [nowMs, setNowMs] = React.useState(() => Date.now());
@@ -55,22 +58,43 @@ export function KeptUndoNotices() {
           Newest kept copy:{" "}
           <span className="text-ink">{newest.copy.command}</span>
         </p>
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          onClick={handleNewestUndo}
-          aria-label={`Undo newest copy: ${newest.copy.command}`}
-          className="h-11 shrink-0 px-3 text-xs"
-        >
-          Undo newest copy
-        </Button>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+          {previewDialog ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => previewDialog.openPreview(keptUndoPreviewTarget(newest))}
+              aria-label={`Preview newest copy: ${newest.copy.command}`}
+              data-kept-newest-preview
+              className="h-11 shrink-0 px-3 text-xs"
+            >
+              Preview
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={handleNewestUndo}
+            aria-label={`Undo newest copy: ${newest.copy.command}`}
+            className="h-11 shrink-0 px-3 text-xs"
+          >
+            Undo newest copy
+          </Button>
+        </div>
       </div>
       {keptUndoActiveCopies.map((copy) => (
         <KeptUndoNotice
           key={copy.id}
           message={copy.copy.notice.message}
           onUndo={() => handleCopyUndo(copy)}
+          onPreview={
+            previewDialog
+              ? () => previewDialog.openPreview(keptUndoPreviewTarget(copy))
+              : undefined
+          }
+          previewLabel={`Preview kept Undo: ${copy.copy.command}`}
           actionLabel={copy.copy.notice.actionLabel}
           timeLeft={formatKeptUndoTimeLeft(
             copy.expiresAt,

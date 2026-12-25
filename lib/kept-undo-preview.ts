@@ -3,7 +3,8 @@ import {
   type BackupPreviewLocal,
   type BackupRestorePreview,
 } from "./backup-preview";
-import type { LocalBackupState } from "./backup-restore";
+import { readLocalBackupState, type LocalBackupState } from "./backup-restore";
+import { getBrowserUndoStorage } from "./browser-storage";
 import type { KeptActionRecord } from "./kept-action-undo";
 import { keptUndoSlot } from "./kept-action-slots";
 import { keptUndoContentFingerprint } from "./kept-undo-fingerprint";
@@ -31,6 +32,88 @@ export interface KeptUndoPreviewInput {
   readRaw: (key: string) => string | null;
   now?: Date;
 }
+
+/** One copy that a preview button or toast can show. */
+export interface KeptUndoPreviewTarget {
+  id: KeptUndoRecoveryKind;
+  savedAt: string;
+  fingerprint?: string;
+  label?: string;
+  /** Slot wording for a copy that cannot restore because local data changed. */
+  failureChanged?: string;
+}
+
+/** One source that can build a preview target: an active copy or Recovery row. */
+export interface KeptUndoPreviewTargetSource {
+  id: KeptUndoRecoveryKind;
+  savedAt: string;
+  fingerprint?: string;
+  label?: string;
+  failureChanged?: string;
+  copy?: { command?: string; failureChanged?: string };
+}
+
+/** One shared mapping from a kept copy or Recovery row to a preview target. */
+export function keptUndoPreviewTarget(
+  source: KeptUndoPreviewTargetSource,
+): KeptUndoPreviewTarget {
+  return {
+    id: source.id,
+    savedAt: source.savedAt,
+    fingerprint: source.fingerprint,
+    label: source.label ?? source.copy?.command,
+    failureChanged: source.failureChanged ?? source.copy?.failureChanged,
+  };
+}
+
+export interface KeptUndoBatchPreviewEntry {
+  id: KeptUndoRecoveryKind;
+  savedAt: string;
+  fingerprint?: string;
+  label?: string;
+}
+
+export interface KeptUndoBatchPreviewStopped {
+  id: KeptUndoRecoveryKind;
+  label: string;
+  reason: KeptUndoFailureReason;
+}
+
+export interface KeptUndoBatchPreviewInput {
+  /** Copies to restore, newest first. The caller leaves skipped copies out. */
+  entries: readonly KeptUndoBatchPreviewEntry[];
+  /** Plain labels of copies this batch skips. */
+  skipped?: readonly string[];
+  local: BackupPreviewLocal;
+  readRaw: (key: string) => string | null;
+  now?: Date;
+}
+
+export interface KeptUndoBatchPreviewResult {
+  /** Combined local-to-final diff for every copy the batch will restore. */
+  preview: BackupRestorePreview;
+  /** Number of copies that can restore before any stop. */
+  restoredCount: number;
+  /** Unique skipped labels, in the order given. */
+  skipped: string[];
+  /** First copy that would stop the batch, when one cannot restore. */
+  stopped?: KeptUndoBatchPreviewStopped;
+}
+
+/** App data needed to build a read-only preview from the live screen. */
+export interface KeptUndoPreviewAppData {
+  items: BackupPreviewLocal["items"];
+  reset: BackupPreviewLocal["reset"];
+  itemHistory: LocalBackupState["itemHistory"];
+  restockState: LocalBackupState["restockState"];
+  shoppingState: LocalBackupState["shoppingState"];
+  reminderHistory: LocalBackupState["reminderHistory"];
+  reviewLog: LocalBackupState["reviewMoveLog"];
+}
+
+type KeptUndoApplyResult =
+  | { ok: true; next: BackupPreviewLocal }
+  | { ok: false; reason: KeptUndoFailureReason };
 
 function cloneValue<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -69,17 +152,38 @@ function readRawValue(
   }
 }
 
-function failure(reason: KeptUndoFailureReason): KeptUndoPreviewResult {
+function failure(reason: KeptUndoFailureReason): KeptUndoApplyResult {
   return { ok: false, reason };
 }
 
 /**
- * Builds a read-only preview of what one kept Undo copy will restore, using
- * the same diff words as the backup restore preview. It reads storage and
- * simulates the Undo on cloned data; it never writes storage or changes app
- * state.
+ * Reads the live local state in the same shape as a backup file. Preview
+ * only uses this snapshot; it never writes storage.
  */
-export function buildKeptUndoPreview(input: KeptUndoPreviewInput): KeptUndoPreviewResult {
+export function readKeptUndoPreviewLocal(app: KeptUndoPreviewAppData): BackupPreviewLocal {
+  const storage = getBrowserUndoStorage();
+  const read = (key: string): string | null => {
+    if (!storage) return null;
+    return storage.getItem(key);
+  };
+  const sections = readLocalBackupState(read, {
+    pantry: {
+      itemHistory: app.itemHistory,
+      restockState: app.restockState,
+      shoppingState: app.shoppingState,
+    },
+    reminderHistory: app.reminderHistory,
+    reviewMoveLog: app.reviewLog,
+  });
+  return {
+    items: app.items,
+    reset: app.reset,
+    sections,
+  };
+}
+
+/** Applies one kept copy to cloned data and returns the next state. */
+function applyKeptUndoCopy(input: KeptUndoPreviewInput): KeptUndoApplyResult {
   const now = input.now ?? new Date();
   const { id, savedAt, local } = input;
 
@@ -98,12 +202,14 @@ export function buildKeptUndoPreview(input: KeptUndoPreviewInput): KeptUndoPrevi
     ) {
       return failure("replaced");
     }
-    const next: BackupPreviewLocal = {
-      items: cloneValue(record.snapshot.items),
-      reset: cloneValue(record.snapshot.reset),
-      sections: cloneValue(record.snapshot.sections),
+    return {
+      ok: true,
+      next: {
+        items: cloneValue(record.snapshot.items),
+        reset: cloneValue(record.snapshot.reset),
+        sections: cloneValue(record.snapshot.sections),
+      },
     };
-    return { ok: true, preview: buildLocalStatePreview(local, next) };
   }
 
   if (id === "shoppingTrip") {
@@ -121,10 +227,7 @@ export function buildKeptUndoPreview(input: KeptUndoPreviewInput): KeptUndoPrevi
     }
     const outcome = undoShoppingTrip(toPantryData(local), record.summary.undo);
     if (!outcome.restored) return failure("changed");
-    return {
-      ok: true,
-      preview: buildLocalStatePreview(local, fromPantryData(local, outcome.data)),
-    };
+    return { ok: true, next: fromPantryData(local, outcome.data) };
   }
 
   const slot = keptUndoSlot(id);
@@ -145,10 +248,7 @@ export function buildKeptUndoPreview(input: KeptUndoPreviewInput): KeptUndoPrevi
     const payload = (record as KeptActionRecord<unknown>).payload;
     const nextData = slot.apply(toPantryData(local), payload, now);
     if (!nextData) return failure("changed");
-    return {
-      ok: true,
-      preview: buildLocalStatePreview(local, fromPantryData(local, nextData)),
-    };
+    return { ok: true, next: fromPantryData(local, nextData) };
   }
 
   let reviewMoveLog = cloneValue(local.sections.reviewMoveLog);
@@ -178,10 +278,71 @@ export function buildKeptUndoPreview(input: KeptUndoPreviewInput): KeptUndoPrevi
     reminderHistory,
     focusHistory,
   };
-  const next: BackupPreviewLocal = {
-    items: local.items,
-    reset: local.reset,
-    sections: nextSections,
+  return {
+    ok: true,
+    next: {
+      items: local.items,
+      reset: local.reset,
+      sections: nextSections,
+    },
   };
-  return { ok: true, preview: buildLocalStatePreview(local, next) };
+}
+
+/**
+ * Builds a read-only preview of what one kept Undo copy will restore, using
+ * the same diff words as the backup restore preview. It reads storage and
+ * simulates the Undo on cloned data; it never writes storage or changes app
+ * state.
+ */
+export function buildKeptUndoPreview(input: KeptUndoPreviewInput): KeptUndoPreviewResult {
+  const result = applyKeptUndoCopy(input);
+  if (!result.ok) return result;
+  return { ok: true, preview: buildLocalStatePreview(input.local, result.next) };
+}
+
+/**
+ * Builds one combined read-only preview for a batch. Copies run newest first
+ * on cloned data, just like Undo all and Continue. A copy that cannot restore
+ * stops the simulation and is returned as `stopped`. Skipped copies are named
+ * but not applied.
+ */
+export function buildKeptUndoBatchPreview(
+  input: KeptUndoBatchPreviewInput,
+): KeptUndoBatchPreviewResult {
+  const now = input.now ?? new Date();
+  let current = input.local;
+  let restoredCount = 0;
+  let stopped: KeptUndoBatchPreviewStopped | undefined;
+
+  for (const entry of input.entries) {
+    const result = applyKeptUndoCopy({
+      id: entry.id,
+      savedAt: entry.savedAt,
+      fingerprint: entry.fingerprint,
+      local: current,
+      readRaw: input.readRaw,
+      now,
+    });
+    if (!result.ok) {
+      stopped = {
+        id: entry.id,
+        label: entry.label ?? entry.id,
+        reason: result.reason,
+      };
+      break;
+    }
+    current = result.next;
+    restoredCount += 1;
+  }
+
+  const skipped = Array.from(
+    new Set((input.skipped ?? []).map((label) => label.trim()).filter(Boolean)),
+  );
+
+  return {
+    preview: buildLocalStatePreview(input.local, current),
+    restoredCount,
+    skipped,
+    ...(stopped ? { stopped } : {}),
+  };
 }

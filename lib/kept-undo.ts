@@ -37,6 +37,8 @@ export interface KeptUndoActiveCopy {
   token: string;
   savedAt: string;
   expiresAt: number;
+  /** Content identity, so previews detect a same-time replacement. */
+  fingerprint: string;
   copy: KeptUndoCopyMeta;
 }
 

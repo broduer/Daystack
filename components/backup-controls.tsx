@@ -5,6 +5,7 @@ import { Download, Upload } from "lucide-react";
 import { useApp } from "@/components/app-provider";
 import { RestorePreview } from "@/components/restore-preview";
 import { useToast } from "@/components/ui/toast";
+import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { BACKUP_MAX_BYTES, backupFilename, parseBackup, type ParsedBackup } from "@/lib/storage";
@@ -82,6 +83,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     getRestoreUndoToken,
   } = useApp();
   const { toast } = useToast();
+  const { previewAction } = useKeptActionToast();
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [pending, setPending] = React.useState<PendingRestore | null>(null);
 
@@ -207,6 +209,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       description: `${cardCount(count)} ${count === 1 ? "is" : "are"} back on this device.${sectionText ? ` ${sectionText}` : ""} Undo is kept for 24 hours in Settings.`,
       tone: "success",
       duration: 9000,
+      preview: previewAction("restore"),
       action: {
         label: "Undo",
         onClick: () => handleUndoRestore(undoToken),

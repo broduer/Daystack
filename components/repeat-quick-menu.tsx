@@ -52,7 +52,7 @@ export function RepeatQuickMenu({
     getKeptActionToken,
   } = useApp();
   const { toast } = useToast();
-  const { runUndo } = useKeptActionToast();
+  const { runUndo, previewAction } = useKeptActionToast();
   const [open, setOpen] = React.useState(false);
   const [view, setView] = React.useState<MenuView>("main");
   const [focusRequest, setFocusRequest] = React.useState<FocusRequest>("first");
@@ -219,6 +219,7 @@ export function RepeatQuickMenu({
       ...copy[action],
       description: line ?? copy[action].description,
       tone: "success",
+      preview: previewAction("repeat"),
       action: { label: "Undo", onClick: () => handleUndoRepeat(item.title, undoToken) },
     });
   };
@@ -248,6 +249,7 @@ export function RepeatQuickMenu({
       title: "Repeat cycle changed",
       description: `“${item.title}” now repeats ${REPEAT_LABELS[result.cycle].toLowerCase()}. Next date: ${result.nextDateLabel}.`,
       tone: "success",
+      preview: previewAction("repeat"),
       action: { label: "Undo", onClick: () => handleUndoRepeat(item.title, undoToken) },
     });
   };
@@ -279,6 +281,7 @@ export function RepeatQuickMenu({
       title: `Repeat paused until ${untilLabel}`,
       description: `“${item.title}” resumes after ${untilLabel}. Next date: ${result.nextDateLabel}.`,
       tone: "success",
+      preview: previewAction("repeat"),
       action: { label: "Undo", onClick: () => handleUndoRepeat(item.title, undoToken) },
     });
   };

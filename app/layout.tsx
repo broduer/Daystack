@@ -9,6 +9,7 @@ import { FocusProvider } from "@/components/focus-provider";
 import { CalendarSettingsProvider } from "@/components/calendar-settings";
 import { PwaProvider } from "@/components/pwa-provider";
 import { AppShell } from "@/components/app-shell";
+import { KeptUndoPreviewProvider } from "@/components/kept-undo-preview-dialog";
 
 export const metadata: Metadata = {
   title: {
@@ -50,13 +51,15 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body className="min-h-dvh">
         <ToastProvider>
           <AppProvider>
-            <FocusProvider>
-              <CalendarSettingsProvider>
-                <PwaProvider>
-                  <AppShell>{children}</AppShell>
-                </PwaProvider>
-              </CalendarSettingsProvider>
-            </FocusProvider>
+            <KeptUndoPreviewProvider>
+              <FocusProvider>
+                <CalendarSettingsProvider>
+                  <PwaProvider>
+                    <AppShell>{children}</AppShell>
+                  </PwaProvider>
+                </CalendarSettingsProvider>
+              </FocusProvider>
+            </KeptUndoPreviewProvider>
           </AppProvider>
         </ToastProvider>
       </body>

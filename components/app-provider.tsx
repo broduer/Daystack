@@ -36,6 +36,7 @@ import {
   shoppingTripKeptUndoCopyMeta,
   type KeptUndoRecoveryId,
 } from "@/lib/kept-undo-catalog";
+import { keptUndoContentFingerprint } from "@/lib/kept-undo-fingerprint";
 import {
   FOCUS_LOG_STORAGE_KEY,
   parseFocusLog,
@@ -456,11 +457,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (restoreUndo) {
       const token = getRestoreUndoToken();
       if (token) {
+        const storedRestore = loadStoredRestoreUndo(getBrowserUndoStorage(), now);
         list.push({
           id: "restore",
           token,
           savedAt: restoreUndo.savedAt,
           expiresAt: restoreUndo.expiresAt,
+          fingerprint: storedRestore
+            ? keptUndoContentFingerprint("restore", storedRestore)
+            : "",
           copy: restoreKeptUndoCopyMeta(restoreUndo),
         });
       }
@@ -471,6 +476,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         token: shoppingTripCopy.completedAt,
         savedAt: shoppingTripCopy.completedAt,
         expiresAt: shoppingTripSummaryExpiresAt(shoppingTripCopy),
+        fingerprint: keptUndoContentFingerprint("shoppingTrip", shoppingTripCopy),
         copy: shoppingTripKeptUndoCopyMeta(shoppingTripCopy),
       });
     }
@@ -495,6 +501,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           token: restoreToken,
           savedAt: summary.savedAt,
           expiresAt: summary.expiresAt,
+          fingerprint: keptUndoContentFingerprint("restore", storedRestore),
           copy: restoreKeptUndoCopyMeta(summary),
         });
       }
@@ -510,6 +517,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           token: storedTrip.completedAt,
           savedAt: storedTrip.completedAt,
           expiresAt: shoppingTripSummaryExpiresAt(storedTrip),
+          fingerprint: keptUndoContentFingerprint("shoppingTrip", storedTrip),
           copy: shoppingTripKeptUndoCopyMeta(storedTrip),
         });
       }

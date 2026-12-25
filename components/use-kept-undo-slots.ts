@@ -24,6 +24,7 @@ import {
 } from "@/lib/kept-action-slots";
 import { isKeptActionPayloadUsable } from "@/lib/kept-action-validity";
 import type { KeptClearUndoRecord } from "@/lib/kept-clear-undo";
+import { keptUndoContentFingerprint } from "@/lib/kept-undo-fingerprint";
 import type { KeptUndoActiveCopy, KeptUndoOutcome } from "@/lib/kept-undo";
 import type { PantryDataState } from "@/lib/pantry-actions";
 
@@ -96,6 +97,7 @@ export function useKeptUndoSlots({
           token: `${savedAt}#${versionRef.current[slot.id] ?? 0}`,
           savedAt,
           expiresAt: slot.store.expiresAt(record),
+          fingerprint: keptUndoContentFingerprint(slot.id, record),
           copy: slot.copy(record),
         });
       }

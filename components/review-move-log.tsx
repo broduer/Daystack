@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Trash2 } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
+import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { formatShortDate, formatTime, fromDateInputValue, parseIso } from "@/lib/dates";
@@ -27,6 +28,7 @@ export function ReviewMoveLog({
   keptUndo?: KeptClearUndoInfo | null;
 }) {
   const { toast } = useToast();
+  const { previewAction } = useKeptActionToast();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
 
   const handleCancel = () => {
@@ -49,6 +51,7 @@ export function ReviewMoveLog({
       description: `${count === 1 ? "1 move is" : `${count} moves are`} hidden for now. Undo is kept for 24 hours.`,
       tone: "success",
       duration: 7000,
+      preview: previewAction("reviewLog"),
       action: {
         label: "Undo",
         onClick: () => handleUndoClear(count, undoToken),

@@ -97,17 +97,31 @@ function ToastCard({ entry, onDismiss }: { entry: ToastRecord; onDismiss: () => 
           </div>
         ) : null}
       </div>
-      {entry.action && !(entry.actions && entry.actions.length > 0) ? (
-        <button
-          type="button"
-          onClick={() => {
-            entry.action?.onClick();
-            onDismiss();
-          }}
-          className="shrink-0 rounded-full px-3 py-2 text-xs font-bold text-accent transition hover:bg-accent/10"
-        >
-          {entry.action.label}
-        </button>
+      {(entry.preview || entry.action) && !(entry.actions && entry.actions.length > 0) ? (
+        <div className="flex shrink-0 items-center gap-0.5">
+          {entry.preview ? (
+            <button
+              type="button"
+              data-kept-undo-toast-preview
+              onClick={() => entry.preview?.onClick()}
+              className="inline-flex min-h-11 items-center justify-center rounded-full px-3 text-xs font-bold text-muted transition hover:bg-white/[0.06] hover:text-ink"
+            >
+              {entry.preview.label}
+            </button>
+          ) : null}
+          {entry.action ? (
+            <button
+              type="button"
+              onClick={() => {
+                entry.action?.onClick();
+                onDismiss();
+              }}
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full px-3 text-xs font-bold text-accent transition hover:bg-accent/10"
+            >
+              {entry.action.label}
+            </button>
+          ) : null}
+        </div>
       ) : null}
       <button
         type="button"

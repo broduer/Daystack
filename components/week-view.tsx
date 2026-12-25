@@ -34,6 +34,7 @@ import { useFocus } from "@/components/focus-provider";
 import { clearKeptUndoOutcomeToast } from "@/lib/kept-undo-catalog";
 import { useCompletion } from "@/components/use-completion";
 import { useToast } from "@/components/ui/toast";
+import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { useNow } from "@/components/hooks";
 import { stackReason } from "@/lib/stack";
 import {
@@ -91,6 +92,7 @@ export function WeekView() {
   } = useFocus();
   const complete = useCompletion();
   const { toast } = useToast();
+  const { previewAction } = useKeptActionToast();
   const now = useNow();
   const days = React.useMemo(() => getWeekDays(now), [now]);
   const todayDateKey = React.useMemo(() => toDateInputValue(now), [now]);
@@ -178,6 +180,7 @@ export function WeekView() {
       description: `${clearedCount === 1 ? "1 session" : `${clearedCount} sessions`} removed. Undo is kept for 24 hours.`,
       tone: "success",
       duration: 7000,
+      preview: previewAction("focusHistory"),
       action: {
         label: "Undo",
         onClick: () => handleUndoFocusClear(clearedCount, undoToken),

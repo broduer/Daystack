@@ -106,7 +106,7 @@ export function usePantryShopping(now: Date) {
     undoShoppingTripSummary,
   } = useApp();
   const { toast } = useToast();
-  const { runUndo } = useKeptActionToast();
+  const { runUndo, previewAction } = useKeptActionToast();
   const [copied, setCopied] = React.useState(false);
   const [tripDraft, setTripDraft] = React.useState<ShoppingTripDraft>(emptyShoppingTripDraft);
   const [tripDraftLoaded, setTripDraftLoaded] = React.useState(false);
@@ -269,6 +269,7 @@ export function usePantryShopping(now: Date) {
         ? "Removed from the shopping list. Add it to Pantry below if you bought it."
         : "Removed from the shopping list.",
       tone: "success",
+      preview: previewAction("shoppingRow"),
       action: {
         label: "Undo",
         onClick: () => handleUndoShoppingRow(entry.title, expectedSavedAt),
@@ -308,6 +309,7 @@ export function usePantryShopping(now: Date) {
       title: `Added to Pantry · ${added.title}`,
       description: `+${amount} added (now ${after}).`,
       tone: "success",
+      preview: previewAction("pantryAdd"),
       action: {
         label: "Undo",
         onClick: () => handleUndoPantryAdd(added.title, undoToken),
@@ -328,6 +330,7 @@ export function usePantryShopping(now: Date) {
         title: `Mark cleared · ${entry.title}`,
         description: "The shopping row is active again.",
         tone: "default",
+        preview: previewAction("shoppingRow"),
         action: {
           label: "Undo",
           onClick: () => handleUndoShoppingRow(entry.title, expectedSavedAt),
@@ -342,6 +345,7 @@ export function usePantryShopping(now: Date) {
       title: `Not found · ${entry.title}`,
       description: "Kept on the list and marked Not found. Move it to next week when you are ready.",
       tone: "default",
+      preview: previewAction("shoppingRow"),
       action: {
         label: "Undo",
         onClick: () => handleUndoShoppingRow(entry.title, expectedSavedAt),
@@ -358,6 +362,7 @@ export function usePantryShopping(now: Date) {
       title: `Moved to next week · ${entry.title}`,
       description: until ? `Comes back ${formatShortDate(until)}.` : "Comes back next week.",
       tone: "default",
+      preview: previewAction("shoppingRow"),
       action: {
         label: "Undo",
         onClick: () => handleUndoShoppingRow(entry.title, expectedSavedAt),
