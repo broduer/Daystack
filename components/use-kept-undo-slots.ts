@@ -335,7 +335,8 @@ export function useKeptUndoSlots({
         if (raw === null) {
           serializedRef.current[id] = null;
           setSlotRecord(id, null);
-          return { undone: false, reason: "missing" };
+          // The catalog refresh can remove an expired key mid-batch; report expiry, not missing.
+          return { undone: false, reason: slot.store.isActive(current, now) ? "missing" : "expired" };
         }
         if (raw !== serializedRef.current[id]) {
           return { undone: false, reason: "replaced" };

@@ -227,6 +227,19 @@ function sameEntryContent(left: unknown, right: unknown): boolean {
 }
 
 /**
+ * True when every live entry that shares an id with a cleared entry still has
+ * exactly the cleared content. Catches an edit that would lose its sort place
+ * and be silently dropped by the merge.
+ */
+function liveEntriesMatchCleared<T extends { id: string }>(live: T[], cleared: T[]): boolean {
+  const clearedById = new Map(cleared.map((entry) => [entry.id, entry]));
+  return live.every((entry) => {
+    const clearedEntry = clearedById.get(entry.id);
+    return clearedEntry === undefined || sameEntryContent(entry, clearedEntry);
+  });
+}
+
+/**
  * True when every cleared entry survived the live log merge with the same
  * content, so nothing was dropped and no same-id live entry was edited.
  */
@@ -302,7 +315,9 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
     buildRecord: createReviewClearUndoRecord,
     apply: (access, record) => {
       if (!access.getReviewEntries || !access.setReviewEntries) return false;
-      const restored = restoreReviewMoveLog(access.getReviewEntries(), record.entries);
+      const live = access.getReviewEntries();
+      if (!liveEntriesMatchCleared(live, record.entries)) return false;
+      const restored = restoreReviewMoveLog(live, record.entries);
       if (!restoredAllCleared(restored, record.entries)) return false;
       access.setReviewEntries(restored);
       return true;
@@ -338,7 +353,9 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
     buildRecord: createReminderClearUndoRecord,
     apply: (access, record) => {
       if (!access.getReminderEntries || !access.setReminderEntries) return false;
-      const restored = restoreReminderHistory(access.getReminderEntries(), record.entries);
+      const live = access.getReminderEntries();
+      if (!liveEntriesMatchCleared(live, record.entries)) return false;
+      const restored = restoreReminderHistory(live, record.entries);
       if (!restoredAllCleared(restored, record.entries)) return false;
       access.setReminderEntries(restored);
       return true;
@@ -374,7 +391,9 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
     buildRecord: createFocusClearUndoRecord,
     apply: (access, record) => {
       if (!access.getFocusEntries || !access.setFocusEntries) return false;
-      const restored = restoreFocusHistory(access.getFocusEntries(), record.entries);
+      const live = access.getFocusEntries();
+      if (!liveEntriesMatchCleared(live, record.entries)) return false;
+      const restored = restoreFocusHistory(live, record.entries);
       if (!restoredAllCleared(restored, record.entries)) return false;
       access.setFocusEntries(restored);
       return true;

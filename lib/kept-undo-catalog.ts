@@ -158,6 +158,15 @@ export function restoreKeptUndoRawValues(
   }
 }
 
+/** One list order for Recovery, notices, and Undo all: newest copy first. */
+export function compareKeptUndoNewestFirst(
+  a: { id: string; savedAt: string },
+  b: { id: string; savedAt: string },
+): number {
+  const savedDiff = Date.parse(b.savedAt) - Date.parse(a.savedAt);
+  return savedDiff !== 0 ? savedDiff : a.id.localeCompare(b.id);
+}
+
 /**
  * Loads every active kept Undo copy. Expired or malformed copies are removed
  * from storage and are never listed. Action slots come from the kept slot
@@ -208,10 +217,7 @@ export function loadKeptUndoRecoveryEntries(
     });
   }
 
-  return entries.sort((a, b) => {
-    const savedDiff = Date.parse(b.savedAt) - Date.parse(a.savedAt);
-    return savedDiff !== 0 ? savedDiff : a.id.localeCompare(b.id);
-  });
+  return entries.sort(compareKeptUndoNewestFirst);
 }
 
 /** Plain time when a kept copy was made, such as “Made Dec 24, 11:30 PM”. */

@@ -140,17 +140,21 @@ export function KeptUndoRecoveryCard() {
 
   React.useEffect(() => {
     refresh();
+    const onCopiesChanged = () => {
+      setUndoAllMessage(null);
+      refresh();
+    };
     const onStorage = (event: StorageEvent) => {
       if (event.key === null || Object.values(KEPT_UNDO_KEYS).includes(event.key as never)) {
-        refresh();
+        onCopiesChanged();
       }
     };
     window.addEventListener("storage", onStorage);
-    window.addEventListener(SHOPPING_TRIP_SUMMARY_CHANGED_EVENT, refresh);
+    window.addEventListener(SHOPPING_TRIP_SUMMARY_CHANGED_EVENT, onCopiesChanged);
     const timer = window.setInterval(refresh, 15_000);
     return () => {
       window.removeEventListener("storage", onStorage);
-      window.removeEventListener(SHOPPING_TRIP_SUMMARY_CHANGED_EVENT, refresh);
+      window.removeEventListener(SHOPPING_TRIP_SUMMARY_CHANGED_EVENT, onCopiesChanged);
       window.clearInterval(timer);
     };
   }, [refresh]);
