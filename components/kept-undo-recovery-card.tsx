@@ -118,19 +118,25 @@ export function KeptUndoRecoveryList({
   );
 }
 
+interface UndoAllCandidate {
+  entry: KeptUndoRecoveryEntry;
+  token: string | null;
+}
+
 interface SkippedUndoAllCopy {
   id: KeptUndoRecoveryId;
+  token: string | null;
   savedAt: string;
   label: string;
 }
 
 interface PendingUndoAll {
   stopped: SkippedUndoAllCopy;
-  remaining: KeptUndoRecoveryEntry[];
+  remaining: UndoAllCandidate[];
 }
 
-function undoAllCopyKey(entry: { id: KeptUndoRecoveryId; savedAt: string }): string {
-  return `${entry.id}@${entry.savedAt}`;
+function undoAllCopyKey(copy: { id: KeptUndoRecoveryId; token: string | null }): string {
+  return copy.token ? `${copy.id}@${copy.token}` : copy.id;
 }
 
 function formatSkippedCopyLabels(labels: readonly string[]): string {
@@ -222,19 +228,45 @@ export function KeptUndoRecoveryCard() {
     return () => window.clearTimeout(timer);
   }, [entries, refresh]);
 
+  const tokenFor = React.useCallback(
+    (id: KeptUndoRecoveryId): string | null => app?.getKeptUndoCopyToken(id) ?? null,
+    [app],
+  );
+
   const skippedKeys = React.useMemo(
     () => new Set(skippedCopies.map(undoAllCopyKey)),
     [skippedCopies],
   );
   const eligibleEntries = React.useMemo(
-    () => entries.filter((entry) => !skippedKeys.has(undoAllCopyKey(entry))),
-    [entries, skippedKeys],
+    () =>
+      entries.filter(
+        (entry) =>
+          !skippedKeys.has(
+            undoAllCopyKey({ id: entry.id, token: tokenFor(entry.id) }),
+          ),
+      ),
+    [entries, skippedKeys, tokenFor],
   );
+  const pendingCandidates = React.useMemo(() => {
+    if (!pendingUndoAll) return [];
+    return pendingUndoAll.remaining.filter((candidate) => {
+      if (
+        skippedKeys.has(
+          undoAllCopyKey({ id: candidate.entry.id, token: candidate.token }),
+        )
+      ) {
+        return false;
+      }
+      if (!entries.some((entry) => entry.id === candidate.entry.id)) return false;
+      return tokenFor(candidate.entry.id) === candidate.token;
+    });
+  }, [pendingUndoAll, skippedKeys, entries, tokenFor]);
 
   const handleClear = React.useCallback(
     (id: KeptUndoRecoveryId) => {
       clearBrowserStorageValue(keptUndoStorageKey(id));
       setUndoAllMessage(null);
+      setPendingUndoAll(null);
       refresh();
     },
     [refresh],
@@ -242,34 +274,48 @@ export function KeptUndoRecoveryCard() {
 
   const handleUndoDone = React.useCallback(() => {
     setUndoAllMessage(null);
+    setPendingUndoAll(null);
     refresh();
   }, [refresh]);
 
   const applyUndoAllResult = React.useCallback(
     (
       result: KeptUndoAllResult,
-      candidates: KeptUndoRecoveryEntry[],
+      candidates: UndoAllCandidate[],
       skipped: SkippedUndoAllCopy[],
     ) => {
       const skippedLabels = skipped.map((copy) => copy.label);
       if (result.stopped) {
         const stoppedIndex = candidates.findIndex(
-          (entry) =>
-            entry.id === result.stopped!.id && entry.savedAt === result.stopped!.savedAt,
+          (candidate) =>
+            candidate.entry.id === result.stopped!.id &&
+            candidate.entry.savedAt === result.stopped!.savedAt,
         );
-        const stoppedEntry =
+        const stoppedCandidate =
           stoppedIndex >= 0
             ? candidates[stoppedIndex]
-            : candidates.find((entry) => entry.id === result.stopped!.id);
+            : candidates.find((candidate) => candidate.entry.id === result.stopped!.id);
+        const stoppedEntry = stoppedCandidate?.entry;
         const label = stoppedEntry?.label ?? result.stopped.id;
+        const stoppedToken = stoppedCandidate?.token ?? tokenFor(result.stopped.id);
         const description = keptUndoFailureDescription(
           result.stopped.outcome.reason,
           stoppedEntry?.copy ?? { failureChanged: "This kept copy could not restore." },
         );
-        setPendingUndoAll({
-          stopped: { id: result.stopped.id, savedAt: result.stopped.savedAt, label },
-          remaining: stoppedIndex >= 0 ? candidates.slice(stoppedIndex + 1) : [],
-        });
+        const remaining = stoppedIndex >= 0 ? candidates.slice(stoppedIndex + 1) : [];
+        setPendingUndoAll(
+          remaining.length > 0
+            ? {
+                stopped: {
+                  id: result.stopped.id,
+                  token: stoppedToken,
+                  savedAt: result.stopped.savedAt,
+                  label,
+                },
+                remaining,
+              }
+            : null,
+        );
         setUndoAllMessage(
           undoAllStoppedMessage(result.undone, result.total, label, description, skippedLabels),
         );
@@ -297,20 +343,25 @@ export function KeptUndoRecoveryCard() {
         });
       }
     },
-    [toastContext],
+    [toastContext, tokenFor],
   );
 
   const runUndoAllCandidates = React.useCallback(
-    (candidates: KeptUndoRecoveryEntry[], skipped: SkippedUndoAllCopy[]) => {
+    (candidates: UndoAllCandidate[], skipped: SkippedUndoAllCopy[]) => {
       if (!app) return null;
       const skippedSet = new Set(skipped.map(undoAllCopyKey));
-      const list = candidates.filter((entry) => !skippedSet.has(undoAllCopyKey(entry)));
+      const list = candidates.filter(
+        (candidate) =>
+          !skippedSet.has(
+            undoAllCopyKey({ id: candidate.entry.id, token: candidate.token }),
+          ),
+      );
       let result: KeptUndoAllResult = { undone: 0, total: 0 };
       if (list.length > 0) {
-        const commands = list.map((entry) => ({
+        const commands = list.map(({ entry, token }) => ({
           id: entry.id,
           savedAt: entry.savedAt,
-          token: app.getKeptUndoCopyToken(entry.id),
+          token,
         }));
         undoingAllRef.current = true;
         try {
@@ -328,19 +379,30 @@ export function KeptUndoRecoveryCard() {
 
   const handleUndoAll = React.useCallback(() => {
     if (!app || eligibleEntries.length === 0) return;
-    const batch = runUndoAllCandidates(eligibleEntries, skippedCopies);
+    const candidates = eligibleEntries.map((entry) => ({
+      entry,
+      token: tokenFor(entry.id),
+    }));
+    const batch = runUndoAllCandidates(candidates, skippedCopies);
     if (!batch) return;
     applyUndoAllResult(batch.result, batch.candidates, skippedCopies);
-  }, [app, eligibleEntries, skippedCopies, runUndoAllCandidates, applyUndoAllResult]);
+  }, [app, eligibleEntries, skippedCopies, tokenFor, runUndoAllCandidates, applyUndoAllResult]);
 
   const handleContinue = React.useCallback(() => {
-    if (!app || !pendingUndoAll) return;
+    if (!app || !pendingUndoAll || pendingCandidates.length === 0) return;
     const skipped = [...skippedCopies, pendingUndoAll.stopped];
     setSkippedCopies(skipped);
-    const batch = runUndoAllCandidates(pendingUndoAll.remaining, skipped);
+    const batch = runUndoAllCandidates(pendingCandidates, skipped);
     if (!batch) return;
     applyUndoAllResult(batch.result, batch.candidates, skipped);
-  }, [app, pendingUndoAll, skippedCopies, runUndoAllCandidates, applyUndoAllResult]);
+  }, [
+    app,
+    pendingUndoAll,
+    pendingCandidates,
+    skippedCopies,
+    runUndoAllCandidates,
+    applyUndoAllResult,
+  ]);
 
   return (
     <section
@@ -365,7 +427,7 @@ export function KeptUndoRecoveryCard() {
             <h3 className="text-sm font-semibold text-ink">Undo history</h3>
             <p className="mt-0.5 text-[11px] text-faint">Newest copies first.</p>
           </div>
-          {pendingUndoAll ? (
+          {pendingUndoAll && pendingCandidates.length > 0 ? (
             <Button
               type="button"
               variant="secondary"
