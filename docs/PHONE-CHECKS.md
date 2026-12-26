@@ -331,8 +331,9 @@ and **Deleted Pantry item** as the copy that waits.
 9. Go to **Today** without clearing the run. Check the notice above the page.
 10. In Web Inspector, tap the **Reload** button (the circular arrow in the top
     toolbar) to reload the WebView.
-11. On **Today**, check the notice again, tap **Open Recovery**, then tap
-    **Continue**.
+11. On **Today**, check the notice again, tap **Open Recovery**. Check that
+    Recovery opens straight to the batch preview, that the first row's
+    **Preview** button has focus, then tap **Continue** in the preview.
 
 **Expected result**
 
@@ -345,8 +346,9 @@ and **Deleted Pantry item** as the copy that waits.
 - After the reload in step 10, the same notice still shows on **Today** with
   the same words.
 - **Open Recovery** opens **Settings** at the Recovery card
-  (`#settings-recovery`), the notice is gone there, and **Continue** is
-  visible.
+  (`#settings-recovery`), the notice is gone there, the batch preview is
+  already open, the first row's **Preview** button has focus, and **Continue**
+  is visible.
 - **Continue** restores the deleted Pantry item so it is back in **Pantry**,
   removes the pending run and the notice, and leaves **Review move log clear**
   in **Recovery**.
