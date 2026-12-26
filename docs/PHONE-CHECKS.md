@@ -236,44 +236,120 @@ suite passes these flows on the web build, but phone WebView storage and
 reload behavior is still unverified.
 
 Run checks 9 to 11 on the same build and fill in the build details at the top
-of this file. Use the Settings **Recovery** card for each check.
+of this file. Use the Settings **Recovery** card for each check. Each check
+starts from a clean list: if copies are left from an earlier check, tap
+**Clear all**, confirm **Clear all copies**, then wait until **Undo clear** is
+gone (five minutes) before you start.
 
 ### 9. Kept copy survives a reload in the app
 
 **Steps**
 
-1. On **Today**, edit one card's title. A kept **Card edit** copy appears in
-   Settings **Recovery**.
-2. Close Daystack fully from the app switcher, then open it again.
-3. Open **Settings** and look at the **Recovery** card.
+1. Open **Today**, open the edit form for one card, change its title, and tap
+   **Save changes**. A toast says the edit is kept for Undo for 24 hours.
+2. Open **Settings** and look at the **Recovery** card. Check the row named
+   **Card edit** with its made time and time left (for example `24h left`).
+3. Tap **Preview** on the **Card edit** row (`Preview kept Undo: Card edit`).
+   Check that the panel shows the card title from before the edit, then tap
+   **Hide**.
+4. Close Daystack fully: open the app switcher and swipe Daystack up.
+5. Open Daystack again and open **Settings** → **Recovery**.
+6. Check the **Card edit** row again, tap **Preview** and check the old title,
+   then tap **Hide**.
+7. Tap **Undo** on the **Card edit** row (`Undo kept copy: Card edit`).
 
 **Expected result**
 
-- The **Card edit** row is still listed with its made time and time left.
+- After step 1, **Recovery** lists **Card edit** with its made time and time
+  left.
+- After the full close and reopen, the same **Card edit** row is still listed
+  with the same made time and time left.
 - **Preview** shows the card title from before the edit.
-- **Undo** puts the old title back.
+- **Undo** puts the old title back on **Today**, shows a kept-copy undone
+  message, and removes the **Card edit** row from **Recovery**.
 
 **Record:** Pass [ ] Fail [ ] Notes:
 
 ### 10. Pending Continue survives a reload and shows outside Settings
 
+Continue appears only when a copy passes the check just before **Undo all** and
+then fails while the batch runs. A normal Pantry change cannot do this: a
+changed copy is dropped before writing. To make one copy fail while the batch
+runs, use Safari Web Inspector with a debug build from Xcode (iOS 16.4 or
+later). The recipe below uses **Review move log clear** as the copy that fails
+and **Deleted Pantry item** as the copy that waits.
+
 **Steps**
 
-1. Create two kept copies, for example clear the Review move log and delete a
-   Pantry item.
-2. In **Settings** **Recovery**, stop **Undo all** at the newer copy so the
-   other copy waits for **Continue**. (The card shows `Stopped at …`.)
-3. Go to **Today** or **Pantry** without clearing the run. Look for the
-   **Continue is ready** notice above the page.
-4. Close Daystack fully from the app switcher and open it again.
-5. Open **Today**, tap **Open Recovery** on the notice, and press **Continue**.
+1. On **Pantry**, delete one item. This saves the older **Deleted Pantry item**
+   copy.
+2. Open **Week** and move one overdue card to today, so Review move log has one
+   row. Scroll to **Review move log**, tap **Clear move log**, then tap
+   **Clear log** in the dialog titled **Clear review move log?**. This saves
+   the newer **Review move log clear** copy (and leaves the move log empty).
+3. Open **Settings** → **Recovery** and check that both copies are listed. Go
+   back to **Today**.
+4. On the iPhone, open **Settings** → **Safari** → **Advanced** and turn
+   **Web Inspector** on. Connect the iPhone to the Mac with a cable and tap
+   **Trust**.
+5. On the Mac, open Safari → **Settings** → **Advanced** and turn on **Show
+   features for web developers**. Then choose **Develop** → your iPhone →
+   **Daystack**. Keep Daystack in the foreground on **Today**. If Daystack is
+   not listed, lock and unlock the iPhone, then reopen the Develop menu.
+6. In Web Inspector, open the **Console** tab, paste this code, and press
+   Return. It makes the second read of the Review copy key throw once, right
+   after an **Undo all** button is tapped:
+   ```js
+   (() => {
+     const key = "daystack:review-log-undo:v1";
+     const original = Storage.prototype.getItem;
+     let armed = false;
+     let reads = 0;
+     Storage.prototype.getItem = function (k) {
+       if (armed && this === window.localStorage && k === key) {
+         reads += 1;
+         if (reads === 2) {
+           armed = false;
+           throw new Error("Storage blocked");
+         }
+       }
+       return original.call(this, k);
+     };
+     document.addEventListener("click", (event) => {
+       const button = event.target instanceof Element ? event.target.closest("button") : null;
+       if (button && button.textContent.trim() === "Undo all") {
+         armed = true;
+         reads = 0;
+       }
+     }, true);
+   })();
+   ```
+7. In Daystack, open **Settings** → **Recovery** and tap **Undo all** (`Undo
+   all`) once.
+8. Check that the result shows `Stopped at Review move log clear` and a
+   **Continue** button appears.
+9. Go to **Today** without clearing the run. Check the notice above the page.
+10. In Web Inspector, tap the **Reload** button (the circular arrow in the top
+    toolbar) to reload the WebView.
+11. On **Today**, check the notice again, tap **Open Recovery**, then tap
+    **Continue**.
 
 **Expected result**
 
-- The notice names the waiting copy and has an **Open Recovery** link.
-- After the reopen, the notice still shows on **Today**.
-- **Open Recovery** opens **Settings** at the Recovery card.
-- **Continue** restores the waiting copy and ends the run.
+- After step 7, the result says: `Undid 0 of 2. Stopped at Review move log
+  clear: Undo is not ready yet. Try again in a moment.` Both copies stay in
+  the list and **Continue** is offered.
+- After step 9, the notice says: `Continue is ready for 1 copy: Deleted Pantry
+  item. Open Recovery to finish.` It has an **Open Recovery** link and a
+  **Dismiss Continue notice** button.
+- After the reload in step 10, the same notice still shows on **Today** with
+  the same words.
+- **Open Recovery** opens **Settings** at the Recovery card
+  (`#settings-recovery`), the notice is gone there, and **Continue** is
+  visible.
+- **Continue** restores the deleted Pantry item so it is back in **Pantry**,
+  removes the pending run and the notice, and leaves **Review move log clear**
+  in **Recovery**.
 
 **Record:** Pass [ ] Fail [ ] Notes:
 
@@ -281,22 +357,36 @@ of this file. Use the Settings **Recovery** card for each check.
 
 **Steps**
 
-1. Create two kept copies and skip one of them in **Preview batch**.
-2. In **Settings** **Recovery**, tap **Clear all**, read the dialog, and tap
-   **Cancel**. Check that focus returns to **Clear all**.
-3. Tap **Clear all** again and tap **Clear all copies**.
-4. Tap **Undo clear** before five minutes pass.
-5. Tap **Clear** on one row, then tap **Undo clear** again.
+1. Create two kept copies: on **Today** edit one card title and tap **Save
+   changes**; on **Pantry** delete one item. **Settings** → **Recovery** lists
+   both copies.
+2. Tap **Preview batch**. In the row for one copy, tap **Skip** (`Skip copy in
+   batch: <copy name>`). Check that the row shows a **Skipped** badge. Tap
+   **Preview batch** again to hide the preview.
+3. Tap **Clear all**. Read the dialog titled **Clear all active copies?**,
+   then tap **Cancel**.
+4. Tap **Clear all** again, read the dialog, and tap **Clear all copies**.
+5. Before five minutes pass, tap **Undo clear**.
+6. Find the **Skipped** row. Tap **Clear** on that row
+   (`Clear kept Undo: <copy name>`), then tap **Undo clear**.
+7. Wait until five minutes pass after the last clear action.
 
 **Expected result**
 
-- **Cancel** keeps every copy and closes the dialog.
-- **Clear all copies** removes every row, clears the saved skip, and shows
-  `Cleared 2 active copies, including 1 skipped copy.`
-- **Undo clear** puts the copies back with the skipped copy still marked
-  **Skipped**.
-- **Clear** on one row offers **Undo clear** and puts that row back.
-- **Undo clear** goes away after five minutes.
+- **Cancel** closes the dialog, keeps both rows, and returns focus to **Clear
+  all** (check with a keyboard or switch control).
+- The dialog text says: `This removes 2 active copies from this device,
+  including 1 skipped copy. Any pending Continue run also ends. Your cards,
+  logs, and other data stay as they are. You can press Undo clear for 5
+  minutes.`
+- **Clear all copies** removes both rows, clears the saved skip, and shows
+  `Cleared 2 active copies, including 1 skipped copy.` with **Undo clear**.
+- **Undo clear** puts both copies back, the skipped copy still shows its
+  **Skipped** badge, and the saved skip is back.
+- **Clear** on one row shows `Cleared 1 copy. Undo clear is ready for 5
+  minutes.`; **Undo clear** puts that row back.
+- **Undo clear** goes away after five minutes, and a reload after that shows no
+  **Undo clear** button.
 
 **Record:** Pass [ ] Fail [ ] Notes:
 
