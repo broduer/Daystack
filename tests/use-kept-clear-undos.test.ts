@@ -153,6 +153,7 @@ describe("useRestoreUndo hook", () => {
       shoppingState: emptyShoppingState(),
     };
     let clearedKept = 0;
+    let saveFailures = 0;
 
     function Probe() {
       const api = useRestoreUndo({
@@ -168,6 +169,9 @@ describe("useRestoreUndo hook", () => {
         setReviewEntries: () => undefined,
         clearKeptUndos: () => {
           clearedKept += 1;
+        },
+        onSaveFailed: () => {
+          saveFailures += 1;
         },
       });
       captured.api = api;
@@ -208,7 +212,7 @@ describe("useRestoreUndo hook", () => {
     expect(api.undo()).toBe(false);
     expect(clearedKept).toBe(0);
 
-    // A failed storage write removes any old copy and does not offer Undo.
+    // A failed storage write keeps the copy on screen and reports the failure.
     const globalWithWindow = globalThis as unknown as {
       window?: {
         localStorage: {
@@ -237,11 +241,16 @@ describe("useRestoreUndo hook", () => {
           },
         },
       };
-      expect(api.save(record)).toBe(false);
-      expect(removed).toContain(RESTORE_UNDO_STORAGE_KEY);
       failWrites = false;
       expect(api.save(record)).toBe(true);
       expect(stored.has(RESTORE_UNDO_STORAGE_KEY)).toBe(true);
+      failWrites = true;
+      expect(api.save(record)).toBe(false);
+      expect(saveFailures).toBe(1);
+      expect(removed).not.toContain(RESTORE_UNDO_STORAGE_KEY);
+      expect(stored.has(RESTORE_UNDO_STORAGE_KEY)).toBe(true);
+      failWrites = false;
+      expect(api.save(record)).toBe(true);
     } finally {
       warn.mockRestore();
       if (originalWindow === undefined) delete globalWithWindow.window;
