@@ -198,6 +198,39 @@ function defineClearSlot<TEntry>(spec: {
   };
 }
 
+/** Wording for a Week review move copy, shared by Recovery and single-card Undo toasts. */
+export function reviewBulkMoveCopyMeta(count: number, title: string): KeptUndoCopyMeta {
+  if (count === 1) {
+    return {
+      command: `Week review move (${title})`,
+      notice: {
+        message: `Week review move (${title}) is kept for Undo for 24 hours.`,
+        actionLabel: "Undo move",
+      },
+      success: {
+        title: "Move undone",
+        description: "The moved card is back on its old day.",
+        tone: "success",
+      },
+      failureTitle: "Could not undo move",
+      failureChanged: "A moved card changed after the copy was made.",
+    };
+  }
+  return {
+    command: `Bulk move (${title})`,
+    notice: {
+      message: `Bulk change (${title}) is kept for Undo for 24 hours.`,
+      actionLabel: "Undo bulk move",
+    },
+    success: {
+      title: "Bulk change undone",
+      description: "The changed cards are back as they were.",
+      tone: "default",
+    },
+    failureTitle: "Could not undo move",
+    failureChanged: "A moved card changed after the copy was made.",
+  };
+}
 
 /**
  * True when every live entry that shares an id with a cleared entry still has
@@ -745,29 +778,16 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
     },
     recovery: (record) => {
       const count = record.payload.entries.length;
-      const cards = count === 1 ? "card" : "cards";
+      if (count === 1) {
+        return { label: "Week review move", restores: "1 card back on its old day" };
+      }
       return {
-        label: `Bulk move (${count} ${cards})`,
-        restores:
-          count === 1
-            ? "1 card back on its old day"
-            : `${count} cards back on their old days`,
+        label: `Bulk move (${count} cards)`,
+        restores: `${count} cards back on their old days`,
       };
     },
-    copy: (record) => ({
-      command: `Bulk move (${record.title})`,
-      notice: {
-        message: `Bulk change (${record.title}) is kept for Undo for 24 hours.`,
-        actionLabel: "Undo bulk move",
-      },
-      success: {
-        title: "Bulk change undone",
-        description: "The changed cards are back as they were.",
-        tone: "default",
-      },
-      failureTitle: "Could not undo move",
-      failureChanged: "A moved card changed after the copy was made.",
-    }),
+    copy: (record) =>
+      reviewBulkMoveCopyMeta(record.payload.entries.length, record.title),
     pruneRecord: (record, data) => {
       const entries = usableReviewBulkMoveEntries(data, record.payload);
       if (entries.length === record.payload.entries.length) return record;

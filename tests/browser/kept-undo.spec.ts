@@ -806,6 +806,68 @@ test("Week review bulk move keeps one Undo copy for the toast, reload, Recovery,
   }).toBe(`${movedPair["over-a"]}|${movedPair["over-b"]}`);
 });
 
+test("Week review single-card move keeps one Undo copy for the toast, reload, and Recovery", async ({
+  page,
+}) => {
+  expect(page.viewportSize()).toEqual({ width: 390, height: 844 });
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  const oldA = new Date(now - 2 * day).toISOString();
+  await seed(page, [makeItem({ id: "over-a", title: "Overdue A", dueAt: oldA })]);
+  await page.goto("/week");
+  const storedReviewCopy = () =>
+    page.evaluate((storageKey) => {
+      const raw = window.localStorage.getItem(storageKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as {
+        title: string;
+        payload: { entries: Array<{ id: string }> };
+      };
+      return {
+        title: parsed.title,
+        ids: parsed.payload.entries.map((entry) => entry.id),
+      };
+    }, KEPT_KEYS.reviewBulkMove);
+  const dueDate = async () => {
+    const items = await storedItems(page);
+    return items.find((item) => item.id === "over-a")?.dueAt ?? null;
+  };
+  const noticeText = "Week review move (1 moved card) is kept for Undo for 24 hours.";
+
+  // A single-card Move to today writes one kept copy, and toast Undo restores the old date.
+  await page.getByRole("button", { name: "Move Overdue A to today" }).click();
+  const movedToast = page.getByRole("status").filter({ hasText: "Moved to today" });
+  await expect(movedToast).toBeVisible();
+  await expect(page.getByText(noticeText)).toBeVisible();
+  expect(await storedReviewCopy()).toEqual({ title: "1 moved card", ids: ["over-a"] });
+  expect(await dueDate()).not.toBe(oldA);
+  await movedToast.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByText("Move undone")).toBeVisible();
+  expect(await storedKey(page, KEPT_KEYS.reviewBulkMove)).toBeNull();
+  await expect.poll(dueDate).toBe(oldA);
+
+  // A single-card Pick new date keeps its copy across reload, and Recovery Undo restores the old date.
+  await page.getByRole("button", { name: "Pick a new date for Overdue A" }).click();
+  const newDate = new Date(now + 2 * day);
+  const newKey = `${newDate.getFullYear()}-${String(newDate.getMonth() + 1).padStart(2, "0")}-${String(newDate.getDate()).padStart(2, "0")}`;
+  await page.locator("#reschedule-date").fill(newKey);
+  await page.getByRole("button", { name: "Save date" }).click();
+  const savedToast = page.getByRole("status").filter({ hasText: "New date saved" });
+  await expect(savedToast).toBeVisible();
+  await expect(page.getByText(noticeText)).toBeVisible();
+  expect(await storedReviewCopy()).toEqual({ title: "1 moved card", ids: ["over-a"] });
+  expect(await dueDate()).not.toBe(oldA);
+  await page.reload();
+  await expect(page.getByText(noticeText)).toBeVisible();
+  await page.goto("/settings");
+  await expect(page.getByText("Week review move", { exact: true })).toBeVisible();
+  await expect(page.getByText("Restores 1 card back on its old day.")).toBeVisible();
+  await page.getByRole("button", { name: "Undo kept copy: Week review move" }).click();
+  await expect(page.getByText("Move undone")).toBeVisible();
+  expect(await storedKey(page, KEPT_KEYS.reviewBulkMove)).toBeNull();
+  await expect.poll(dueDate).toBe(oldA);
+});
+
 test("another tab's stock change sends the Pantry restock section key and prunes this tab's stale kept copy", async ({
   context,
 }) => {

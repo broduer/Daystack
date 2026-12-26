@@ -94,7 +94,7 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
-describe("App kept Undo for Week review bulk moves", () => {
+describe("App kept Undo for Week review moves", () => {
   it("saves one copy on a bulk move, refuses an old toast token, and Undo with the toast token restores old days", async () => {
     const now = new Date();
     const oldA = new Date(now.getTime() - 2 * DAY).toISOString();
@@ -121,7 +121,7 @@ describe("App kept Undo for Week review bulk moves", () => {
     const stored = JSON.parse(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewBulkMove)!);
     expect(stored.title).toBe("2 moved cards");
     expect(stored.payload.entries.map((entry: { id: string }) => entry.id)).toEqual(["a", "b"]);
-    // The single-card kept slot must not be touched.
+    // Other kept slots must stay untouched.
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.cardComplete)).toBeNull();
     expect(session.app.keptActionInfo("reviewBulkMove")?.title).toBe("2 moved cards");
     const toastToken = session.app.getKeptActionToken("reviewBulkMove");
@@ -141,15 +141,15 @@ describe("App kept Undo for Week review bulk moves", () => {
     expect(restored.find((item) => item.id === "b")?.dueAt).toBe(oldB);
   });
 
-  it("does not keep a copy for a single-card move", async () => {
+  it("keeps a copy for a single-card move to today and Undo restores its old day", async () => {
     const now = new Date();
     const oldA = new Date(now.getTime() - 2 * DAY).toISOString();
     window.localStorage.setItem(
       STORAGE_KEY,
       serializePersisted({
         items: [
-          makeItem({ id: "a", dueAt: oldA }),
-          makeItem({ id: "b", dueAt: oldA }),
+          makeItem({ id: "a", title: "Card A", dueAt: oldA }),
+          makeItem({ id: "b", title: "Card B", dueAt: oldA }),
         ],
         reset: emptyReset(now),
       }),
@@ -158,8 +158,54 @@ describe("App kept Undo for Week review bulk moves", () => {
     await React.act(async () => {
       session.app.moveReviewToToday(["a"]);
     });
+    const moved = readStoredItems();
+    expect(moved.find((item) => item.id === "a")?.dueAt).not.toBe(oldA);
+    expect(moved.find((item) => item.id === "b")?.dueAt).toBe(oldA);
+    const stored = JSON.parse(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewBulkMove)!);
+    expect(stored.title).toBe("1 moved card");
+    expect(stored.payload.entries.map((entry: { id: string }) => entry.id)).toEqual(["a"]);
+    expect(session.app.keptActionInfo("reviewBulkMove")?.title).toBe("1 moved card");
+    const storage = getBrowserUndoStorage();
+    if (!storage) throw new Error("missing browser storage");
+    const recovery = loadKeptUndoRecoveryEntries(storage, new Date());
+    expect(recovery.find((entry) => entry.id === "reviewBulkMove")).toMatchObject({
+      label: "Week review move",
+      restores: "1 card back on its old day",
+    });
+    const token = session.app.getKeptActionToken("reviewBulkMove");
+    expect(token).not.toBeNull();
+    await React.act(async () => {
+      expect(session.app.undoKeptAction("reviewBulkMove", token ?? undefined)).toBe(true);
+    });
+    expect(readStoredItems().find((item) => item.id === "a")?.dueAt).toBe(oldA);
+    expect(readStoredItems().find((item) => item.id === "b")?.dueAt).toBe(oldA);
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewBulkMove)).toBeNull();
-    expect(session.app.keptActionInfo("reviewBulkMove")).toBeNull();
+  });
+
+  it("keeps a one-card reschedule copy and Undo restores its old day", async () => {
+    const now = new Date();
+    const oldA = new Date(now.getTime() - 2 * DAY).toISOString();
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      serializePersisted({
+        items: [makeItem({ id: "a", title: "Card A", dueAt: oldA })],
+        reset: emptyReset(now),
+      }),
+    );
+    const session = await mountApp();
+    const targetKey = toDateInputValue(new Date(now.getTime() + 2 * DAY));
+    await React.act(async () => {
+      session.app.rescheduleReview(["a"], targetKey);
+    });
+    const stored = JSON.parse(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewBulkMove)!);
+    expect(stored.title).toBe("1 moved card");
+    expect(stored.payload.entries).toHaveLength(1);
+    expect(readStoredItems().find((item) => item.id === "a")?.dueAt).not.toBe(oldA);
+    await React.act(async () => {
+      expect(session.app.undoKeptAction("reviewBulkMove")).toBe(true);
+    });
+    expect(readStoredItems().find((item) => item.id === "a")?.dueAt).toBe(oldA);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewBulkMove)).toBeNull();
   });
 
   it("keeps a reschedule copy across reload and Undo restores every old day", async () => {

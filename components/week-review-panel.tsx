@@ -22,6 +22,8 @@ import {
   BULK_CARDS_UNDO_SUCCESS,
   bulkCardsUndoFailureTitle,
 } from "@/lib/kept-action-undo";
+import { reviewBulkMoveCopyMeta } from "@/lib/kept-action-slots";
+import { keptUndoFailureDescription } from "@/lib/kept-undo";
 import type { Item } from "@/lib/types";
 import {
   REVIEW_DATE_SHORTCUTS,
@@ -44,7 +46,6 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
   const {
     moveReviewToToday,
     rescheduleReview,
-    undoReviewMoves,
     reviewLog,
     reviewLogUndo,
     clearReviewLog,
@@ -138,34 +139,32 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
         : destination === "today"
           ? `Overdue dates for ${count} cards are now today.`
           : `Overdue dates for ${count} cards are now set for ${dateLabel}.`;
-    if (count > 1) {
-      toast({
-        title: toastTitle,
-        description,
-        tone: "success",
-        duration: 7000,
-        ...keptCopyActions("reviewBulkMove", keptToken, (token) =>
-          runUndo(() => undoKeptAction("reviewBulkMove", token), bulkMoveMessages),
-        ),
-      });
-      return;
-    }
+    const singleCopy = count === 1 ? reviewBulkMoveCopyMeta(1, title) : null;
     toast({
       title: toastTitle,
       description,
       tone: "success",
       duration: 7000,
-      action: {
-        label: "Undo",
-        onClick: () => {
-          undoReviewMoves(moved);
+      ...keptCopyActions("reviewBulkMove", keptToken, (token) => {
+        if (!singleCopy) {
+          runUndo(() => undoKeptAction("reviewBulkMove", token), bulkMoveMessages);
+          return;
+        }
+        const outcome = undoKeptCopy("reviewBulkMove", token);
+        if (outcome.undone) {
           toast({
-            title: "Move undone",
+            title: singleCopy.success.title,
             description: `“${title}” is back on its old date.`,
-            tone: "success",
+            tone: singleCopy.success.tone ?? "default",
           });
-        },
-      },
+          return;
+        }
+        toast({
+          title: singleCopy.failureTitle,
+          description: keptUndoFailureDescription(outcome.reason, singleCopy),
+          tone: "danger",
+        });
+      }),
     });
   };
 

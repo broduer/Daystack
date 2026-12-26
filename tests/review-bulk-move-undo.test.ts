@@ -123,6 +123,9 @@ describe("kept Undo for Week review bulk moves", () => {
       savedAt: NOW.toISOString(),
       expiresAt: NOW.getTime() + KEPT_UNDO_TTL_MS,
     });
+    expect(entries[0].copy.notice.message).toBe(
+      "Bulk change (2 moved cards) is kept for Undo for 24 hours.",
+    );
 
     const expiredAt = new Date(NOW.getTime() + KEPT_UNDO_TTL_MS);
     expect(reviewBulkMoveUndoStore.load(storage, expiredAt)).toBeNull();
@@ -146,9 +149,14 @@ describe("kept Undo for Week review bulk moves", () => {
     const [entry] = loadKeptUndoRecoveryEntries(storage, new Date(NOW.getTime() + HOUR));
     expect(entry).toMatchObject({
       id: "reviewBulkMove",
-      label: "Bulk move (1 card)",
+      label: "Week review move",
       restores: "1 card back on its old day",
     });
+    expect(entry.copy.notice).toEqual({
+      message: "Week review move (1 moved card) is kept for Undo for 24 hours.",
+      actionLabel: "Undo move",
+    });
+    expect(entry.copy.success.title).toBe("Move undone");
   });
 
   it("rejects malformed copies with no cards, duplicate cards, or a mismatched snapshot id", () => {

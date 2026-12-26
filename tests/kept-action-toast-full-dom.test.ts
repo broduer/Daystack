@@ -407,6 +407,68 @@ describe("truthful kept Undo toasts when storage is full", () => {
     expectTruthfulFullStorageToast("2 cards moved to today");
   });
 
+  it("single Week review move never claims Undo was kept", async () => {
+    const now = new Date();
+    const overdue = [
+      makeScenarioItem(now, {
+        id: "overdue-a",
+        title: "Overdue A",
+        dueAt: new Date(now.getTime() - 2 * DAY).toISOString(),
+        expiresAt: null,
+      }),
+    ];
+    seedStorage({
+      ...buildKeptUndoBaseStorage(now, overdue),
+      [KEPT_UNDO_KEYS.reviewBulkMove]: oldCopy("reviewBulkMove"),
+    });
+    const container = await mountApp(
+      React.createElement(WeekReviewPanel, { items: overdue, now }),
+    );
+
+    failAllStorageWrites();
+    await React.act(async () => {
+      byAria("Move Overdue A to today", container).click();
+    });
+
+    expectTruthfulFullStorageToast("Moved to today");
+  });
+
+  it("single Week review reschedule never claims Undo was kept", async () => {
+    const now = new Date();
+    const overdue = [
+      makeScenarioItem(now, {
+        id: "overdue-a",
+        title: "Overdue A",
+        dueAt: new Date(now.getTime() - 2 * DAY).toISOString(),
+        expiresAt: null,
+      }),
+    ];
+    seedStorage({
+      ...buildKeptUndoBaseStorage(now, overdue),
+      [KEPT_UNDO_KEYS.reviewBulkMove]: oldCopy("reviewBulkMove"),
+    });
+    const container = await mountApp(
+      React.createElement(WeekReviewPanel, { items: overdue, now }),
+    );
+
+    await React.act(async () => {
+      byAria("Pick a new date for Overdue A", container).click();
+    });
+    const dateInput = document.querySelector<HTMLInputElement>("#reschedule-date");
+    if (!dateInput) throw new Error("Reschedule date input is missing");
+    await React.act(async () => {
+      changeInput(dateInput, toDateInputValue(addDays(now, 2)));
+    });
+    failAllStorageWrites();
+    const form = document.getElementById("reschedule-form");
+    if (!(form instanceof HTMLFormElement)) throw new Error("Reschedule form is missing");
+    await React.act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    expectTruthfulFullStorageToast("New date saved");
+  });
+
   it("bulk Week review reschedule never claims Undo was kept", async () => {
     const now = new Date();
     const overdue = ["a", "b"].map((id) =>

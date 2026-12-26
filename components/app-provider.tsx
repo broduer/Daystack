@@ -117,7 +117,6 @@ import {
   createReviewBulkMoveUndoPayload,
   moveOverdueItemsToToday,
   rescheduleOverdueItemsToDateKey,
-  restoreReviewDates,
   type ReviewDateSnapshot,
 } from "@/lib/week-review";
 import {
@@ -184,7 +183,6 @@ interface AppContextValue {
   pauseQuickRepeatUntil: (id: string, dateKey: string) => QuickRepeatPauseResult | null;
   moveReviewToToday: (ids: string[]) => ReviewDateSnapshot[];
   rescheduleReview: (ids: string[], dateKey: string) => ReviewDateSnapshot[] | null;
-  undoReviewMoves: (snapshots: ReviewDateSnapshot[]) => void;
   reviewLog: ReviewMoveLogEntry[];
   /** The last cleared move log is kept for Undo for up to 24 hours. */
   reviewLogUndo: KeptClearUndoInfo | null;
@@ -291,6 +289,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearLocal: clearReminderLocal,
   } = useReminderStore();
   const stateRef = React.useRef<PersistedState>(state);
+  // The state loaded on mount; its first persist effect is a no-op write.
+  const hydratedStateRef = React.useRef<PersistedState | null>(null);
 
   const commit = React.useCallback((next: PersistedState) => {
     stateRef.current = next;
@@ -603,6 +603,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       loaded = null;
     }
     const next = loaded ?? emptyPersistedState();
+    hydratedStateRef.current = next;
     stateRef.current = next;
     setState(next);
     hydrateReviewLog();
@@ -629,9 +630,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     pantryKeptUndoRecorder,
   ]);
 
-  // Persist on every change after hydration.
+  // Persist on every change after hydration, but not the first load by itself.
   React.useEffect(() => {
     if (!hydrated) return;
+    if (state === hydratedStateRef.current) {
+      hydratedStateRef.current = null;
+      return;
+    }
     writeLocalStorageValue(STORAGE_KEY, serializePersisted(state), {
       warnLabel: "[daystack] Could not save to local storage.",
     });
@@ -770,14 +775,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (outcome.moved.length > 0) {
         commit({ ...current, items: outcome.items });
         appendReviewLog(current.items, outcome.items, outcome.moved, now);
-        if (outcome.moved.length > 1) {
-          const payload = createReviewBulkMoveUndoPayload(
-            current.items,
-            outcome.items,
-            outcome.moved,
-          );
-          if (payload) pantryKeptUndoRecorder.record("reviewBulkMove", payload);
-        }
+        const payload = createReviewBulkMoveUndoPayload(
+          current.items,
+          outcome.items,
+          outcome.moved,
+        );
+        if (payload) pantryKeptUndoRecorder.record("reviewBulkMove", payload);
       }
       return outcome.moved;
     },
@@ -793,28 +796,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (outcome.moved.length > 0) {
         commit({ ...current, items: outcome.items });
         appendReviewLog(current.items, outcome.items, outcome.moved, now);
-        if (outcome.moved.length > 1) {
-          const payload = createReviewBulkMoveUndoPayload(
-            current.items,
-            outcome.items,
-            outcome.moved,
-          );
-          if (payload) pantryKeptUndoRecorder.record("reviewBulkMove", payload);
-        }
+        const payload = createReviewBulkMoveUndoPayload(
+          current.items,
+          outcome.items,
+          outcome.moved,
+        );
+        if (payload) pantryKeptUndoRecorder.record("reviewBulkMove", payload);
       }
       return outcome.moved;
     },
     [commit, appendReviewLog, pantryKeptUndoRecorder],
-  );
-
-  const undoReviewMoves = React.useCallback(
-    (snapshots: ReviewDateSnapshot[]) => {
-      const current = stateRef.current;
-      const items = restoreReviewDates(current.items, snapshots);
-      if (items === current.items) return;
-      commit({ ...current, items });
-    },
-    [commit],
   );
 
   const recordReminderEvents = React.useCallback(
@@ -865,7 +856,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       undoShoppingTripSummary,
       moveReviewToToday,
       rescheduleReview,
-      undoReviewMoves,
       reviewLog,
       reviewLogUndo,
       clearReviewLog,
@@ -905,7 +895,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       undoShoppingTripSummary,
       moveReviewToToday,
       rescheduleReview,
-      undoReviewMoves,
       reviewLog,
       reviewLogUndo,
       clearReviewLog,
