@@ -159,4 +159,21 @@ describe("old kept Undo copy storage cleanup", () => {
     expect(measureOldKeptUndoCopies(null)).toEqual({ copies: 0, bytes: 0 });
     expect(clearOldKeptUndoCopies(null)).toEqual({ copies: 0, bytes: 0 });
   });
+
+  it("reports only the copies it actually removed when a key refuses to go", () => {
+    const { data } = memoryStorage();
+    const reviewRaw = '{"review":1}';
+    data.set(KEPT_UNDO_KEYS.reviewLog, reviewRaw);
+    const blocked = {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        data.set(key, value);
+      },
+      removeItem: () => {
+        throw new Error("Storage blocked");
+      },
+    };
+    expect(clearOldKeptUndoCopies(blocked)).toEqual({ copies: 0, bytes: 0 });
+    expect(data.get(KEPT_UNDO_KEYS.reviewLog)).toBe(reviewRaw);
+  });
 });

@@ -35,7 +35,7 @@ export interface KeptUndoBatchController {
   };
   actions: {
     tokenFor: (id: KeptUndoRecoveryId) => string | null;
-    saveSkips: (next: readonly SkippedUndoAllCopy[]) => void;
+    saveSkips: (next: readonly SkippedUndoAllCopy[]) => boolean;
     stopAt: (
       stopped: SkippedUndoAllCopy,
       remaining: UndoAllCandidate[],

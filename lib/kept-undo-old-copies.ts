@@ -90,7 +90,7 @@ export function clearOldKeptUndoCopies(
   storage: OldCopyStorage,
   session: Pick<KeptUndoStorage, "removeItem"> | null = null,
 ): OldKeptUndoCopies {
-  const summary = measureOldKeptUndoCopies(storage);
+  const before = measureOldKeptUndoCopies(storage);
   if (storage) {
     for (const key of CLEANUP_KEYS) {
       try {
@@ -105,7 +105,11 @@ export function clearOldKeptUndoCopies(
   } catch {
     // The live pending run in memory still clears with the card state.
   }
-  return summary;
+  const after = measureOldKeptUndoCopies(storage);
+  return {
+    copies: Math.max(0, before.copies - after.copies),
+    bytes: Math.max(0, before.bytes - after.bytes),
+  };
 }
 
 export function formatStorageSize(bytes: number): string {

@@ -26,7 +26,7 @@ export interface KeptUndoSkipSyncOptions {
    * tab; the notice still has to report the cleared skip.
    */
   watchCopyChanges?: boolean;
-  /** Called once when a skip-list save fails, until a later save works. */
+  /** Called when a skip-list save fails. */
   onSaveFailed?: () => void;
 }
 
@@ -51,19 +51,13 @@ export function useKeptUndoSkipSync(options: KeptUndoSkipSyncOptions = {}) {
   watchCopyChangesRef.current = watchCopyChanges;
   const onSaveFailedRef = React.useRef(onSaveFailed);
   onSaveFailedRef.current = onSaveFailed;
-  const lastSaveFailedRef = React.useRef(false);
   const pendingRemoteRef = React.useRef(false);
   const copyCheckRef = React.useRef<number | null>(null);
 
   const saveSkips = React.useCallback(
     (storage: Parameters<typeof persistStoredSkippedUndoAllCopies>[0], copies: readonly SkippedUndoAllCopy[]) => {
       const saved = persistStoredSkippedUndoAllCopies(storage, copies);
-      if (saved) {
-        lastSaveFailedRef.current = false;
-      } else if (!lastSaveFailedRef.current) {
-        lastSaveFailedRef.current = true;
-        onSaveFailedRef.current?.();
-      }
+      if (!saved) onSaveFailedRef.current?.();
       return saved;
     },
     [],
@@ -152,12 +146,15 @@ export function useKeptUndoSkipSync(options: KeptUndoSkipSyncOptions = {}) {
     [saveSkips],
   );
 
-  const updateSkipped = React.useCallback((next: readonly SkippedUndoAllCopy[]) => {
-    const list = [...next];
-    skippedRef.current = list;
-    setSkippedCopies(list);
-    saveSkips(getBrowserUndoStorage(), list);
-  }, [saveSkips]);
+  const updateSkipped = React.useCallback(
+    (next: readonly SkippedUndoAllCopy[]): boolean => {
+      const list = [...next];
+      skippedRef.current = list;
+      setSkippedCopies(list);
+      return saveSkips(getBrowserUndoStorage(), list);
+    },
+    [saveSkips],
+  );
 
   const flushRemote = React.useCallback(() => {
     if (!pendingRemoteRef.current) return;

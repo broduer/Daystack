@@ -143,8 +143,17 @@ test("storage full shows one toast, keeps copies on screen, then a later save wo
 
   const fullToast = page.getByRole("status").filter({ hasText: KEPT_UNDO_STORAGE_FULL_TITLE });
   await expect(fullToast).toBeVisible();
+  await expect(fullToast).toHaveCount(1);
   await expect(fullToast).toContainText(KEPT_UNDO_STORAGE_FULL_MESSAGE);
+  await expect(page.getByText(KEPT_UNDO_STORAGE_FULL_TITLE, { exact: true })).toHaveCount(1);
   await expect(page.getByText(KEPT_UNDO_STORAGE_FULL_MESSAGE, { exact: true })).toHaveCount(1);
+  const failedDeleteToast = page.getByRole("status").filter({ hasText: "Deleted · Milk" });
+  await expect(failedDeleteToast).toBeVisible();
+  await expect(failedDeleteToast).toContainText("Removed from Pantry. Its item history is kept.");
+  await expect(page.getByText("Undo is kept for 24 hours.")).toHaveCount(0);
+  await expect(
+    failedDeleteToast.getByRole("button", { name: "Undo", exact: true }),
+  ).toHaveCount(0);
   expect(await storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toBe(oldDeletedRaw);
   expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBe(reviewRaw);
   await expect
@@ -166,7 +175,12 @@ test("storage full shows one toast, keeps copies on screen, then a later save wo
     .locator("dialog[open]")
     .getByRole("button", { name: "Delete item", exact: true })
     .click();
-  await expect(page.getByRole("status").filter({ hasText: "Deleted · Bread" })).toBeVisible();
+  const savedDeleteToast = page.getByRole("status").filter({ hasText: "Deleted · Bread" });
+  await expect(savedDeleteToast).toBeVisible();
+  await expect(savedDeleteToast).toContainText("Undo is kept for 24 hours.");
+  await expect(
+    savedDeleteToast.getByRole("button", { name: "Undo", exact: true }),
+  ).toBeVisible();
   await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toContain("Bread");
   await expect(page.getByText(KEPT_UNDO_STORAGE_FULL_TITLE, { exact: true })).toHaveCount(0);
   await expect
@@ -214,6 +228,10 @@ test("Clear all failure keeps every copy, focuses the message, then clears after
   await expect(message).toHaveText("Cleared 2 active copies.");
   await expect(message).toBeFocused();
   await expect(page.locator("[data-kept-undo-undo-clear]")).toBeVisible();
+  await expect(page.locator("[data-kept-undo-old-copies-row]")).toBeVisible();
+  await expect(page.locator("[data-kept-undo-clear-old-copies]")).toContainText(
+    /Clear old copies \(2 copies, /,
+  );
   expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBeNull();
   expect(await storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toBeNull();
   expect(await storedKey(page, CLEARED_UNDO_ALL_STORAGE_KEY)).not.toBeNull();

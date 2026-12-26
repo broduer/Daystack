@@ -15,6 +15,10 @@ import {
 import type { KeptUndoBatchController } from "@/lib/kept-undo-batch-controller";
 import { runWithUndoAllClaim } from "@/lib/kept-undo-batch-claim";
 import type { KeptUndoRecoveryEntry } from "@/lib/kept-undo-catalog";
+import {
+  KEPT_UNDO_STORAGE_FULL_MESSAGE,
+  withKeptUndoStorageFullMessage,
+} from "@/lib/kept-undo-storage";
 import type { UndoAllCandidate } from "@/lib/kept-undo-pending-rules";
 import {
   addSkippedUndoAllCopy,
@@ -137,6 +141,7 @@ export function useKeptUndoBatch(controller: KeptUndoBatchController): KeptUndoB
       candidates: UndoAllCandidate[],
       skipped: readonly SkippedUndoAllCopy[],
       dropped: readonly PreviewDroppedCopy[] = [],
+      skipSaveFailed = false,
     ) => {
       const skippedLabels = skipped.map((copy) => copy.label);
       if (result.stopped) {
@@ -156,6 +161,7 @@ export function useKeptUndoBatch(controller: KeptUndoBatchController): KeptUndoB
           stoppedEntry?.copy ?? { failureChanged: "This kept copy could not restore." },
         );
         const remaining = stoppedIndex >= 0 ? candidates.slice(stoppedIndex + 1) : [];
+        let savedSkips = true;
         if (remaining.length > 0) {
           const stoppedCopy: SkippedUndoAllCopy = {
             id: result.stopped.id,
@@ -165,7 +171,7 @@ export function useKeptUndoBatch(controller: KeptUndoBatchController): KeptUndoB
           };
           // Save the stopped copy right away so its Skipped badge and Unskip
           // action stay true after a reload while Continue is pending.
-          updateSkipped(addSkippedUndoAllCopy(skippedCopies, stoppedCopy));
+          savedSkips = updateSkipped(addSkippedUndoAllCopy(skippedCopies, stoppedCopy));
           stopPendingAt(stoppedCopy, remaining, [...skipped]);
         } else {
           endPendingRun();
@@ -178,14 +184,41 @@ export function useKeptUndoBatch(controller: KeptUndoBatchController): KeptUndoB
           skippedLabels,
           dropped,
         });
-        setUndoAllMessage(notice.message);
-        if (notice.toast) toastContext?.toast(notice.toast);
+        const full = skipSaveFailed || !savedSkips;
+        setUndoAllMessage(
+          full ? withKeptUndoStorageFullMessage(notice.message) : notice.message,
+        );
+        if (notice.toast) {
+          toastContext?.toast(
+            full
+              ? {
+                  ...notice.toast,
+                  description: notice.toast.description
+                    ? withKeptUndoStorageFullMessage(notice.toast.description)
+                    : KEPT_UNDO_STORAGE_FULL_MESSAGE,
+                }
+              : notice.toast,
+          );
+        }
         return;
       }
       endPendingRun();
       const notice = selectFinishedUndoAllResult(result.undone, skippedLabels, dropped);
-      setUndoAllMessage(notice.message);
-      if (notice.toast) toastContext?.toast(notice.toast);
+      setUndoAllMessage(
+        skipSaveFailed ? withKeptUndoStorageFullMessage(notice.message) : notice.message,
+      );
+      if (notice.toast) {
+        toastContext?.toast(
+          skipSaveFailed
+            ? {
+                ...notice.toast,
+                description: notice.toast.description
+                  ? withKeptUndoStorageFullMessage(notice.toast.description)
+                  : KEPT_UNDO_STORAGE_FULL_MESSAGE,
+              }
+            : notice.toast,
+        );
+      }
     },
     [
       endPendingRun,
@@ -255,11 +288,19 @@ export function useKeptUndoBatch(controller: KeptUndoBatchController): KeptUndoB
 
         if (continueMode && pendingUndoAll) {
           const skipPlan = continueSkipPlan(skippedCopies);
-          if (skipPlan.stoppedCopy) updateSkipped(skipPlan.savedSkips);
+          const skipSaveFailed = skipPlan.stoppedCopy
+            ? !updateSkipped(skipPlan.savedSkips)
+            : false;
           const candidates = readyEntries.map((entry) => ({ entry, token: tokenFor(entry.id) }));
           const batch = runUndoAllCandidates(candidates, skipPlan.batchSkipped);
           if (!batch) return;
-          applyUndoAllResult(batch.result, batch.candidates, skipPlan.batchSkipped, dropped);
+          applyUndoAllResult(
+            batch.result,
+            batch.candidates,
+            skipPlan.batchSkipped,
+            dropped,
+            skipSaveFailed,
+          );
           return;
         }
 

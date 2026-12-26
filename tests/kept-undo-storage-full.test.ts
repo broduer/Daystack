@@ -15,6 +15,8 @@ import {
   type ClearedUndoSnapshot,
 } from "../lib/kept-undo-cleared";
 import { KEPT_UNDO_KEYS } from "../lib/kept-undo-keys";
+import { batchBusyMessage } from "../lib/kept-undo-batch";
+import { UNDO_ALL_CLAIM_STORAGE_KEY } from "../lib/kept-undo-batch-claim";
 import { PENDING_UNDO_ALL_STORAGE_KEY } from "../lib/kept-undo-pending";
 import { SKIPPED_UNDO_ALL_STORAGE_KEY } from "../lib/kept-undo-skipped";
 import {
@@ -499,6 +501,101 @@ describe("kept Undo when browser storage is full", () => {
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBe(oldDeletedRaw);
     expect(window.sessionStorage.getItem(PENDING_UNDO_ALL_STORAGE_KEY)).toBeNull();
     expect(buttonByText("Continue", container)).not.toBeNull();
+  });
+
+  it("keeps the storage-full message after a stopped batch result when the skip save fails", async () => {
+    const now = new Date();
+    seedStorage(combinedStorage(now));
+    const oldReviewRaw = window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog);
+    const oldDeletedRaw = window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem);
+    const container = await mountCard();
+
+    let reviewReads = 0;
+    Storage.prototype.getItem = function (this: Storage, key: string) {
+      if (this === window.localStorage && key === KEPT_UNDO_KEYS.reviewLog) {
+        reviewReads += 1;
+        if (reviewReads === 2) {
+          Storage.prototype.getItem = originalGetItem;
+          throw new Error("Storage blocked");
+        }
+      }
+      return originalGetItem.call(this, key);
+    };
+    Storage.prototype.setItem = function (this: Storage, key: string, value: string) {
+      if (this === window.localStorage) {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
+      return originalSetItem.call(this, key, value);
+    };
+    await React.act(async () => {
+      buttonByText("Undo all", container).click();
+    });
+    Storage.prototype.getItem = originalGetItem;
+    Storage.prototype.setItem = originalSetItem;
+
+    const message = byData("data-kept-undo-all-message", container)?.textContent ?? "";
+    const stopped =
+      "Undid 0 of 2. Stopped at Review move log clear: Undo is not ready yet. Try again in a moment.";
+    expect(message).toBe(`${stopped} ${KEPT_UNDO_STORAGE_FULL_MESSAGE}`);
+    expect(countText(message, KEPT_UNDO_STORAGE_FULL_MESSAGE)).toBe(1);
+    expect(container.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(2);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBe(oldReviewRaw);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBe(oldDeletedRaw);
+    expect(window.localStorage.getItem(SKIPPED_UNDO_ALL_STORAGE_KEY)).toBeNull();
+    expect(window.sessionStorage.getItem(PENDING_UNDO_ALL_STORAGE_KEY)).not.toBeNull();
+    expect(buttonByText("Continue", container)).not.toBeNull();
+  });
+
+  it("keeps Clear old copies visible with only a safety copy and blocks it under another tab's claim", async () => {
+    const now = new Date();
+    seedStorage(combinedStorage(now));
+    const container = await mountCard();
+    const message = () => byData("data-kept-undo-all-message", container);
+    await React.act(async () => {
+      byData<HTMLButtonElement>("data-kept-undo-clear-all", container)!.click();
+    });
+    let dialog = document.querySelector("dialog[open]")!;
+    await React.act(async () => {
+      buttonByText("Clear all copies", dialog).click();
+    });
+    expect(container.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(0);
+    expect(message()?.textContent).toBe("Cleared 2 active copies.");
+
+    const oldButton = () =>
+      byData<HTMLButtonElement>("data-kept-undo-clear-old-copies", container);
+    expect(oldButton()).not.toBeNull();
+    expect(byData("data-kept-undo-old-copies-row", container)).not.toBeNull();
+    const summary = measureOldKeptUndoCopies(getBrowserUndoStorage());
+    expect(summary.copies).toBe(2);
+    expect(oldButton()!.textContent).toContain(oldCopiesButtonText(summary));
+
+    window.localStorage.setItem(
+      UNDO_ALL_CLAIM_STORAGE_KEY,
+      JSON.stringify({ version: 1, owner: "other-tab", expiresAt: Date.now() + 8000 }),
+    );
+    await React.act(async () => {
+      oldButton()!.click();
+    });
+    dialog = document.querySelector("dialog[open]")!;
+    await React.act(async () => {
+      buttonByText("Clear old copies", dialog).click();
+    });
+    expect(message()?.textContent).toBe(batchBusyMessage());
+    expect(oldButton()).not.toBeNull();
+    expect(window.localStorage.getItem(CLEARED_UNDO_ALL_STORAGE_KEY)).not.toBeNull();
+    expect(document.activeElement).toBe(message());
+
+    window.localStorage.removeItem(UNDO_ALL_CLAIM_STORAGE_KEY);
+    await React.act(async () => {
+      oldButton()!.click();
+    });
+    dialog = document.querySelector("dialog[open]")!;
+    await React.act(async () => {
+      buttonByText("Clear old copies", dialog).click();
+    });
+    expect(oldButton()).toBeNull();
+    expect(message()?.textContent).toBe(clearedOldCopiesMessage(summary));
+    expect(window.localStorage.getItem(CLEARED_UNDO_ALL_STORAGE_KEY)).toBeNull();
   });
 
   it("shows Clear old copies with count and size, frees space when full, and keeps focus", async () => {

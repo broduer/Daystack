@@ -18,6 +18,7 @@ import { clearAllDialogDescription } from "@/lib/kept-undo-clear-all";
 import {
   clearOldCopiesDialogDescription,
   oldCopiesButtonText,
+  type OldKeptUndoCopies,
 } from "@/lib/kept-undo-old-copies";
 import { keptUndoOutcomeToast } from "@/lib/kept-undo";
 import {
@@ -41,6 +42,34 @@ function toBatchPreflightEntries(entries: readonly KeptUndoRecoveryEntry[]) {
     label: entry.label,
     failureChanged: entry.copy.failureChanged,
   }));
+}
+
+function ClearOldCopiesButton({
+  summary,
+  disabled,
+  buttonRef,
+  onClick,
+}: {
+  summary: OldKeptUndoCopies;
+  disabled: boolean;
+  buttonRef: React.Ref<HTMLButtonElement>;
+  onClick: () => void;
+}) {
+  return (
+    <Button
+      ref={buttonRef}
+      type="button"
+      variant="ghost"
+      size="sm"
+      disabled={disabled}
+      onClick={onClick}
+      data-kept-undo-clear-old-copies
+      className="h-11 shrink-0 px-3 text-xs text-danger hover:bg-danger/10 hover:text-danger"
+    >
+      <Trash2 className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden="true" />
+      {oldCopiesButtonText(summary)}
+    </Button>
+  );
 }
 
 /** Undo button for one active copy; every row uses its own slot metadata. */
@@ -432,6 +461,10 @@ export function KeptUndoRecoveryCard() {
     if (clearAllOpen && entries.length === 0) setClearAllOpen(false);
   }, [clearAllOpen, entries.length]);
 
+  React.useEffect(() => {
+    if (clearOldOpen && oldCopies.copies === 0) setClearOldOpen(false);
+  }, [clearOldOpen, oldCopies.copies]);
+
   // A saved Continue run opens straight to the batch preview once per visit.
   React.useEffect(() => {
     if (!restoredPendingRun || !canContinue || autoPreviewHandledRef.current) return;
@@ -580,19 +613,12 @@ export function KeptUndoRecoveryCard() {
               ) : null
             ) : null}
             {oldCopies.copies > 0 ? (
-              <Button
-                ref={clearOldButtonRef}
-                type="button"
-                variant="ghost"
-                size="sm"
+              <ClearOldCopiesButton
+                summary={oldCopies}
                 disabled={!app}
+                buttonRef={clearOldButtonRef}
                 onClick={() => setClearOldOpen(true)}
-                data-kept-undo-clear-old-copies
-                className="h-11 shrink-0 px-3 text-xs text-danger hover:bg-danger/10 hover:text-danger"
-              >
-                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden="true" />
-                {oldCopiesButtonText(oldCopies)}
-              </Button>
+              />
             ) : null}
             <Button
               ref={clearAllButtonRef}
@@ -609,6 +635,22 @@ export function KeptUndoRecoveryCard() {
               Clear all
             </Button>
           </div>
+        </div>
+      ) : null}
+      {entries.length === 0 && oldCopies.copies > 0 ? (
+        <div
+          className="mt-4 flex flex-wrap items-center justify-between gap-2"
+          data-kept-undo-old-copies-row
+        >
+          <p className="min-w-0 flex-1 text-[11px] leading-relaxed text-faint">
+            Old copies are still stored in this browser.
+          </p>
+          <ClearOldCopiesButton
+            summary={oldCopies}
+            disabled={!app}
+            buttonRef={clearOldButtonRef}
+            onClick={() => setClearOldOpen(true)}
+          />
         </div>
       ) : null}
       {batchPreviewOpen && batchPreview ? (

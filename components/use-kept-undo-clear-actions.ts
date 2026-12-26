@@ -203,24 +203,27 @@ export function useKeptUndoClearActions({
   ]);
 
   const handleClearOldCopies = React.useCallback(() => {
-    const summary = clearOldKeptUndoCopies(
-      getBrowserUndoStorage(),
-      getBrowserSessionStorage(),
-    );
-    for (const key of Object.values(KEPT_UNDO_KEYS)) {
-      notifyBrowserStorageKey(key, null);
-    }
-    clearRemoteNotice();
-    setClearedSnapshot(null);
-    updateSkipped([]);
-    endPendingRun();
-    setBatchDropped([]);
-    setUndoAllMessage(clearedOldCopiesMessage(summary));
-    refresh();
+    const storage = getBrowserUndoStorage();
+    const outcome = runWithUndoAllClaim(storage, batchOwner, Date.now(), () => {
+      const summary = clearOldKeptUndoCopies(storage, getBrowserSessionStorage());
+      for (const key of Object.values(KEPT_UNDO_KEYS)) {
+        notifyBrowserStorageKey(key, null);
+      }
+      clearRemoteNotice();
+      setClearedSnapshot(null);
+      updateSkipped([]);
+      endPendingRun();
+      setBatchDropped([]);
+      setUndoAllMessage(clearedOldCopiesMessage(summary));
+      refresh();
+    });
+    if (!outcome.ran) reportClearAllBusy();
   }, [
+    batchOwner,
     clearRemoteNotice,
     endPendingRun,
     refresh,
+    reportClearAllBusy,
     setBatchDropped,
     setClearedSnapshot,
     setUndoAllMessage,

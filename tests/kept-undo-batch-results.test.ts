@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  KEPT_UNDO_STORAGE_FULL_MESSAGE,
+  withKeptUndoStorageFullMessage,
+} from "../lib/kept-undo-storage";
+import {
   batchBusyMessage,
   selectBatchBusyResult,
   selectFinishedUndoAllResult,
@@ -62,6 +66,17 @@ describe("batch result-message selection", () => {
       tone: "danger",
       announce: false,
     });
+  });
+
+  it("adds the storage-full sentence once after a batch result", () => {
+    expect(withKeptUndoStorageFullMessage("Undid 0 of 2.")).toBe(
+      `Undid 0 of 2. ${KEPT_UNDO_STORAGE_FULL_MESSAGE}`,
+    );
+    expect(withKeptUndoStorageFullMessage(KEPT_UNDO_STORAGE_FULL_MESSAGE)).toBe(
+      KEPT_UNDO_STORAGE_FULL_MESSAGE,
+    );
+    const once = `Undid 0 of 2. ${KEPT_UNDO_STORAGE_FULL_MESSAGE}`;
+    expect(withKeptUndoStorageFullMessage(once)).toBe(once);
   });
 
   it("selects the finished success toast, skipped toast, dropped-only toast, and no toast", () => {

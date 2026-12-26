@@ -162,13 +162,22 @@ export function PantryView() {
   const handleDeleteConfirm = () => {
     if (!deletingItem) return;
     const title = deletingItem.title;
+    const previousUndoToken = getKeptActionToken("deletedItem");
     const deleted = deleteItem(deletingItem.id);
     setDeletingItem(null);
     if (!deleted) {
       toast({ title: "Item is already gone", description: `“${title}” is no longer in Pantry.`, tone: "default" });
       return;
     }
-    const undoToken = getKeptActionToken("deletedItem") ?? undefined;
+    const undoToken = getKeptActionToken("deletedItem");
+    if (undoToken === null || undoToken === previousUndoToken) {
+      toast({
+        title: `Deleted · ${title}`,
+        description: "Removed from Pantry. Its item history is kept.",
+        tone: "default",
+      });
+      return;
+    }
     toast({
       title: `Deleted · ${title}`,
       description: "Removed from Pantry. Its item history is kept. Undo is kept for 24 hours.",
