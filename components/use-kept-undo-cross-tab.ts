@@ -84,7 +84,9 @@ export function useKeptUndoCrossTab({
       if (callbacksRef.current.isDeferred()) return;
       if (isLocalStorageNotification(event)) {
         // Same-tab notice: keep the old clear-on-add rule and never call it
-        // another tab's change.
+        // another tab's change. A change here also makes a pending remote
+        // burst stale, so cancel it.
+        cancelRemoteCheck();
         if (event.newValue !== null) {
           setRemoteMessage(null);
           callbacksRef.current.onCopyAdded();
