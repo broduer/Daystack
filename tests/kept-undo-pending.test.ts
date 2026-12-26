@@ -57,9 +57,29 @@ describe("pending Continue storage", () => {
     });
     expect(storage.getItem(PENDING_UNDO_ALL_STORAGE_KEY)).toContain('"version":1');
 
-    persistStoredPendingUndoAll(storage, null);
+    expect(persistStoredPendingUndoAll(storage, null)).toBe(true);
     expect(storage.getItem(PENDING_UNDO_ALL_STORAGE_KEY)).toBeNull();
     expect(readStoredPendingUndoAll(storage)).toBeNull();
+  });
+
+  it("returns false and keeps the earlier saved run when storage refuses a write", () => {
+    const backing = new MemoryStorage();
+    const failingStorage = {
+      getItem: (key: string) => backing.getItem(key),
+      setItem: () => {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      },
+      removeItem: (key: string) => backing.removeItem(key),
+    };
+    expect(persistStoredPendingUndoAll(backing, { stopped: null, remaining: [remaining], skipped: [] })).toBe(
+      true,
+    );
+    const raw = backing.getItem(PENDING_UNDO_ALL_STORAGE_KEY);
+    expect(
+      persistStoredPendingUndoAll(failingStorage, { stopped, remaining: [skipped], skipped: [] }),
+    ).toBe(false);
+    expect(backing.getItem(PENDING_UNDO_ALL_STORAGE_KEY)).toBe(raw);
+    expect(persistStoredPendingUndoAll(null, null)).toBe(true);
   });
 
   it("accepts a null stopped copy and removes duplicate exact copies", () => {

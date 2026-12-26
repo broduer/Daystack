@@ -51,6 +51,8 @@ export interface UseKeptUndoPendingRunOptions {
   tokenFor: (id: KeptUndoRecoveryId) => string | null;
   /** Called when the last usable copy disappears, so other result text can clear. */
   onRunDropped?: () => void;
+  /** Called when the saved pending run cannot be written to session storage. */
+  onSaveFailed?: () => void;
 }
 
 export interface KeptUndoPendingRun {
@@ -113,11 +115,14 @@ export function useKeptUndoPendingRun({
   skippedKeys,
   tokenFor,
   onRunDropped,
+  onSaveFailed,
 }: UseKeptUndoPendingRunOptions): KeptUndoPendingRun {
   const [pendingUndoAll, setPendingUndoAll] = React.useState<PendingUndoAll | null>(null);
   const [pendingMessage, setPendingMessage] = React.useState<string | null>(null);
   const [restoredPendingRun, setRestoredPendingRun] = React.useState(false);
   const pendingReadyRef = React.useRef(false);
+  const onSaveFailedRef = React.useRef(onSaveFailed);
+  onSaveFailedRef.current = onSaveFailed;
 
   const clearPendingMessage = React.useCallback(() => setPendingMessage(null), []);
   const endPendingRun = React.useCallback(() => {
@@ -217,7 +222,11 @@ export function useKeptUndoPendingRun({
   // Save the pending run in this tab whenever it changes so a reload can rebuild it.
   React.useEffect(() => {
     if (!pendingReadyRef.current) return;
-    persistStoredPendingUndoAll(getBrowserSessionStorage(), toStoredPendingUndoAll(pendingUndoAll));
+    const saved = persistStoredPendingUndoAll(
+      getBrowserSessionStorage(),
+      toStoredPendingUndoAll(pendingUndoAll),
+    );
+    if (!saved) onSaveFailedRef.current?.();
   }, [pendingUndoAll]);
 
   // Rebuild a saved Continue run once, by exact copy identity, with fresh
@@ -235,7 +244,8 @@ export function useKeptUndoPendingRun({
       tokenFor,
     );
     if (!restored) {
-      persistStoredPendingUndoAll(pendingStorage, null);
+      const saved = persistStoredPendingUndoAll(pendingStorage, null);
+      if (!saved) onSaveFailedRef.current?.();
       return;
     }
     setPendingUndoAll(restored.pending);

@@ -11,6 +11,7 @@ import {
   type KeptUndoRecoveryId,
 } from "@/lib/kept-undo-catalog";
 import { skippedUndoAllCopyKey } from "@/lib/kept-undo-skipped";
+import { KEPT_UNDO_STORAGE_FULL_MESSAGE } from "@/lib/kept-undo-storage";
 import {
   useKeptUndoBatch,
   type KeptUndoBatchCheck,
@@ -73,10 +74,14 @@ export function useKeptUndoRecovery({
   const [batchOwner] = React.useState(createUndoAllClaimOwner);
   const undoingAllRef = React.useRef(false);
   const entriesRef = React.useRef<KeptUndoRecoveryEntry[]>([]);
+  const reportStorageFull = React.useCallback(() => {
+    setUndoAllMessage(KEPT_UNDO_STORAGE_FULL_MESSAGE);
+  }, []);
 
   const { skippedCopies, updateSkipped, flushRemote, syncEntries } =
     useKeptUndoSkipSync({
       isDeferred: () => undoingAllRef.current,
+      onSaveFailed: reportStorageFull,
     });
 
   const refresh = React.useCallback(() => {
@@ -139,6 +144,7 @@ export function useKeptUndoRecovery({
     skippedKeys,
     tokenFor,
     onRunDropped: clearResultForDroppedRun,
+    onSaveFailed: reportStorageFull,
   });
 
   const {

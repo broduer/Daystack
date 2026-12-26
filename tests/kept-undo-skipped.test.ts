@@ -44,9 +44,28 @@ describe("skipped Undo-all copy storage", () => {
     persistStoredSkippedUndoAllCopies(storage, [FIRST]);
     expect(storage.map.has(SKIPPED_UNDO_ALL_STORAGE_KEY)).toBe(true);
     expect(readStoredSkippedUndoAllCopies(storage)).toEqual([FIRST]);
-    persistStoredSkippedUndoAllCopies(storage, []);
+    expect(persistStoredSkippedUndoAllCopies(storage, [])).toBe(true);
     expect(storage.map.has(SKIPPED_UNDO_ALL_STORAGE_KEY)).toBe(false);
     expect(readStoredSkippedUndoAllCopies(storage)).toEqual([]);
+  });
+
+  it("returns false and keeps the earlier skip list when storage refuses a write", () => {
+    const map = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: () => {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      },
+      removeItem: (key: string) => {
+        map.delete(key);
+      },
+    };
+    map.set(SKIPPED_UNDO_ALL_STORAGE_KEY, JSON.stringify({ version: 1, skipped: [FIRST] }));
+    const raw = map.get(SKIPPED_UNDO_ALL_STORAGE_KEY);
+    expect(persistStoredSkippedUndoAllCopies(storage, [SECOND])).toBe(false);
+    expect(map.get(SKIPPED_UNDO_ALL_STORAGE_KEY)).toBe(raw);
+    expect(persistStoredSkippedUndoAllCopies(storage, [])).toBe(true);
+    expect(persistStoredSkippedUndoAllCopies(null, [FIRST])).toBe(true);
   });
 
   it("clears a malformed saved list and ignores duplicate copies", () => {

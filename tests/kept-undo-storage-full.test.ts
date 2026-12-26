@@ -14,6 +14,8 @@ import {
   type ClearedUndoSnapshot,
 } from "../lib/kept-undo-cleared";
 import { KEPT_UNDO_KEYS } from "../lib/kept-undo-keys";
+import { PENDING_UNDO_ALL_STORAGE_KEY } from "../lib/kept-undo-pending";
+import { SKIPPED_UNDO_ALL_STORAGE_KEY } from "../lib/kept-undo-skipped";
 import {
   KEPT_UNDO_STORAGE_FULL_MESSAGE,
   KEPT_UNDO_STORAGE_FULL_TITLE,
@@ -29,6 +31,7 @@ import { buildKeptUndoScenario, makeScenarioItem } from "./helpers/kept-undo-sce
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const roots: Root[] = [];
+const originalGetItem = Storage.prototype.getItem;
 const originalSetItem = Storage.prototype.setItem;
 let warnSpy: ReturnType<typeof vi.spyOn> | null = null;
 
@@ -58,6 +61,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  Storage.prototype.getItem = originalGetItem;
   Storage.prototype.setItem = originalSetItem;
   while (roots.length > 0) {
     const active = roots.pop()!;
@@ -401,5 +405,86 @@ describe("kept Undo when browser storage is full", () => {
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBe(oldReviewRaw);
     expect(window.localStorage.getItem(CLEARED_UNDO_ALL_STORAGE_KEY)).toBeNull();
     expect(byData("data-kept-undo-undo-clear", container)).toBeNull();
+  });
+
+  it("shows the same storage-full message and keeps copies when a skip-list write fails", async () => {
+    const now = new Date();
+    seedStorage(combinedStorage(now));
+    const oldReviewRaw = window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog);
+    const oldDeletedRaw = window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem);
+    const container = await mountCard();
+    await React.act(async () => {
+      byData<HTMLButtonElement>("data-kept-undo-batch-preview-toggle", container)!.click();
+    });
+    const reviewRow = container.querySelector('[data-kept-undo-batch-row="reviewLog"]');
+    if (!reviewRow) throw new Error("missing review batch row");
+    const skipButton = () =>
+      reviewRow.querySelector<HTMLButtonElement>("[data-kept-undo-batch-row-skip]")!;
+
+    failAllStorageWrites();
+    await React.act(async () => {
+      skipButton().click();
+    });
+    expect(byData("data-kept-undo-all-message", container)?.textContent).toBe(
+      KEPT_UNDO_STORAGE_FULL_MESSAGE,
+    );
+    expect(container.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(2);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBe(oldReviewRaw);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBe(oldDeletedRaw);
+    expect(window.localStorage.getItem(SKIPPED_UNDO_ALL_STORAGE_KEY)).toBeNull();
+    // The skip still applies on this screen, and the copy stays listed.
+    expect(reviewRow.querySelector("[data-kept-undo-batch-skipped-badge]")).not.toBeNull();
+
+    allowStorageWrites();
+    await React.act(async () => {
+      skipButton().click();
+    });
+    expect(window.localStorage.getItem(SKIPPED_UNDO_ALL_STORAGE_KEY)).toBeNull();
+    await React.act(async () => {
+      skipButton().click();
+    });
+    expect(window.localStorage.getItem(SKIPPED_UNDO_ALL_STORAGE_KEY)).not.toBeNull();
+  });
+
+  it("shows the same storage-full message and keeps the pending run when its save fails", async () => {
+    const now = new Date();
+    seedStorage(combinedStorage(now));
+    const oldReviewRaw = window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog);
+    const oldDeletedRaw = window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem);
+    const container = await mountCard();
+
+    // Fail the batch's own review read so Undo all stops at Review with
+    // Deleted waiting, then fail every session-storage write.
+    let reviewReads = 0;
+    Storage.prototype.getItem = function (this: Storage, key: string) {
+      if (this === window.localStorage && key === KEPT_UNDO_KEYS.reviewLog) {
+        reviewReads += 1;
+        if (reviewReads === 2) {
+          Storage.prototype.getItem = originalGetItem;
+          throw new Error("Storage blocked");
+        }
+      }
+      return originalGetItem.call(this, key);
+    };
+    Storage.prototype.setItem = function (this: Storage, key: string, value: string) {
+      if (this === window.sessionStorage) {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
+      return originalSetItem.call(this, key, value);
+    };
+    await React.act(async () => {
+      buttonByText("Undo all", container).click();
+    });
+    Storage.prototype.getItem = originalGetItem;
+    Storage.prototype.setItem = originalSetItem;
+
+    expect(byData("data-kept-undo-all-message", container)?.textContent).toBe(
+      KEPT_UNDO_STORAGE_FULL_MESSAGE,
+    );
+    expect(container.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(2);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBe(oldReviewRaw);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBe(oldDeletedRaw);
+    expect(window.sessionStorage.getItem(PENDING_UNDO_ALL_STORAGE_KEY)).toBeNull();
+    expect(buttonByText("Continue", container)).not.toBeNull();
   });
 });

@@ -143,12 +143,16 @@ export function toStoredPendingUndoAll<
   };
 }
 
-/** Saves a pending Continue run in this tab across reloads. Null removes it. */
+/**
+ * Saves a pending Continue run in this tab across reloads. Null removes it.
+ * Returns false when the write fails; the pending run still works on screen.
+ */
 export function persistStoredPendingUndoAll(
   storage: PendingCopyStorage | null,
   pending: StoredPendingUndoAll | null,
-): void {
-  if (!storage) return;
+): boolean {
+  if (!storage) return true;
+  let saved = true;
   try {
     if (pending === null) {
       storage.removeItem(PENDING_UNDO_ALL_STORAGE_KEY);
@@ -159,9 +163,11 @@ export function persistStoredPendingUndoAll(
       );
     }
   } catch {
-    // Storage may be blocked; the pending run still works on this screen.
+    // Storage may be full or blocked; the pending run still works on screen.
+    saved = false;
   }
   notifyPendingChanged();
+  return saved;
 }
 
 /** Plain words for a pending Continue run shown outside Settings. */
