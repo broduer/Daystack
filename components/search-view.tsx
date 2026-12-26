@@ -27,6 +27,7 @@ import { useToast } from "@/components/ui/toast";
 import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { useApp } from "@/components/app-provider";
 import { useNow } from "@/components/hooks";
+import { writeLocalStorageValue } from "@/lib/storage-write";
 import {
   defaultSearchFilters,
   hasActiveSearchFilters,
@@ -87,10 +88,9 @@ export function SearchView() {
     bulkCloseItems,
     bulkSnoozeItems,
     undoKeptAction,
-    getKeptActionToken,
   } = useApp();
   const { toast } = useToast();
-  const { undoAction, previewAction } = useKeptActionToast();
+  const { runUndo, runWithKeptCopy, keptCopyActions } = useKeptActionToast();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -108,7 +108,6 @@ export function SearchView() {
     initialFilters.maxAmount !== null ? String(initialFilters.maxAmount) : "",
   );
   const [savedSearches, setSavedSearches] = React.useState<SavedSearch[]>([]);
-  const [savedHydrated, setSavedHydrated] = React.useState(false);
   const [saveName, setSaveName] = React.useState("");
   const [selecting, setSelecting] = React.useState(false);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set());
@@ -153,24 +152,19 @@ export function SearchView() {
 
   const clearFilters = () => applyFilters(defaultSearchFilters());
 
-  // Load and persist saved searches on this device.
+  // Load saved searches on this device; every user change saves through the shared handler.
   React.useEffect(() => {
     try {
       setSavedSearches(parseSavedSearches(window.localStorage.getItem(SAVED_SEARCHES_STORAGE_KEY)));
     } catch {
       setSavedSearches([]);
     }
-    setSavedHydrated(true);
   }, []);
 
-  React.useEffect(() => {
-    if (!savedHydrated) return;
-    try {
-      window.localStorage.setItem(SAVED_SEARCHES_STORAGE_KEY, serializeSavedSearches(savedSearches));
-    } catch (error) {
-      console.warn("[daystack] Could not save saved searches.", error);
-    }
-  }, [savedSearches, savedHydrated]);
+  const persistSavedSearches = (next: SavedSearch[]): boolean =>
+    writeLocalStorageValue(SAVED_SEARCHES_STORAGE_KEY, serializeSavedSearches(next), {
+      warnLabel: "[daystack] Could not save saved searches.",
+    });
 
   // Keep saved searches in sync when another tab saves, deletes, or restores one.
   React.useEffect(() => {
@@ -203,7 +197,9 @@ export function SearchView() {
     const clean = saveName.replace(/\s+/g, " ").trim();
     if (!clean) return;
     const saved = makeSavedSearch(clean, filters);
-    setSavedSearches((current) => upsertSavedSearch(current, saved));
+    const next = upsertSavedSearch(savedSearches, saved);
+    if (!persistSavedSearches(next)) return;
+    setSavedSearches(next);
     setSaveName("");
     toast({
       title: "Search saved",
@@ -213,7 +209,9 @@ export function SearchView() {
   };
 
   const handleDeleteSaved = (id: string) => {
-    setSavedSearches((current) => deleteSavedSearch(current, id));
+    const next = deleteSavedSearch(savedSearches, id);
+    if (!persistSavedSearches(next)) return;
+    setSavedSearches(next);
   };
 
   const toggleSelecting = () => {
@@ -241,43 +239,47 @@ export function SearchView() {
       return;
     }
     if (action === "close") {
-      const payload = bulkCloseItems(plan.itemIds);
+      const { result: payload, keptToken } = runWithKeptCopy("bulkCards", () =>
+        bulkCloseItems(plan.itemIds),
+      );
       if (!payload) return;
       const count = payload.entries.length;
-      const undoToken = getKeptActionToken("bulkCards") ?? undefined;
       setSelectedIds(new Set());
       toast({
         title: `Closed ${count} ${count === 1 ? "card" : "cards"}`,
         description: "They moved to Done and left the active stack.",
         tone: "success",
-        preview: previewAction("bulkCards"),
-        action: undoAction(() => undoKeptAction("bulkCards", undoToken), {
-          success: BULK_CARDS_UNDO_SUCCESS,
-          failure: {
-            title: bulkCardsUndoFailureTitle("close"),
-            description: BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
-          },
-        }),
+        ...keptCopyActions("bulkCards", keptToken, (token) =>
+          runUndo(() => undoKeptAction("bulkCards", token), {
+            success: BULK_CARDS_UNDO_SUCCESS,
+            failure: {
+              title: bulkCardsUndoFailureTitle("close"),
+              description: BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
+            },
+          }),
+        ),
       });
       return;
     }
-    const payload = bulkSnoozeItems(plan.itemIds);
+    const { result: payload, keptToken } = runWithKeptCopy("bulkCards", () =>
+      bulkSnoozeItems(plan.itemIds),
+    );
     if (!payload) return;
     const count = payload.entries.length;
-    const undoToken = getKeptActionToken("bulkCards") ?? undefined;
     setSelectedIds(new Set());
     toast({
       title: `Snoozed ${count} ${count === 1 ? "card" : "cards"}`,
       description: "They come back tomorrow at 8:00 AM.",
       tone: "default",
-      preview: previewAction("bulkCards"),
-      action: undoAction(() => undoKeptAction("bulkCards", undoToken), {
-        success: BULK_CARDS_UNDO_SUCCESS,
-        failure: {
-          title: bulkCardsUndoFailureTitle("snooze"),
-          description: BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
-        },
-      }),
+      ...keptCopyActions("bulkCards", keptToken, (token) =>
+        runUndo(() => undoKeptAction("bulkCards", token), {
+          success: BULK_CARDS_UNDO_SUCCESS,
+          failure: {
+            title: bulkCardsUndoFailureTitle("snooze"),
+            description: BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
+          },
+        }),
+      ),
     });
   };
 

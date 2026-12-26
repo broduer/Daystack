@@ -66,9 +66,9 @@ export function CardEditButton({ item, className }: { item: Item; className?: st
 
 /** Edit sheet shared by card surfaces and by deep links that open one card. */
 export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => void }) {
-  const { updateItem, undoKeptAction, getKeptActionToken } = useApp();
+  const { updateItem, undoKeptAction } = useApp();
   const { toast } = useToast();
-  const { undoAction, previewAction } = useKeptActionToast();
+  const { runUndo, runWithKeptCopy, keptCopyActions } = useKeptActionToast();
   const [input, setInput] = React.useState<CardEditInput>(() => cardEditInputFromItem(item));
   const [errors, setErrors] = React.useState<CardEditErrors>({});
   const idPrefix = `card-edit-${React.useId().replace(/:/g, "")}`;
@@ -138,7 +138,7 @@ export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => v
       setErrors({ ...validateCardEditInput(input, new Date()), ...dateErrors });
       return;
     }
-    const result = updateItem(item.id, input);
+    const { result, keptToken } = runWithKeptCopy("cardEdit", () => updateItem(item.id, input));
     if (!result) {
       setErrors({ title: "This card is no longer on your stack." });
       return;
@@ -148,25 +148,25 @@ export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => v
       return;
     }
     const saved = result.item;
-    const undoToken = getKeptActionToken("cardEdit") ?? undefined;
     onClose();
     toast({
       title: "Card saved",
       description: `“${saved.title}” is updated.`,
       tone: "success",
-      preview: previewAction("cardEdit"),
-      action: undoAction(() => undoKeptAction("cardEdit", undoToken), {
-        success: {
-          title: "Edit undone",
-          description: `“${saved.title}” is back as it was.`,
-          tone: "default",
-        },
-        failure: {
-          title: "Could not undo edit",
-          description:
-            "The 24-hour Undo copy has expired, a newer edit replaced it, or the card changed.",
-        },
-      }),
+      ...keptCopyActions("cardEdit", keptToken, (token) =>
+        runUndo(() => undoKeptAction("cardEdit", token), {
+          success: {
+            title: "Edit undone",
+            description: `“${saved.title}” is back as it was.`,
+            tone: "default",
+          },
+          failure: {
+            title: "Could not undo edit",
+            description:
+              "The 24-hour Undo copy has expired, a newer edit replaced it, or the card changed.",
+          },
+        }),
+      ),
     });
   };
 

@@ -80,10 +80,9 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     createRestoreSession,
     applyRestore,
     undoRestore,
-    getRestoreUndoToken,
   } = useApp();
   const { toast } = useToast();
-  const { previewAction } = useKeptActionToast();
+  const { runWithKeptCopy, keptCopyActions } = useKeptActionToast();
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [pending, setPending] = React.useState<PendingRestore | null>(null);
 
@@ -186,7 +185,9 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
   const confirmRestore = () => {
     if (!pending) return;
     const restoring = pending;
-    const count = applyRestore(restoring.session);
+    const { result: count, keptToken } = runWithKeptCopy("restore", () =>
+      applyRestore(restoring.session),
+    );
     setPending(null);
     if (count === null) {
       toast({
@@ -196,7 +197,6 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       });
       return;
     }
-    const undoToken = getRestoreUndoToken() ?? undefined;
     const outcome = restoreOutcomeText(restoring.session.parsed, restoring.session.choices);
     const sectionText = [
       outcome.replaced.length > 0 ? `Replaced ${joinAnd(outcome.replaced)}.` : "",
@@ -206,14 +206,12 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       .join(" ");
     toast({
       title: "Backup restored",
-      description: `${cardCount(count)} ${count === 1 ? "is" : "are"} back on this device.${sectionText ? ` ${sectionText}` : ""} Undo is kept for 24 hours in Settings.`,
+      description: `${cardCount(count)} ${count === 1 ? "is" : "are"} back on this device.${sectionText ? ` ${sectionText}` : ""}${
+        keptToken ? " Undo is kept for 24 hours in Settings." : ""
+      }`,
       tone: "success",
       duration: 9000,
-      preview: previewAction("restore"),
-      action: {
-        label: "Undo",
-        onClick: () => handleUndoRestore(undoToken),
-      },
+      ...keptCopyActions("restore", keptToken, (token) => handleUndoRestore(token)),
     });
   };
 

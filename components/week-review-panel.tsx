@@ -51,10 +51,9 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
     undoKeptCopy,
     getKeptUndoCopyToken,
     undoKeptAction,
-    getKeptActionToken,
   } = useApp();
   const { toast } = useToast();
-  const { undoAction, previewAction } = useKeptActionToast();
+  const { runUndo, runWithKeptCopy, keptCopyActions } = useKeptActionToast();
   const bulkMoveMessages = React.useMemo(
     () => ({
       success: BULK_CARDS_UNDO_SUCCESS,
@@ -114,7 +113,11 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
     setSelectedIds((current) => current.filter((id) => !ids.includes(id)));
   };
 
-  const showMoveToast = (moved: ReviewDateSnapshot[], destination: "today" | Date) => {
+  const showMoveToast = (
+    moved: ReviewDateSnapshot[],
+    destination: "today" | Date,
+    keptToken: string | null = null,
+  ) => {
     if (moved.length === 0) return;
     const count = moved.length;
     const title = items.find((item) => item.id === moved[0].id)?.title ?? "this card";
@@ -136,16 +139,13 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
           ? `Overdue dates for ${count} cards are now today.`
           : `Overdue dates for ${count} cards are now set for ${dateLabel}.`;
     if (count > 1) {
-      const undoToken = getKeptActionToken("reviewBulkMove") ?? undefined;
       toast({
         title: toastTitle,
         description,
         tone: "success",
         duration: 7000,
-        preview: previewAction("reviewBulkMove"),
-        action: undoAction(
-          () => undoKeptAction("reviewBulkMove", undoToken),
-          bulkMoveMessages,
+        ...keptCopyActions("reviewBulkMove", keptToken, (token) =>
+          runUndo(() => undoKeptAction("reviewBulkMove", token), bulkMoveMessages),
         ),
       });
       return;
@@ -170,7 +170,9 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
   };
 
   const handleMoveToToday = (item: Item) => {
-    const moved = moveReviewToToday([item.id]);
+    const { result: moved, keptToken } = runWithKeptCopy("reviewBulkMove", () =>
+      moveReviewToToday([item.id]),
+    );
     if (moved.length === 0) {
       toast({
         title: "Could not move this card",
@@ -180,12 +182,14 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
       return;
     }
     dropSelected([item.id]);
-    showMoveToast(moved, "today");
+    showMoveToast(moved, "today", keptToken);
   };
 
   const handleMoveShortcut = (item: Item, shortcut: ReviewDateShortcut) => {
     const dateKey = reviewShortcutDateKey(shortcut, now);
-    const moved = rescheduleReview([item.id], dateKey);
+    const { result: moved, keptToken } = runWithKeptCopy("reviewBulkMove", () =>
+      rescheduleReview([item.id], dateKey),
+    );
     const target = fromDateInputValue(dateKey);
     if (!moved || moved.length === 0 || !target) {
       toast({
@@ -196,7 +200,7 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
       return;
     }
     dropSelected([item.id]);
-    showMoveToast(moved, target);
+    showMoveToast(moved, target, keptToken);
   };
 
   const handleBulkToday = () => {
@@ -205,14 +209,16 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
       return;
     }
     const ids = activeSelectedIds;
-    const moved = moveReviewToToday(ids);
+    const { result: moved, keptToken } = runWithKeptCopy("reviewBulkMove", () =>
+      moveReviewToToday(ids),
+    );
     if (moved.length === 0) {
       setBulkError("Those cards are no longer on your overdue list.");
       return;
     }
     setBulkError(null);
     dropSelected(ids);
-    showMoveToast(moved, "today");
+    showMoveToast(moved, "today", keptToken);
   };
 
   const openReschedule = (ids: string[]) => {
@@ -243,7 +249,10 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
       setRescheduleError(error);
       return;
     }
-    const moved = rescheduleReview(rescheduleIds, rescheduleDate);
+    const ids = rescheduleIds;
+    const { result: moved, keptToken } = runWithKeptCopy("reviewBulkMove", () =>
+      rescheduleReview(ids, rescheduleDate),
+    );
     if (!moved) {
       setRescheduleError("Pick a valid date like 2026-12-31.");
       return;
@@ -259,8 +268,8 @@ export function WeekReviewPanel({ items, now }: { items: Item[]; now: Date }) {
     }
     setRescheduleIds(null);
     setRescheduleError(null);
-    dropSelected(rescheduleIds);
-    showMoveToast(moved, target);
+    dropSelected(ids);
+    showMoveToast(moved, target, keptToken);
   };
 
   return (

@@ -6,6 +6,7 @@ import {
   type PantryStorage,
   type PantryStore,
 } from "@/lib/pantry-store";
+import { writeLocalStorageValue } from "@/lib/storage-write";
 
 function browserPantryStorage(): PantryStorage | null {
   if (typeof window === "undefined") return null;
@@ -18,7 +19,9 @@ function browserPantryStorage(): PantryStorage | null {
       }
     },
     setItem(key, value) {
-      window.localStorage.setItem(key, value);
+      writeLocalStorageValue(key, value, {
+        warnLabel: "[daystack] Could not save Pantry data.",
+      });
     },
   };
 }

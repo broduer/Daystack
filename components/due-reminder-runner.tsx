@@ -37,6 +37,7 @@ import {
   type NativeReminderPlatform,
 } from "@/lib/native-reminders";
 import { collectMissedReminderEvents } from "@/lib/reminder-history";
+import { writeLocalStorageValue } from "@/lib/storage-write";
 
 const CHECK_INTERVAL_MS = 10_000;
 
@@ -49,11 +50,9 @@ function readSentKeys(): string[] {
 }
 
 function saveSentKeys(keys: string[]) {
-  try {
-    window.localStorage.setItem(DUE_REMINDER_KEYS_STORAGE_KEY, serializeDueReminderKeys(keys));
-  } catch (error) {
-    console.warn("[daystack] Could not save due reminders.", error);
-  }
+  writeLocalStorageValue(DUE_REMINDER_KEYS_STORAGE_KEY, serializeDueReminderKeys(keys), {
+    warnLabel: "[daystack] Could not save due reminders.",
+  });
 }
 
 /** How many notification actions this browser can show; 0 means plain only. */
@@ -115,14 +114,13 @@ export function DueReminderRunner() {
     hydrated,
     completeItem,
     undoKeptAction,
-    getKeptActionToken,
     snoozeDueReminder,
     reminderHistory,
     recordReminderEvents,
   } = useApp();
   const { notify, hydrated: focusHydrated } = useFocus();
   const { toast } = useToast();
-  const { runUndo, previewAction } = useKeptActionToast();
+  const { runUndo, runWithKeptCopy, keptCopyActions } = useKeptActionToast();
   const toastRef = React.useRef(toast);
   toastRef.current = toast;
   const historyRef = React.useRef(reminderHistory);
@@ -140,9 +138,10 @@ export function DueReminderRunner() {
       const target = items.find((item) => item.id === itemId) ?? null;
       const now = new Date();
       if (action === DUE_REMINDER_ACTION_DONE) {
-        const result = completeItem(itemId);
+        const { result, keptToken } = runWithKeptCopy("cardComplete", () =>
+          completeItem(itemId),
+        );
         if (!result) return;
-        const undoToken = getKeptActionToken("cardComplete") ?? undefined;
         const dueAt = target ? dueReminderTime(target) : null;
         if (target && dueAt !== null) {
           recordReminderEvents([
@@ -163,24 +162,20 @@ export function DueReminderRunner() {
                 ? `Next one is scheduled for ${formatShortDate(result.nextDate)}.`
                 : `“${result.title}” marked done.`,
             tone: "success",
-            preview: previewAction("cardComplete"),
-            action: {
-              label: "Undo",
-              onClick: () => {
-                runUndo(() => undoKeptAction("cardComplete", undoToken), {
-                  success: {
-                    title: "Complete undone",
-                    description: `“${result.title}” is back on your stack.`,
-                    tone: "success",
-                  },
-                  failure: {
-                    title: "Could not undo complete",
-                    description:
-                      "The 24-hour Undo copy has expired, a newer complete replaced it, or the card or its repeat changed.",
-                  },
-                });
-              },
-            },
+            ...keptCopyActions("cardComplete", keptToken, (token) =>
+              runUndo(() => undoKeptAction("cardComplete", token), {
+                success: {
+                  title: "Complete undone",
+                  description: `“${result.title}” is back on your stack.`,
+                  tone: "success",
+                },
+                failure: {
+                  title: "Could not undo complete",
+                  description:
+                    "The 24-hour Undo copy has expired, a newer complete replaced it, or the card or its repeat changed.",
+                },
+              }),
+            ),
           });
         }
         return;
@@ -217,9 +212,9 @@ export function DueReminderRunner() {
     [
       completeItem,
       undoKeptAction,
-      getKeptActionToken,
       runUndo,
-      previewAction,
+      runWithKeptCopy,
+      keptCopyActions,
       snoozeDueReminder,
       items,
       recordReminderEvents,

@@ -49,10 +49,9 @@ export function RepeatQuickMenu({
     changeQuickRepeatCycle,
     pauseQuickRepeatUntil,
     undoKeptAction,
-    getKeptActionToken,
   } = useApp();
   const { toast } = useToast();
-  const { runUndo, previewAction } = useKeptActionToast();
+  const { runUndo, runWithKeptCopy, keptCopyActions } = useKeptActionToast();
   const [open, setOpen] = React.useState(false);
   const [view, setView] = React.useState<MenuView>("main");
   const [focusRequest, setFocusRequest] = React.useState<FocusRequest>("first");
@@ -189,7 +188,9 @@ export function RepeatQuickMenu({
   };
 
   const handleAction = (action: QuickRepeatAction) => {
-    const result = quickRepeatAction(item.id, action);
+    const { result, keptToken } = runWithKeptCopy("repeat", () =>
+      quickRepeatAction(item.id, action),
+    );
     if (!result || !result.changed) {
       toast({
         title: "Could not change repeat",
@@ -198,7 +199,6 @@ export function RepeatQuickMenu({
       });
       return;
     }
-    const undoToken = getKeptActionToken("repeat") ?? undefined;
     closeMenu(true);
     const line = repeatStatusLine(result.item, now);
     const copy: Record<QuickRepeatAction, { title: string; description: string }> = {
@@ -219,14 +219,17 @@ export function RepeatQuickMenu({
       ...copy[action],
       description: line ?? copy[action].description,
       tone: "success",
-      preview: previewAction("repeat"),
-      action: { label: "Undo", onClick: () => handleUndoRepeat(item.title, undoToken) },
+      ...keptCopyActions("repeat", keptToken, (token) =>
+        handleUndoRepeat(item.title, token),
+      ),
     });
   };
 
   const handleSaveCycle = () => {
     if (!cyclePreview.ok || !cyclePreview.changed) return;
-    const result = changeQuickRepeatCycle(item.id, cyclePreview.cycle);
+    const { result, keptToken } = runWithKeptCopy("repeat", () =>
+      changeQuickRepeatCycle(item.id, cyclePreview.cycle),
+    );
     if (!result) {
       toast({
         title: "Could not change repeat",
@@ -243,20 +246,22 @@ export function RepeatQuickMenu({
       });
       return;
     }
-    const undoToken = getKeptActionToken("repeat") ?? undefined;
     closeMenu(true);
     toast({
       title: "Repeat cycle changed",
       description: `“${item.title}” now repeats ${REPEAT_LABELS[result.cycle].toLowerCase()}. Next date: ${result.nextDateLabel}.`,
       tone: "success",
-      preview: previewAction("repeat"),
-      action: { label: "Undo", onClick: () => handleUndoRepeat(item.title, undoToken) },
+      ...keptCopyActions("repeat", keptToken, (token) =>
+        handleUndoRepeat(item.title, token),
+      ),
     });
   };
 
   const handleSavePauseUntil = () => {
     if (!pausePreview.ok || !pausePreview.changed) return;
-    const result = pauseQuickRepeatUntil(item.id, pausePreview.dateKey);
+    const { result, keptToken } = runWithKeptCopy("repeat", () =>
+      pauseQuickRepeatUntil(item.id, pausePreview.dateKey),
+    );
     if (!result) {
       toast({
         title: "Could not pause repeat",
@@ -273,7 +278,6 @@ export function RepeatQuickMenu({
       });
       return;
     }
-    const undoToken = getKeptActionToken("repeat") ?? undefined;
     const untilDate = fromDateInputValue(result.dateKey);
     const untilLabel = untilDate ? formatShortDate(untilDate) : result.dateKey;
     closeMenu(true);
@@ -281,8 +285,9 @@ export function RepeatQuickMenu({
       title: `Repeat paused until ${untilLabel}`,
       description: `“${item.title}” resumes after ${untilLabel}. Next date: ${result.nextDateLabel}.`,
       tone: "success",
-      preview: previewAction("repeat"),
-      action: { label: "Undo", onClick: () => handleUndoRepeat(item.title, undoToken) },
+      ...keptCopyActions("repeat", keptToken, (token) =>
+        handleUndoRepeat(item.title, token),
+      ),
     });
   };
 

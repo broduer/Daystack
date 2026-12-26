@@ -26,13 +26,12 @@ export function SettingsView() {
     reminderHistory,
     clearReminderHistory,
     undoKeptCopy,
-    getKeptUndoCopyToken,
     restoreUndo,
     undoRestore,
   } = useApp();
   const { notify, toggleNotify } = useFocus();
   const { toast } = useToast();
-  const { previewAction } = useKeptActionToast();
+  const { runWithKeptCopy, keptCopyActions } = useKeptActionToast();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const [nativePlatform] = React.useState<NativeReminderPlatform | null>(() =>
     getNativeReminderPlatform(),
@@ -104,19 +103,17 @@ export function SettingsView() {
 
   const handleConfirm = () => {
     const count = reminderHistory.length;
-    clearReminderHistory(true);
-    const undoToken = getKeptUndoCopyToken("reminderHistory") ?? undefined;
+    const { keptToken } = runWithKeptCopy("reminderHistory", () => clearReminderHistory(true));
     setConfirmOpen(false);
+    const hidden = `${count === 1 ? "1 reminder is" : `${count} reminders are`} hidden for now.`;
     toast({
       title: "Reminder history cleared",
-      description: `${count === 1 ? "1 reminder is" : `${count} reminders are`} hidden for now. Undo is kept for 24 hours.`,
+      description: keptToken ? `${hidden} Undo is kept for 24 hours.` : hidden,
       tone: "success",
       duration: 7000,
-      preview: previewAction("reminderHistory"),
-      action: {
-        label: "Undo",
-        onClick: () => handleUndoClearReminderHistory(count, undoToken),
-      },
+      ...keptCopyActions("reminderHistory", keptToken, (token) =>
+        handleUndoClearReminderHistory(count, token),
+      ),
     });
   };
 

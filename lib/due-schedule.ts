@@ -14,6 +14,7 @@ import {
   type ReminderHistoryEvent,
 } from "./reminder-history";
 import type { Item } from "./types";
+import { writeLocalStorageValue } from "./storage-write";
 
 export const DUE_SCHEDULE_STORAGE_KEY = "daystack:due-schedules:v1";
 /** Kept under the iOS 64-notification limit so the soonest timers always fit. */
@@ -357,9 +358,9 @@ export function readDueScheduleState(): DueScheduleState {
 
 export function saveDueScheduleState(state: DueScheduleState): void {
   if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(DUE_SCHEDULE_STORAGE_KEY, serializeDueScheduleState(state));
-  } catch (error) {
-    console.warn("[daystack] Could not save background reminder schedules.", error);
-  }
+  writeLocalStorageValue(
+    DUE_SCHEDULE_STORAGE_KEY,
+    serializeDueScheduleState(state),
+    { warnLabel: "[daystack] Could not save background reminder schedules." },
+  );
 }

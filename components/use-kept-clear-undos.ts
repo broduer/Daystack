@@ -56,8 +56,8 @@ export function useKeptClearUndoApi(
       const current = getReviewEntries();
       const next = clearReviewMoveLog(current, confirmed);
       if (next === current || current.length === 0) return;
-      setReviewEntries(next);
       saveClear("reviewLog", current, new Date());
+      setReviewEntries(next);
     },
     [getReviewEntries, setReviewEntries, saveClear],
   );
@@ -67,8 +67,8 @@ export function useKeptClearUndoApi(
       const current = getReminderEntries();
       const next = clearReminderHistoryEntries(current, confirmed);
       if (next === current || current.length === 0) return;
-      setReminderEntries(next);
       saveClear("reminderHistory", current, new Date());
+      setReminderEntries(next);
     },
     [getReminderEntries, setReminderEntries, saveClear],
   );

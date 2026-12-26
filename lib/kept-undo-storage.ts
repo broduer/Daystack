@@ -10,12 +10,3 @@ export function withKeptUndoStorageFullMessage(message: string): string {
     ? message
     : `${message} ${KEPT_UNDO_STORAGE_FULL_MESSAGE}`;
 }
-
-/** One danger toast for a kept Undo save that could not be written. */
-export function keptUndoStorageFullToast() {
-  return {
-    title: KEPT_UNDO_STORAGE_FULL_TITLE,
-    description: KEPT_UNDO_STORAGE_FULL_MESSAGE,
-    tone: "danger" as const,
-  };
-}

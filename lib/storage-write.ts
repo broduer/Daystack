@@ -1,0 +1,110 @@
+import {
+  KEPT_UNDO_STORAGE_FULL_MESSAGE,
+  KEPT_UNDO_STORAGE_FULL_TITLE,
+} from "./kept-undo-storage";
+
+/** Title for a normal save that browser storage refused. */
+export const STORAGE_SAVE_FAILED_TITLE = "Could not save changes";
+
+export interface StorageFullNotice {
+  title: string;
+  description: string;
+}
+
+export interface StorageWriteOptions {
+  /** Danger toast title. Defaults to the shared "Could not save changes". */
+  title?: string;
+  /** Console warning label for the failed write. */
+  warnLabel?: string;
+}
+
+type StorageFullListener = (notice: StorageFullNotice) => void;
+
+let listener: StorageFullListener | null = null;
+let lastNoticeAt = 0;
+let pendingNotice: StorageFullNotice | null = null;
+let flushScheduled = false;
+const NOTICE_DEDUPE_MS = 1200;
+
+function flushPendingNotice(): void {
+  flushScheduled = false;
+  const notice = pendingNotice;
+  pendingNotice = null;
+  if (!notice) return;
+  const at = Date.now();
+  if (at - lastNoticeAt < NOTICE_DEDUPE_MS) return;
+  lastNoticeAt = at;
+  listener?.(notice);
+}
+
+/** One UI listener shows every storage-full notice with the same words. */
+export function setStorageFullListener(next: StorageFullListener | null): void {
+  listener = next;
+  lastNoticeAt = 0;
+  pendingNotice = null;
+}
+
+/** Clears duplicate suppression after a write works again. */
+export function resetStorageFullNotice(): void {
+  lastNoticeAt = 0;
+}
+
+/**
+ * Sends the one storage-full message to the mounted listener. Notices from the
+ * same action coalesce in one microtask, and a kept Undo failure wins the title
+ * over the plain state save failure that happened beside it.
+ */
+export function notifyStorageFull(title: string = STORAGE_SAVE_FAILED_TITLE): void {
+  if (Date.now() - lastNoticeAt < NOTICE_DEDUPE_MS) return;
+  const notice = { title, description: KEPT_UNDO_STORAGE_FULL_MESSAGE };
+  if (!pendingNotice || title === KEPT_UNDO_STORAGE_FULL_TITLE) {
+    pendingNotice = notice;
+  }
+  if (flushScheduled) return;
+  flushScheduled = true;
+  queueMicrotask(flushPendingNotice);
+}
+
+/**
+ * The one failure handler for localStorage writers. It logs the failed write
+ * and sends the shared storage-full notice so every screen uses the same words.
+ */
+export function handleStorageWriteFailure(
+  error: unknown,
+  options: StorageWriteOptions = {},
+): void {
+  console.warn(options.warnLabel ?? "[daystack] Could not save browser data.", error);
+  notifyStorageFull(options.title ?? STORAGE_SAVE_FAILED_TITLE);
+}
+
+/**
+ * The one shared localStorage write handler. It returns true when the write
+ * works. When storage is full or blocked, the handler shows the shared message
+ * and returns false so the caller can skip its success claim.
+ */
+export function writeStoredValue(
+  storage: Pick<Storage, "setItem"> | null | undefined,
+  key: string,
+  value: string,
+  options: StorageWriteOptions = {},
+): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(key, value);
+    resetStorageFullNotice();
+    return true;
+  } catch (error) {
+    handleStorageWriteFailure(error, options);
+    return false;
+  }
+}
+
+/** Writes one non-kept localStorage value with the shared handler. */
+export function writeLocalStorageValue(
+  key: string,
+  value: string,
+  options: StorageWriteOptions = {},
+): boolean {
+  if (typeof window === "undefined") return false;
+  return writeStoredValue(window.localStorage, key, value, options);
+}

@@ -87,11 +87,10 @@ export function PantryView() {
     editRestockPurchase,
     completeRestockPurchase,
     undoKeptAction,
-    getKeptActionToken,
   } = useApp();
   const complete = useCompletion();
   const { toast } = useToast();
-  const { runUndo, previewAction } = useKeptActionToast();
+  const { runUndo, runWithKeptCopy, keptCopyActions } = useKeptActionToast();
   const now = useNow();
   const [addOpen, setAddOpen] = React.useState(false);
   const [deletingItem, setDeletingItem] = React.useState<Item | null>(null);
@@ -162,50 +161,45 @@ export function PantryView() {
   const handleDeleteConfirm = () => {
     if (!deletingItem) return;
     const title = deletingItem.title;
-    const previousUndoToken = getKeptActionToken("deletedItem");
-    const deleted = deleteItem(deletingItem.id);
+    const { result: deleted, keptToken } = runWithKeptCopy("deletedItem", () =>
+      deleteItem(deletingItem.id),
+    );
     setDeletingItem(null);
     if (!deleted) {
       toast({ title: "Item is already gone", description: `“${title}” is no longer in Pantry.`, tone: "default" });
       return;
     }
-    const undoToken = getKeptActionToken("deletedItem");
-    if (undoToken === null || undoToken === previousUndoToken) {
-      toast({
-        title: `Deleted · ${title}`,
-        description: "Removed from Pantry. Its item history is kept.",
-        tone: "default",
-      });
-      return;
-    }
     toast({
       title: `Deleted · ${title}`,
-      description: "Removed from Pantry. Its item history is kept. Undo is kept for 24 hours.",
+      description: keptToken
+        ? "Removed from Pantry. Its item history is kept. Undo is kept for 24 hours."
+        : "Removed from Pantry. Its item history is kept.",
       tone: "default",
-      preview: previewAction("deletedItem"),
-      action: { label: "Undo", onClick: () => handleUndoDelete(undoToken) },
+      ...keptCopyActions("deletedItem", keptToken, (token) => handleUndoDelete(token)),
     });
   };
 
   const handleRestockBuy = (card: RestockCardModel, newExpiry: string) => {
-    const purchase = buyRestock(card.itemId, newExpiry);
+    const { result: purchase, keptToken } = runWithKeptCopy("restock", () =>
+      buyRestock(card.itemId, newExpiry),
+    );
     if (!purchase) return;
     const expiry = fromDateInputValue(purchase.newExpiry);
-    const undoToken = getKeptActionToken("restock") ?? undefined;
     toast({
       title: "Added to shopping list",
       description: `${purchase.title} ×${purchase.quantity}${purchase.unit ? ` ${purchase.unit}` : ""} is on the list.${
         expiry ? ` New expiry ${formatShortDate(expiry)}.` : ""
       }`,
       tone: "success",
-      preview: previewAction("restock"),
-      action: { label: "Undo", onClick: () => handleUndoRestock(undoToken) },
+      ...keptCopyActions("restock", keptToken, (token) => handleUndoRestock(token)),
     });
   };
 
   const handleRestockComplete = (entry: ShoppingItem) => {
     if (!entry.purchaseId) return;
-    const completed = completeRestockPurchase(entry.purchaseId);
+    const { result: completed, keptToken } = runWithKeptCopy("restock", () =>
+      completeRestockPurchase(entry.purchaseId!),
+    );
     if (!completed) {
       toast({
         title: "Restock row removed",
@@ -217,18 +211,13 @@ export function PantryView() {
     const expiry = parseIso(completed.expiresAt);
     const added = quantityLabel({ quantity: completed.quantityAdded, unit: completed.unit });
     const after = quantityLabel({ quantity: completed.quantityAfter, unit: completed.unit });
-    const undoToken = getKeptActionToken("restock") ?? undefined;
     toast({
       title: `Restocked · ${completed.title}`,
       description: `+${added} added to stock (now ${after}).${
         expiry ? ` New expiry ${formatShortDate(expiry)}.` : ""
       }`,
       tone: "success",
-      preview: previewAction("restock"),
-      action: {
-        label: "Undo",
-        onClick: () => handleUndoRestock(undoToken),
-      },
+      ...keptCopyActions("restock", keptToken, (token) => handleUndoRestock(token)),
     });
   };
 

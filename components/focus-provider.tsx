@@ -44,6 +44,7 @@ import {
   getNativeReminderPlatform,
   requestNativeReminderPermission,
 } from "@/lib/native-reminders";
+import { writeLocalStorageValue } from "@/lib/storage-write";
 
 interface FocusContextValue {
   hydrated: boolean;
@@ -57,7 +58,7 @@ interface FocusContextValue {
   /** Daily focus goal in minutes, saved on this device. */
   goalMinutes: number;
   setMinutes: (minutes: number) => void;
-  setGoalMinutes: (minutes: number) => void;
+  setGoalMinutes: (minutes: number) => boolean;
   /** The last cleared focus history is kept for Undo for up to 24 hours. */
   focusHistoryUndo: KeptClearUndoInfo | null;
   clearHistory: () => void;
@@ -91,6 +92,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = React.useState(false);
   const stateRef = React.useRef<FocusState>(state);
   const historyRef = React.useRef<FocusLogEntry[]>([]);
+  const goalMinutesRef = React.useRef<number>(DEFAULT_FOCUS_GOAL_MINS);
   const itemsRef = React.useRef(items);
   itemsRef.current = items;
 
@@ -143,6 +145,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     } catch {
       loadedGoal = DEFAULT_FOCUS_GOAL_MINS;
     }
+    goalMinutesRef.current = loadedGoal;
     setGoalMinutesState(loadedGoal);
     setHydrated(true);
   }, [replaceHistory]);
@@ -150,32 +153,18 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
   // Persist on every change after hydration so navigation and reloads keep the session.
   React.useEffect(() => {
     if (!hydrated) return;
-    try {
-      window.localStorage.setItem(FOCUS_STORAGE_KEY, serializeFocusState(state));
-    } catch (error) {
-      console.warn("[daystack] Could not save focus state.", error);
-    }
+    writeLocalStorageValue(FOCUS_STORAGE_KEY, serializeFocusState(state), {
+      warnLabel: "[daystack] Could not save focus state.",
+    });
   }, [state, hydrated]);
 
   // Persist the focus history after hydration so finished sessions survive reloads.
   React.useEffect(() => {
     if (!hydrated) return;
-    try {
-      window.localStorage.setItem(FOCUS_LOG_STORAGE_KEY, serializeFocusLog(history));
-    } catch (error) {
-      console.warn("[daystack] Could not save focus history.", error);
-    }
+    writeLocalStorageValue(FOCUS_LOG_STORAGE_KEY, serializeFocusLog(history), {
+      warnLabel: "[daystack] Could not save focus history.",
+    });
   }, [history, hydrated]);
-
-  // Persist the daily goal after hydration, defaulting to 30 minutes.
-  React.useEffect(() => {
-    if (!hydrated) return;
-    try {
-      window.localStorage.setItem(FOCUS_GOAL_STORAGE_KEY, serializeFocusGoal(goalMinutes));
-    } catch (error) {
-      console.warn("[daystack] Could not save focus goal.", error);
-    }
-  }, [goalMinutes, hydrated]);
 
   // Keep multiple tabs in sync.
   React.useEffect(() => {
@@ -185,7 +174,9 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (event.key === FOCUS_GOAL_STORAGE_KEY) {
-        setGoalMinutesState(parseFocusGoal(event.newValue));
+        const nextGoal = parseFocusGoal(event.newValue);
+        goalMinutesRef.current = nextGoal;
+        setGoalMinutesState(nextGoal);
         return;
       }
       if (event.key !== FOCUS_STORAGE_KEY) return;
@@ -296,8 +287,17 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     [commit],
   );
 
-  const setGoalMinutes = React.useCallback((value: number) => {
-    setGoalMinutesState((current) => normalizeFocusGoal(value, current));
+  const setGoalMinutes = React.useCallback((value: number): boolean => {
+    const next = normalizeFocusGoal(value, goalMinutesRef.current);
+    const saved = writeLocalStorageValue(FOCUS_GOAL_STORAGE_KEY, serializeFocusGoal(next), {
+      warnLabel: "[daystack] Could not save focus goal.",
+    });
+    if (!saved) return false;
+    if (next !== goalMinutesRef.current) {
+      goalMinutesRef.current = next;
+      setGoalMinutesState(next);
+    }
+    return true;
   }, []);
 
   const clearHistory = React.useCallback(() => {

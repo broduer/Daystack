@@ -1,8 +1,9 @@
 "use client";
 
 import * as React from "react";
+import { useOptionalApp } from "@/components/app-provider";
 import { useOptionalKeptUndoPreviewDialog } from "@/components/kept-undo-preview-context";
-import { useToast, type ToastAction, type ToastTone } from "@/components/ui/toast";
+import { useToast, type ToastAction, type ToastOptions, type ToastTone } from "@/components/ui/toast";
 import { getBrowserUndoStorage } from "@/lib/browser-storage";
 import {
   loadKeptUndoRecoveryEntries,
@@ -15,6 +16,12 @@ export interface KeptUndoToastMessages {
   failure: { title: string; description: string };
 }
 
+export interface KeptCopyRunResult<T> {
+  result: T;
+  /** Token for the copy this action saved; null when no fresh copy was kept. */
+  keptToken: string | null;
+}
+
 /**
  * Shared toast helper for kept Undo actions. One call runs the undo function
  * and shows either the success toast or the danger toast with the given copy.
@@ -22,6 +29,7 @@ export interface KeptUndoToastMessages {
  */
 export function useKeptActionToast() {
   const { toast } = useToast();
+  const app = useOptionalApp();
   const previewDialog = useOptionalKeptUndoPreviewDialog();
 
   const runUndo = React.useCallback(
@@ -77,5 +85,56 @@ export function useKeptActionToast() {
     [previewDialog],
   );
 
-  return { runUndo, undoAction, previewAction };
+  /**
+   * Runs one action and reports whether that action saved a fresh kept copy.
+   * A failed save leaves the old token in place, so ``keptToken`` stays null
+   * and callers must not claim or offer Undo for it.
+   */
+  const runWithKeptCopy = React.useCallback(
+    <T,>(
+      id: KeptUndoRecoveryId,
+      action: () => T,
+      readToken?: () => string | null,
+    ): KeptCopyRunResult<T> => {
+      const read = readToken ?? (() => app?.getKeptUndoCopyToken(id) ?? null);
+      const before = read();
+      const result = action();
+      const after = read();
+      return {
+        result,
+        keptToken: after !== null && after !== before ? after : null,
+      };
+    },
+    [app],
+  );
+
+  /**
+   * Toast preview and Undo buttons only when this action saved a fresh copy.
+   * No token means no stale Undo button and no preview for an older copy.
+   */
+  const keptCopyActions = React.useCallback(
+    (
+      id: KeptUndoRecoveryId,
+      keptToken: string | null,
+      onUndo: (expectedToken: string) => void,
+    ): Pick<ToastOptions, "preview" | "action"> => {
+      if (!keptToken) return {};
+      return {
+        preview: previewAction(id),
+        action: {
+          label: "Undo",
+          onClick: () => onUndo(keptToken),
+        },
+      };
+    },
+    [previewAction],
+  );
+
+  return {
+    runUndo,
+    undoAction,
+    previewAction,
+    runWithKeptCopy,
+    keptCopyActions,
+  };
 }

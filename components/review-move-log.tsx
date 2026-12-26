@@ -22,13 +22,13 @@ export function ReviewMoveLog({
   entries: ReviewMoveLogEntry[];
   onClear: (confirmed: boolean) => void;
   onUndoClear: (expectedSavedAt?: string) => KeptUndoOutcome;
-  /** Cleared time of the copy this clear made, so an older toast cannot undo a newer clear. */
-  getUndoToken?: () => string | null;
+  /** Token of the copy this clear made, so an older toast cannot undo a newer clear. */
+  getUndoToken: () => string | null;
   /** Last cleared log, kept for Undo for up to 24 hours. */
   keptUndo?: KeptClearUndoInfo | null;
 }) {
   const { toast } = useToast();
-  const { previewAction } = useKeptActionToast();
+  const { runWithKeptCopy, keptCopyActions } = useKeptActionToast();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
 
   const handleCancel = () => {
@@ -43,19 +43,15 @@ export function ReviewMoveLog({
 
   const handleConfirm = () => {
     const count = entries.length;
-    onClear(true);
-    const undoToken = getUndoToken?.() ?? undefined;
+    const { keptToken } = runWithKeptCopy("reviewLog", () => onClear(true), getUndoToken);
     setConfirmOpen(false);
+    const hidden = `${count === 1 ? "1 move is" : `${count} moves are`} hidden for now.`;
     toast({
       title: "Move log cleared",
-      description: `${count === 1 ? "1 move is" : `${count} moves are`} hidden for now. Undo is kept for 24 hours.`,
+      description: keptToken ? `${hidden} Undo is kept for 24 hours.` : hidden,
       tone: "success",
       duration: 7000,
-      preview: previewAction("reviewLog"),
-      action: {
-        label: "Undo",
-        onClick: () => handleUndoClear(count, undoToken),
-      },
+      ...keptCopyActions("reviewLog", keptToken, (token) => handleUndoClear(count, token)),
     });
   };
 

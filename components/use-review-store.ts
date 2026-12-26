@@ -6,6 +6,7 @@ import {
   type ReviewStorage,
   type ReviewStore,
 } from "@/lib/review-store";
+import { writeLocalStorageValue } from "@/lib/storage-write";
 
 function browserReviewStorage(): ReviewStorage | null {
   if (typeof window === "undefined") return null;
@@ -18,7 +19,9 @@ function browserReviewStorage(): ReviewStorage | null {
       }
     },
     setItem(key, value) {
-      window.localStorage.setItem(key, value);
+      writeLocalStorageValue(key, value, {
+        warnLabel: "[daystack] Could not save review moves.",
+      });
     },
   };
 }

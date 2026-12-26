@@ -15,11 +15,12 @@ import {
   parseCalendarSettings,
   serializeCalendarSettings,
 } from "@/lib/ics-settings";
+import { writeLocalStorageValue } from "@/lib/storage-write";
 
 interface CalendarSettingsValue {
   hydrated: boolean;
   reminderMinutes: ReminderOffset;
-  setReminderMinutes: (minutes: number) => void;
+  setReminderMinutes: (minutes: number) => boolean;
 }
 
 const CalendarSettingsContext = React.createContext<CalendarSettingsValue | null>(null);
@@ -54,18 +55,6 @@ export function CalendarSettingsProvider({ children }: { children: React.ReactNo
   }, []);
 
   React.useEffect(() => {
-    if (!hydrated) return;
-    try {
-      window.localStorage.setItem(
-        CALENDAR_STORAGE_KEY,
-        serializeCalendarSettings({ version: 1, reminderMinutes }),
-      );
-    } catch (error) {
-      console.warn("[daystack] Could not save calendar settings.", error);
-    }
-  }, [reminderMinutes, hydrated]);
-
-  React.useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key !== CALENDAR_STORAGE_KEY) return;
       commit(parseCalendarSettings(event.newValue).reminderMinutes);
@@ -75,10 +64,16 @@ export function CalendarSettingsProvider({ children }: { children: React.ReactNo
   }, [commit]);
 
   const setReminderMinutes = React.useCallback(
-    (value: number) => {
+    (value: number): boolean => {
       const next = normalizeReminderMinutes(value, valueRef.current);
-      if (next === valueRef.current) return;
+      const saved = writeLocalStorageValue(
+        CALENDAR_STORAGE_KEY,
+        serializeCalendarSettings({ version: 1, reminderMinutes: next }),
+        { warnLabel: "[daystack] Could not save calendar settings." },
+      );
+      if (!saved) return false;
       commit(next);
+      return true;
     },
     [commit],
   );
@@ -121,7 +116,9 @@ export function CalendarReminderCard() {
       <Select
         id="calendar-reminder-select"
         value={reminderMinutes}
-        onChange={(event) => setReminderMinutes(Number(event.target.value))}
+        onChange={(event) => {
+          setReminderMinutes(Number(event.target.value));
+        }}
         className="mt-1.5 h-11 rounded-2xl py-0 text-sm"
       >
         {REMINDER_OFFSETS.map((offset) => (

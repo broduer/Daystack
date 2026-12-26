@@ -1,4 +1,5 @@
 import type { KeptUndoStorage } from "./kept-undo";
+import { writeStoredValue } from "./storage-write";
 
 const LOCAL_STORAGE_EVENT_FLAG = "daystackLocalNotification";
 
@@ -83,10 +84,8 @@ export function getBrowserSessionStorage(): KeptUndoStorage | null {
 // browsers only send storage events to other tabs.
 export function restoreBrowserStorageValue(key: string, value: string): void {
   if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(key, value);
-    notifyBrowserStorageKey(key, value);
-  } catch (error) {
-    console.warn("[daystack] Could not restore saved data.", error);
-  }
+  const saved = writeStoredValue(window.localStorage, key, value, {
+    warnLabel: "[daystack] Could not restore saved data.",
+  });
+  if (saved) notifyBrowserStorageKey(key, value);
 }

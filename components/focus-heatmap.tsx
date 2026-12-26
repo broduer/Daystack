@@ -17,6 +17,7 @@ import {
 import { DEFAULT_FOCUS_GOAL_MINS, normalizeFocusGoal } from "@/lib/focus-goal";
 import type { FocusLogEntry } from "@/lib/focus-log";
 import { cn } from "@/lib/utils";
+import { writeLocalStorageValue } from "@/lib/storage-write";
 
 // Each step is visibly darker than the last, from quiet sage to deep forest green.
 const LEVEL_CLASSES: Record<FocusHeatmapLevel, string> = {
@@ -69,15 +70,14 @@ export function FocusHeatmap({
     setRangeLoaded(true);
   }, []);
 
-  // Remember the range on this device after hydration.
-  React.useEffect(() => {
-    if (!rangeLoaded) return;
-    try {
-      window.localStorage.setItem(FOCUS_HEATMAP_STORAGE_KEY, serializeFocusHeatmapRange(range));
-    } catch {
-      // The switch still works for this visit if storage is unavailable.
-    }
-  }, [range, rangeLoaded]);
+  const chooseRange = (option: FocusHeatmapRange) => {
+    const saved = writeLocalStorageValue(
+      FOCUS_HEATMAP_STORAGE_KEY,
+      serializeFocusHeatmapRange(option),
+      { warnLabel: "[daystack] Could not save focus heatmap range." },
+    );
+    if (saved) setRange(option);
+  };
 
   // Keep the range in sync across tabs.
   React.useEffect(() => {
@@ -128,7 +128,7 @@ export function FocusHeatmap({
               key={option}
               type="button"
               aria-pressed={selected}
-              onClick={() => setRange(option)}
+              onClick={() => chooseRange(option)}
               title={`Show the last ${option} days`}
               className={cn(
                 "h-11 min-w-11 rounded-full px-3 text-[10.5px] font-bold tabular-nums transition-colors",

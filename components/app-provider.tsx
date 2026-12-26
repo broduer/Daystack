@@ -52,7 +52,12 @@ import {
 import { persistClearedUndoSnapshot } from "@/lib/kept-undo-cleared";
 import { persistStoredPendingUndoAll } from "@/lib/kept-undo-pending";
 import { persistStoredSkippedUndoAllCopies } from "@/lib/kept-undo-skipped";
-import { keptUndoStorageFullToast } from "@/lib/kept-undo-storage";
+import { KEPT_UNDO_STORAGE_FULL_TITLE } from "@/lib/kept-undo-storage";
+import {
+  notifyStorageFull,
+  setStorageFullListener,
+  writeLocalStorageValue,
+} from "@/lib/storage-write";
 import { useOptionalToast } from "@/components/ui/toast";
 import { usePantryStore } from "@/components/use-pantry-store";
 import { PANTRY_SECTION_NAMES, pantrySectionStorageKey } from "@/lib/pantry-store";
@@ -323,9 +328,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ],
   );
   const toastContext = useOptionalToast();
-  const handleKeptUndoSaveFailed = React.useCallback(() => {
-    toastContext?.toast(keptUndoStorageFullToast());
+  React.useEffect(() => {
+    if (!toastContext) return;
+    setStorageFullListener((notice) => {
+      toastContext.toast({
+        title: notice.title,
+        description: notice.description,
+        tone: "danger",
+      });
+    });
+    return () => setStorageFullListener(null);
   }, [toastContext]);
+  const handleKeptUndoSaveFailed = React.useCallback(() => {
+    notifyStorageFull(KEPT_UNDO_STORAGE_FULL_TITLE);
+  }, []);
   // One engine instance owns every kept Undo slot for the whole app.
   const keptUndoSlots = useKeptUndoSlots({
     readPantryData,
@@ -616,11 +632,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Persist on every change after hydration.
   React.useEffect(() => {
     if (!hydrated) return;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, serializePersisted(state));
-    } catch (error) {
-      console.warn("[daystack] Could not save to local storage.", error);
-    }
+    writeLocalStorageValue(STORAGE_KEY, serializePersisted(state), {
+      warnLabel: "[daystack] Could not save to local storage.",
+    });
   }, [state, hydrated]);
 
   // Keep multiple tabs in sync. Card and Pantry section storage events also

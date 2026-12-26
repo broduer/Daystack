@@ -82,7 +82,7 @@ function weekRangeLabel(days: WeekDay[]): string {
 
 export function WeekView() {
   const router = useRouter();
-  const { items, reset, hydrated, toggleResetStep, loadDemo, undoKeptCopy, getKeptUndoCopyToken } = useApp();
+  const { items, reset, hydrated, toggleResetStep, loadDemo, undoKeptCopy } = useApp();
   const {
     history: focusHistory,
     focusHistoryUndo,
@@ -92,7 +92,7 @@ export function WeekView() {
   } = useFocus();
   const complete = useCompletion();
   const { toast } = useToast();
-  const { previewAction } = useKeptActionToast();
+  const { runWithKeptCopy, keptCopyActions } = useKeptActionToast();
   const now = useNow();
   const days = React.useMemo(() => getWeekDays(now), [now]);
   const todayDateKey = React.useMemo(() => toDateInputValue(now), [now]);
@@ -155,8 +155,9 @@ export function WeekView() {
       return;
     }
     const next = normalizeFocusGoal(numeric, goalMinutes);
-    setGoalMinutes(next);
+    const saved = setGoalMinutes(next);
     setGoalDraft(String(next));
+    if (!saved) return;
     toast({
       title: "Daily goal saved",
       description: `Aim for ${formatMinutes(next)} of focus each day.`,
@@ -172,19 +173,17 @@ export function WeekView() {
 
   const handleClearHistory = () => {
     const clearedCount = focusHistory.length;
-    clearHistory();
-    const undoToken = getKeptUndoCopyToken("focusHistory") ?? undefined;
+    const { keptToken } = runWithKeptCopy("focusHistory", clearHistory);
     setConfirmClear(false);
+    const removed = `${clearedCount === 1 ? "1 session" : `${clearedCount} sessions`} removed.`;
     toast({
       title: "Focus history cleared",
-      description: `${clearedCount === 1 ? "1 session" : `${clearedCount} sessions`} removed. Undo is kept for 24 hours.`,
+      description: keptToken ? `${removed} Undo is kept for 24 hours.` : removed,
       tone: "success",
       duration: 7000,
-      preview: previewAction("focusHistory"),
-      action: {
-        label: "Undo",
-        onClick: () => handleUndoFocusClear(clearedCount, undoToken),
-      },
+      ...keptCopyActions("focusHistory", keptToken, (token) =>
+        handleUndoFocusClear(clearedCount, token),
+      ),
     });
   };
 

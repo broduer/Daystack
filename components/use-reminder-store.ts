@@ -6,6 +6,7 @@ import {
   type ReminderStorage,
   type ReminderStore,
 } from "@/lib/reminder-store";
+import { writeLocalStorageValue } from "@/lib/storage-write";
 
 function browserReminderStorage(): ReminderStorage | null {
   if (typeof window === "undefined") return null;
@@ -18,7 +19,9 @@ function browserReminderStorage(): ReminderStorage | null {
       }
     },
     setItem(key, value) {
-      window.localStorage.setItem(key, value);
+      writeLocalStorageValue(key, value, {
+        warnLabel: "[daystack] Could not save reminder history.",
+      });
     },
   };
 }

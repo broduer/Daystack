@@ -44,11 +44,10 @@ const REASON_TONE = {
 
 export function ItemCard({ entry, now, index = 0 }: { entry: ScoredItem; now: Date; index?: number }) {
   const { item, reason } = entry;
-  const { snoozeItem, wakeItem, splitItem, undoKeptAction, getKeptActionToken, reminderHistory } =
-    useApp();
+  const { snoozeItem, wakeItem, splitItem, undoKeptAction, reminderHistory } = useApp();
   const complete = useCompletion();
   const { toast } = useToast();
-  const { undoAction, previewAction } = useKeptActionToast();
+  const { runUndo, runWithKeptCopy, keptCopyActions } = useKeptActionToast();
   const [leaving, setLeaving] = React.useState(false);
   const timeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -100,26 +99,26 @@ export function ItemCard({ entry, now, index = 0 }: { entry: ScoredItem; now: Da
 
   const handleSplit = () => {
     if (!canSplit) return;
-    const result = splitItem(item.id);
+    const { result, keptToken } = runWithKeptCopy("cardSplit", () => splitItem(item.id));
     if (!result) return;
-    const undoToken = getKeptActionToken("cardSplit") ?? undefined;
     toast({
       title: "Split into a 2-minute start",
       description: "A small “Start:” card is waiting at the top of Do Now. The rest stays on this card.",
       tone: "success",
-      preview: previewAction("cardSplit"),
-      action: undoAction(() => undoKeptAction("cardSplit", undoToken), {
-        success: {
-          title: "Split undone",
-          description: `“${item.title}” is back as it was.`,
-          tone: "default",
-        },
-        failure: {
-          title: "Could not undo split",
-          description:
-            "The 24-hour Undo copy has expired, a newer split replaced it, or the card or first step changed.",
-        },
-      }),
+      ...keptCopyActions("cardSplit", keptToken, (token) =>
+        runUndo(() => undoKeptAction("cardSplit", token), {
+          success: {
+            title: "Split undone",
+            description: `“${item.title}” is back as it was.`,
+            tone: "default",
+          },
+          failure: {
+            title: "Could not undo split",
+            description:
+              "The 24-hour Undo copy has expired, a newer split replaced it, or the card or first step changed.",
+          },
+        }),
+      ),
     });
   };
 

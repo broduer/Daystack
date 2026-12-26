@@ -17,35 +17,37 @@ interface CompleteToastOptions {
  * any exit animation.
  */
 export function useCompletion() {
-  const { completeItem, undoKeptAction, getKeptActionToken } = useApp();
+  const { completeItem, undoKeptAction } = useApp();
   const { toast } = useToast();
-  const { undoAction, previewAction } = useKeptActionToast();
+  const { runUndo, runWithKeptCopy, keptCopyActions } = useKeptActionToast();
 
   return React.useCallback(
     (item: Item, options: CompleteToastOptions): CompleteResult | null => {
-      const result = completeItem(item.id);
+      const { result, keptToken } = runWithKeptCopy("cardComplete", () =>
+        completeItem(item.id),
+      );
       if (!result) return null;
-      const undoToken = getKeptActionToken("cardComplete") ?? undefined;
       toast({
         title: `${options.title} · ${result.title}`,
         description: options.describe(result),
         tone: "success",
-        preview: previewAction("cardComplete"),
-        action: undoAction(() => undoKeptAction("cardComplete", undoToken), {
-          success: {
-            title: "Complete undone",
-            description: `“${result.title}” is back on your stack.`,
-            tone: "success",
-          },
-          failure: {
-            title: "Could not undo complete",
-            description:
-              "The 24-hour Undo copy has expired, a newer complete replaced it, or the card or its repeat changed.",
-          },
-        }),
+        ...keptCopyActions("cardComplete", keptToken, (token) =>
+          runUndo(() => undoKeptAction("cardComplete", token), {
+            success: {
+              title: "Complete undone",
+              description: `“${result.title}” is back on your stack.`,
+              tone: "success",
+            },
+            failure: {
+              title: "Could not undo complete",
+              description:
+                "The 24-hour Undo copy has expired, a newer complete replaced it, or the card or its repeat changed.",
+            },
+          }),
+        ),
       });
       return result;
     },
-    [completeItem, undoKeptAction, getKeptActionToken, toast, undoAction, previewAction],
+    [completeItem, undoKeptAction, toast, runUndo, runWithKeptCopy, keptCopyActions],
   );
 }

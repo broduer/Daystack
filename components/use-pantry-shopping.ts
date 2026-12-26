@@ -25,6 +25,7 @@ import {
   persistStoredShoppingTripDraft,
   persistStoredShoppingTripSummary,
   pruneShoppingTripDraft,
+  serializeShoppingTripDraft,
   toggleShoppingTripDraftRow,
   tripDraftDefaults,
   updateShoppingTripDraftRow,
@@ -33,7 +34,12 @@ import {
 } from "@/lib/shopping-trip";
 import { formatShortDate, parseIso, toDateInputValue } from "@/lib/dates";
 import { keptUndoFailureDescription } from "@/lib/kept-undo";
-import { keptUndoStorageFullToast } from "@/lib/kept-undo-storage";
+import { KEPT_UNDO_STORAGE_FULL_TITLE } from "@/lib/kept-undo-storage";
+import {
+  handleStorageWriteFailure,
+  resetStorageFullNotice,
+  writeLocalStorageValue,
+} from "@/lib/storage-write";
 import { shoppingTripKeptUndoCopyMeta } from "@/lib/kept-undo-catalog";
 
 export interface PantryOfferView {
@@ -43,20 +49,32 @@ export interface PantryOfferView {
 
 function persistTripDraft(draft: ShoppingTripDraft): void {
   if (typeof window === "undefined") return;
-  try {
-    persistStoredShoppingTripDraft(window.localStorage, draft);
-  } catch (error) {
-    console.warn("[daystack] Could not save the shopping trip draft.", error);
+  if (!draft.active && Object.keys(draft.rows).length === 0) {
+    try {
+      persistStoredShoppingTripDraft(window.localStorage, draft);
+    } catch (error) {
+      handleStorageWriteFailure(error, {
+        warnLabel: "[daystack] Could not save the shopping trip draft.",
+      });
+    }
+    return;
   }
+  writeLocalStorageValue(SHOPPING_TRIP_STORAGE_KEY, serializeShoppingTripDraft(draft), {
+    warnLabel: "[daystack] Could not save the shopping trip draft.",
+  });
 }
 
 function persistTripSummary(record: ShoppingTripSummaryRecord): boolean {
   if (typeof window === "undefined") return false;
   try {
     persistStoredShoppingTripSummary(window.localStorage, record);
+    resetStorageFullNotice();
     return true;
   } catch (error) {
-    console.warn("[daystack] Could not save the shopping trip summary.", error);
+    handleStorageWriteFailure(error, {
+      title: KEPT_UNDO_STORAGE_FULL_TITLE,
+      warnLabel: "[daystack] Could not save the shopping trip summary.",
+    });
     return false;
   }
 }
@@ -102,14 +120,13 @@ export function usePantryShopping(now: Date) {
     clearShoppingNotFound,
     moveShoppingToNextWeek,
     undoKeptAction,
-    getKeptActionToken,
     addShoppingItemToPantry,
     dismissShoppingOffer,
     completeShoppingTrip,
     undoShoppingTripSummary,
   } = useApp();
   const { toast } = useToast();
-  const { runUndo, previewAction } = useKeptActionToast();
+  const { runUndo, runWithKeptCopy, keptCopyActions } = useKeptActionToast();
   const [copied, setCopied] = React.useState(false);
   const [tripDraft, setTripDraft] = React.useState<ShoppingTripDraft>(emptyShoppingTripDraft);
   const [tripDraftLoaded, setTripDraftLoaded] = React.useState(false);
@@ -262,9 +279,10 @@ export function usePantryShopping(now: Date) {
   };
 
   const handleGotShopping = (entry: ShoppingItem) => {
-    const undo = gotShoppingItem(entry);
+    const { result: undo, keptToken } = runWithKeptCopy("shoppingRow", () =>
+      gotShoppingItem(entry),
+    );
     if (!undo) return;
-    const expectedSavedAt = getKeptActionToken("shoppingRow") ?? undefined;
     const offer = buildPantryOffer(entry, items, now);
     toast({
       title: `Got it · ${entry.title}`,
@@ -272,11 +290,9 @@ export function usePantryShopping(now: Date) {
         ? "Removed from the shopping list. Add it to Pantry below if you bought it."
         : "Removed from the shopping list.",
       tone: "success",
-      preview: previewAction("shoppingRow"),
-      action: {
-        label: "Undo",
-        onClick: () => handleUndoShoppingRow(entry.title, expectedSavedAt),
-      },
+      ...keptCopyActions("shoppingRow", keptToken, (token) =>
+        handleUndoShoppingRow(entry.title, token),
+      ),
     });
   };
 
@@ -296,7 +312,9 @@ export function usePantryShopping(now: Date) {
   };
 
   const handlePantryAdd = (entry: ShoppingItem) => {
-    const added = addShoppingItemToPantry(entry);
+    const { result: added, keptToken } = runWithKeptCopy("pantryAdd", () =>
+      addShoppingItemToPantry(entry),
+    );
     if (!added) {
       toast({
         title: "Could not add to Pantry",
@@ -305,18 +323,15 @@ export function usePantryShopping(now: Date) {
       });
       return;
     }
-    const undoToken = getKeptActionToken("pantryAdd") ?? undefined;
     const amount = quantityLabel({ quantity: added.quantityAdded, unit: added.unit });
     const after = quantityLabel({ quantity: added.quantityAfter, unit: added.unit });
     toast({
       title: `Added to Pantry · ${added.title}`,
       description: `+${amount} added (now ${after}).`,
       tone: "success",
-      preview: previewAction("pantryAdd"),
-      action: {
-        label: "Undo",
-        onClick: () => handleUndoPantryAdd(added.title, undoToken),
-      },
+      ...keptCopyActions("pantryAdd", keptToken, (token) =>
+        handleUndoPantryAdd(added.title, token),
+      ),
     });
   };
 
@@ -326,50 +341,47 @@ export function usePantryShopping(now: Date) {
 
   const handleShoppingNotFound = (entry: ShoppingItem) => {
     if (entry.notFound) {
-      const undo = clearShoppingNotFound(entry);
+      const { result: undo, keptToken } = runWithKeptCopy("shoppingRow", () =>
+        clearShoppingNotFound(entry),
+      );
       if (!undo) return;
-      const expectedSavedAt = getKeptActionToken("shoppingRow") ?? undefined;
       toast({
         title: `Mark cleared · ${entry.title}`,
         description: "The shopping row is active again.",
         tone: "default",
-        preview: previewAction("shoppingRow"),
-        action: {
-          label: "Undo",
-          onClick: () => handleUndoShoppingRow(entry.title, expectedSavedAt),
-        },
+        ...keptCopyActions("shoppingRow", keptToken, (token) =>
+          handleUndoShoppingRow(entry.title, token),
+        ),
       });
       return;
     }
-    const undo = markShoppingNotFound(entry);
+    const { result: undo, keptToken } = runWithKeptCopy("shoppingRow", () =>
+      markShoppingNotFound(entry),
+    );
     if (!undo) return;
-    const expectedSavedAt = getKeptActionToken("shoppingRow") ?? undefined;
     toast({
       title: `Not found · ${entry.title}`,
       description: "Kept on the list and marked Not found. Move it to next week when you are ready.",
       tone: "default",
-      preview: previewAction("shoppingRow"),
-      action: {
-        label: "Undo",
-        onClick: () => handleUndoShoppingRow(entry.title, expectedSavedAt),
-      },
+      ...keptCopyActions("shoppingRow", keptToken, (token) =>
+        handleUndoShoppingRow(entry.title, token),
+      ),
     });
   };
 
   const handleMoveShoppingNextWeek = (entry: ShoppingItem) => {
-    const moved = moveShoppingToNextWeek(entry);
+    const { result: moved, keptToken } = runWithKeptCopy("shoppingRow", () =>
+      moveShoppingToNextWeek(entry),
+    );
     if (!moved) return;
-    const expectedSavedAt = getKeptActionToken("shoppingRow") ?? undefined;
     const until = parseIso(moved.until);
     toast({
       title: `Moved to next week · ${entry.title}`,
       description: until ? `Comes back ${formatShortDate(until)}.` : "Comes back next week.",
       tone: "default",
-      preview: previewAction("shoppingRow"),
-      action: {
-        label: "Undo",
-        onClick: () => handleUndoShoppingRow(entry.title, expectedSavedAt),
-      },
+      ...keptCopyActions("shoppingRow", keptToken, (token) =>
+        handleUndoShoppingRow(entry.title, token),
+      ),
     });
   };
 
@@ -416,7 +428,7 @@ export function usePantryShopping(now: Date) {
     };
     if (!persistTripSummary(record)) {
       // Keep the earlier summary on screen when the new copy cannot be saved.
-      toast(keptUndoStorageFullToast());
+      // The shared storage handler already showed the storage-full message.
       return;
     }
     setTripSummaryRecord(record);
