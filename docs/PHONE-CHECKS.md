@@ -227,3 +227,81 @@ before the next check. This keeps each result separate.
 
 If a check fails, record the time, the card due time, the iPhone iOS version,
 and whether the app was closed, open, or in the background.
+
+## Kept Undo Recovery checks (phone WebView)
+
+These checks cover the kept Undo Recovery card inside the Capacitor app on a
+real phone. None of these checks have been run on a phone yet. The browser
+suite passes these flows on the web build, but phone WebView storage and
+reload behavior is still unverified.
+
+Run checks 9 to 11 on the same build and fill in the build details at the top
+of this file. Use the Settings **Recovery** card for each check.
+
+### 9. Kept copy survives a reload in the app
+
+**Steps**
+
+1. On **Today**, edit one card's title. A kept **Card edit** copy appears in
+   Settings **Recovery**.
+2. Close Daystack fully from the app switcher, then open it again.
+3. Open **Settings** and look at the **Recovery** card.
+
+**Expected result**
+
+- The **Card edit** row is still listed with its made time and time left.
+- **Preview** shows the card title from before the edit.
+- **Undo** puts the old title back.
+
+**Record:** Pass [ ] Fail [ ] Notes:
+
+### 10. Pending Continue survives a reload and shows outside Settings
+
+**Steps**
+
+1. Create two kept copies, for example clear the Review move log and delete a
+   Pantry item.
+2. In **Settings** **Recovery**, stop **Undo all** at the newer copy so the
+   other copy waits for **Continue**. (The card shows `Stopped at …`.)
+3. Go to **Today** or **Pantry** without clearing the run. Look for the
+   **Continue is ready** notice above the page.
+4. Close Daystack fully from the app switcher and open it again.
+5. Open **Today**, tap **Open Recovery** on the notice, and press **Continue**.
+
+**Expected result**
+
+- The notice names the waiting copy and has an **Open Recovery** link.
+- After the reopen, the notice still shows on **Today**.
+- **Open Recovery** opens **Settings** at the Recovery card.
+- **Continue** restores the waiting copy and ends the run.
+
+**Record:** Pass [ ] Fail [ ] Notes:
+
+### 11. Clear all, Undo clear, and Clear on phone
+
+**Steps**
+
+1. Create two kept copies and skip one of them in **Preview batch**.
+2. In **Settings** **Recovery**, tap **Clear all**, read the dialog, and tap
+   **Cancel**. Check that focus returns to **Clear all**.
+3. Tap **Clear all** again and tap **Clear all copies**.
+4. Tap **Undo clear** before five minutes pass.
+5. Tap **Clear** on one row, then tap **Undo clear** again.
+
+**Expected result**
+
+- **Cancel** keeps every copy and closes the dialog.
+- **Clear all copies** removes every row, clears the saved skip, and shows
+  `Cleared 2 active copies, including 1 skipped copy.`
+- **Undo clear** puts the copies back with the skipped copy still marked
+  **Skipped**.
+- **Clear** on one row offers **Undo clear** and puts that row back.
+- **Undo clear** goes away after five minutes.
+
+**Record:** Pass [ ] Fail [ ] Notes:
+
+| # | Check | Pass | Fail | Notes |
+| --- | --- | --- | --- | --- |
+| 9 | Kept copy survives a reload in the app | [ ] | [ ] | |
+| 10 | Pending Continue survives a reload and shows outside Settings | [ ] | [ ] | |
+| 11 | Clear all, Undo clear, and Clear on phone | [ ] | [ ] | |
