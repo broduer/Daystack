@@ -19,6 +19,7 @@ import type {
 import { createUndoAllClaimOwner, runWithUndoAllClaim } from "@/lib/kept-undo-batch-claim";
 import type { KeptUndoRecoveryEntry, KeptUndoRecoveryId } from "@/lib/kept-undo-catalog";
 import { KEPT_UNDO_STORAGE_FULL_MESSAGE } from "@/lib/kept-undo-storage";
+import { markStorageFull } from "@/lib/storage-write";
 
 function defaultBatchCheck(entries: readonly KeptUndoRecoveryEntry[]): KeptUndoBatchCheck {
   return {
@@ -55,6 +56,7 @@ export function useKeptUndoBatchState(): KeptUndoBatchState {
   const [owner] = React.useState(createUndoAllClaimOwner);
   const undoingAllRef = React.useRef(false);
   const reportStorageFull = React.useCallback(() => {
+    markStorageFull();
     setMessage(KEPT_UNDO_STORAGE_FULL_MESSAGE);
   }, []);
   const clearMessage = React.useCallback(() => setMessage(null), []);

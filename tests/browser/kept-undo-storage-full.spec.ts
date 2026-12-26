@@ -10,6 +10,7 @@ import {
 import {
   KEPT_UNDO_STORAGE_FULL_MESSAGE,
   KEPT_UNDO_STORAGE_FULL_TITLE,
+  keptUndoStorageFullGuidance,
 } from "../../lib/kept-undo-storage";
 import { SKIPPED_UNDO_ALL_STORAGE_KEY } from "../../lib/kept-undo-skipped";
 import {
@@ -217,6 +218,8 @@ test("Clear all failure keeps every copy, focuses the message, then clears after
   expect(await storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toBe(deletedRaw);
   expect(await storedKey(page, CLEARED_UNDO_ALL_STORAGE_KEY)).toBeNull();
   await expect(page.locator("[data-kept-undo-undo-clear]")).toHaveCount(0);
+  const guidance = page.locator("[data-kept-undo-storage-full-guidance]");
+  await expect(guidance).toHaveText(keptUndoStorageFullGuidance(true));
 
   await allowStorageWrites(page);
   await page.getByRole("button", { name: "Clear all active copies", exact: true }).click();
@@ -235,6 +238,7 @@ test("Clear all failure keeps every copy, focuses the message, then clears after
   expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBeNull();
   expect(await storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toBeNull();
   expect(await storedKey(page, CLEARED_UNDO_ALL_STORAGE_KEY)).not.toBeNull();
+  await expect(guidance).toHaveCount(0);
 });
 
 test("Undo clear rollback keeps the safety copy and visible row, keeps focus, then restores after storage frees", async ({

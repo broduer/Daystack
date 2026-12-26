@@ -28,14 +28,20 @@ import {
 import {
   KEPT_UNDO_STORAGE_FULL_MESSAGE,
   KEPT_UNDO_STORAGE_FULL_TITLE,
+  keptUndoStorageFullGuidance,
 } from "../lib/kept-undo-storage";
+import { writeLocalStorageValue } from "../lib/storage-write";
 import type { FocusLogEntry } from "../lib/focus-log";
 import { emptyReset, serializePersisted, STORAGE_KEY } from "../lib/storage";
 import {
   SHOPPING_TRIP_SUMMARY_CHANGED_EVENT,
   SHOPPING_TRIP_SUMMARY_STORAGE_KEY,
 } from "../lib/shopping-trip";
-import { buildKeptUndoScenario, makeScenarioItem } from "./helpers/kept-undo-scenarios";
+import {
+  buildKeptUndoBaseStorage,
+  buildKeptUndoScenario,
+  makeScenarioItem,
+} from "./helpers/kept-undo-scenarios";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -245,6 +251,9 @@ describe("kept Undo when browser storage is full", () => {
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBe(oldReviewRaw);
     expect(window.localStorage.getItem(CLEARED_UNDO_ALL_STORAGE_KEY)).toBeNull();
     expect(byData("data-kept-undo-undo-clear", container)).toBeNull();
+    expect(byData("data-kept-undo-storage-full-guidance", container)?.textContent).toBe(
+      keptUndoStorageFullGuidance(true),
+    );
 
     allowStorageWrites();
     await React.act(async () => {
@@ -259,6 +268,30 @@ describe("kept Undo when browser storage is full", () => {
     );
     expect(window.localStorage.getItem(CLEARED_UNDO_ALL_STORAGE_KEY)).not.toBeNull();
     expect(byData("data-kept-undo-undo-clear", container)).not.toBeNull();
+    expect(byData("data-kept-undo-storage-full-guidance", container)).toBeNull();
+  });
+
+  it("shows free-space guidance after a failed save with no copies, then clears it after a save works", async () => {
+    seedStorage(buildKeptUndoBaseStorage(new Date(), []));
+    const container = await mountCard();
+    const guidance = () => byData("data-kept-undo-storage-full-guidance", container);
+    expect(container.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(0);
+    expect(guidance()).toBeNull();
+
+    failAllStorageWrites();
+    await React.act(async () => {
+      writeLocalStorageValue("probe-storage-key", "one");
+    });
+    expect(guidance()?.textContent).toBe(keptUndoStorageFullGuidance(false));
+    expect(byData("data-kept-undo-clear-all", container)).toBeNull();
+    expect(window.localStorage.getItem("probe-storage-key")).toBeNull();
+
+    allowStorageWrites();
+    await React.act(async () => {
+      writeLocalStorageValue("probe-storage-key", "two");
+    });
+    expect(guidance()).toBeNull();
+    expect(window.localStorage.getItem("probe-storage-key")).toBe("two");
   });
 
   it("keeps the safety copy and visible copies when Undo clear cannot write, then restores after storage frees", async () => {
@@ -449,12 +482,16 @@ describe("kept Undo when browser storage is full", () => {
     expect(window.localStorage.getItem(SKIPPED_UNDO_ALL_STORAGE_KEY)).toBeNull();
     // The skip still applies on this screen, and the copy stays listed.
     expect(reviewRow.querySelector("[data-kept-undo-batch-skipped-badge]")).not.toBeNull();
+    expect(byData("data-kept-undo-storage-full-guidance", container)?.textContent).toBe(
+      keptUndoStorageFullGuidance(true),
+    );
 
     allowStorageWrites();
     await React.act(async () => {
       skipButton().click();
     });
     expect(window.localStorage.getItem(SKIPPED_UNDO_ALL_STORAGE_KEY)).toBeNull();
+    expect(byData("data-kept-undo-storage-full-guidance", container)).toBeNull();
     await React.act(async () => {
       skipButton().click();
     });

@@ -34,6 +34,7 @@ import {
   clearedOldCopiesMessage,
 } from "@/lib/kept-undo-old-copies";
 import { KEPT_UNDO_STORAGE_FULL_MESSAGE } from "@/lib/kept-undo-storage";
+import { markStorageFull, resetStorageFullNotice } from "@/lib/storage-write";
 
 export interface UseKeptUndoClearActionsOptions {
   entriesRef: { current: KeptUndoRecoveryEntry[] };
@@ -80,6 +81,7 @@ export function useKeptUndoClearActions({
   reportClearAllBusy,
 }: UseKeptUndoClearActionsOptions): KeptUndoClearActions {
   const failStorageFull = React.useCallback(() => {
+    markStorageFull();
     clearRemoteNotice();
     setUndoAllMessage(KEPT_UNDO_STORAGE_FULL_MESSAGE);
   }, [clearRemoteNotice, setUndoAllMessage]);
@@ -98,6 +100,7 @@ export function useKeptUndoClearActions({
         return false;
       }
       setClearedSnapshot(snapshot.copies.length > 0 ? snapshot : null);
+      resetStorageFullNotice();
       clearRemoteNotice();
       clearBrowserStorageValue(key);
       setUndoAllMessage(
@@ -139,6 +142,7 @@ export function useKeptUndoClearActions({
         return;
       }
       setClearedSnapshot(snapshot.copies.length > 0 ? snapshot : null);
+      resetStorageFullNotice();
       clearRemoteNotice();
       clearAllStoredKeptUndos(storage, (key) => notifyBrowserStorageKey(key, null));
       updateSkipped([]);
@@ -179,6 +183,7 @@ export function useKeptUndoClearActions({
       return false;
     }
     persistClearedUndoSnapshot(storage, null);
+    resetStorageFullNotice();
     setClearedSnapshot(null);
     if (result.skippedChanged) updateSkipped(result.skipped);
     for (const key of result.restoredKeys) {
@@ -209,6 +214,7 @@ export function useKeptUndoClearActions({
       for (const key of Object.values(KEPT_UNDO_KEYS)) {
         notifyBrowserStorageKey(key, null);
       }
+      resetStorageFullNotice();
       clearRemoteNotice();
       setClearedSnapshot(null);
       updateSkipped([]);

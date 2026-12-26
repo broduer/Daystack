@@ -21,6 +21,8 @@ import {
   type OldKeptUndoCopies,
 } from "@/lib/kept-undo-old-copies";
 import { keptUndoOutcomeToast } from "@/lib/kept-undo";
+import { keptUndoStorageFullGuidance } from "@/lib/kept-undo-storage";
+import { getStorageFullSnapshot, subscribeStorageFull } from "@/lib/storage-write";
 import {
   formatKeptUndoMadeAt,
   formatKeptUndoTimeLeft,
@@ -33,6 +35,8 @@ import {
   preflightKeptUndoBatch,
   type KeptUndoBatchPreflightResult,
 } from "@/lib/kept-undo-preview";
+
+const storageFullServerSnapshot = () => false;
 
 function toBatchPreflightEntries(entries: readonly KeptUndoRecoveryEntry[]) {
   return entries.map((entry) => ({
@@ -324,7 +328,7 @@ function KeptUndoRecoveryList({
         <p className="mt-4 rounded-2xl border border-dashed border-line-strong bg-canvas/30 px-3.5 py-3 text-xs leading-relaxed text-faint">
           No kept Undo copies are active. Cleared logs, deleted items, restock changes, shopping
           changes, card edits, repeat changes, completed cards, splits, Pantry adds, bulk changes,
-          Week review bulk moves, shopping trips, and restore snapshots show here for 24 hours.
+          Week review moves, shopping trips, and restore snapshots show here for 24 hours.
         </p>
       ) : (
         <ul className="mt-3 space-y-2" aria-label="Undo history" data-kept-undo-history>
@@ -413,6 +417,11 @@ export function KeptUndoRecoveryCard() {
     handleUndoAll,
     handleContinue,
   } = useKeptUndoRecovery({ app, toastContext, preflightBatch });
+  const storageFull = React.useSyncExternalStore(
+    subscribeStorageFull,
+    getStorageFullSnapshot,
+    storageFullServerSnapshot,
+  );
   const [batchPreviewOpen, setBatchPreviewOpen] = React.useState(false);
   const [focusFirstBatchRow, setFocusFirstBatchRow] = React.useState(false);
   const autoPreviewHandledRef = React.useRef(false);
@@ -572,6 +581,15 @@ export function KeptUndoRecoveryCard() {
         so you can press Undo clear. Undo all runs the list from newest to oldest. Continue checks the
         remaining copies the same way. One tab runs a batch at a time.
       </p>
+      {storageFull ? (
+        <p
+          data-kept-undo-storage-full-guidance
+          role="status"
+          className="mt-3 rounded-2xl border border-danger/30 bg-danger/[0.06] px-3 py-2 text-[11px] leading-relaxed text-muted"
+        >
+          {keptUndoStorageFullGuidance(entries.length > 0 || oldCopies.copies > 0)}
+        </p>
+      ) : null}
       {entries.length > 0 ? (
         <div className="mt-4 flex flex-wrap items-end justify-between gap-2">
           <div>

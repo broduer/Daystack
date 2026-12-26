@@ -24,7 +24,28 @@ let listener: StorageFullListener | null = null;
 let lastNoticeAt = 0;
 let pendingNotice: StorageFullNotice | null = null;
 let flushScheduled = false;
+let storageFull = false;
+const storageFullListeners = new Set<() => void>();
 const NOTICE_DEDUPE_MS = 1200;
+
+function setStorageFull(next: boolean): void {
+  if (storageFull === next) return;
+  storageFull = next;
+  for (const notify of [...storageFullListeners]) notify();
+}
+
+/** True after a write failed until a write works or the app mounts again. */
+export function getStorageFullSnapshot(): boolean {
+  return storageFull;
+}
+
+/** Subscribes to storage-full changes for inline Recovery guidance. */
+export function subscribeStorageFull(onChange: () => void): () => void {
+  storageFullListeners.add(onChange);
+  return () => {
+    storageFullListeners.delete(onChange);
+  };
+}
 
 function flushPendingNotice(): void {
   flushScheduled = false;
@@ -42,11 +63,18 @@ export function setStorageFullListener(next: StorageFullListener | null): void {
   listener = next;
   lastNoticeAt = 0;
   pendingNotice = null;
+  setStorageFull(false);
 }
 
-/** Clears duplicate suppression after a write works again. */
+/** Marks storage full without a toast, for Recovery's own inline messages. */
+export function markStorageFull(): void {
+  setStorageFull(true);
+}
+
+/** Clears duplicate suppression and inline guidance after a write works again. */
 export function resetStorageFullNotice(): void {
   lastNoticeAt = 0;
+  setStorageFull(false);
 }
 
 /**
@@ -55,6 +83,7 @@ export function resetStorageFullNotice(): void {
  * over the plain state save failure that happened beside it.
  */
 export function notifyStorageFull(title: string = STORAGE_SAVE_FAILED_TITLE): void {
+  setStorageFull(true);
   if (Date.now() - lastNoticeAt < NOTICE_DEDUPE_MS) return;
   const notice = { title, description: KEPT_UNDO_STORAGE_FULL_MESSAGE };
   if (!pendingNotice || title === KEPT_UNDO_STORAGE_FULL_TITLE) {

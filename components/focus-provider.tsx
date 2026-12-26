@@ -93,6 +93,9 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
   const stateRef = React.useRef<FocusState>(state);
   const historyRef = React.useRef<FocusLogEntry[]>([]);
   const goalMinutesRef = React.useRef<number>(DEFAULT_FOCUS_GOAL_MINS);
+  // The loaded values; their first persist effects are no-op writes.
+  const hydratedStateRef = React.useRef<FocusState | null>(null);
+  const hydratedHistoryRef = React.useRef<FocusLogEntry[] | null>(null);
   const itemsRef = React.useRef(items);
   itemsRef.current = items;
 
@@ -130,6 +133,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     } catch {
       loaded = defaultFocusState();
     }
+    hydratedStateRef.current = loaded;
     stateRef.current = loaded;
     setState(loaded);
     let loadedHistory: FocusLogEntry[] = [];
@@ -138,6 +142,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     } catch {
       loadedHistory = [];
     }
+    hydratedHistoryRef.current = loadedHistory;
     replaceHistory(loadedHistory);
     let loadedGoal = DEFAULT_FOCUS_GOAL_MINS;
     try {
@@ -150,17 +155,25 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
     setHydrated(true);
   }, [replaceHistory]);
 
-  // Persist on every change after hydration so navigation and reloads keep the session.
+  // Persist on every change after hydration, but not the first load by itself.
   React.useEffect(() => {
     if (!hydrated) return;
+    if (state === hydratedStateRef.current) {
+      hydratedStateRef.current = null;
+      return;
+    }
     writeLocalStorageValue(FOCUS_STORAGE_KEY, serializeFocusState(state), {
       warnLabel: "[daystack] Could not save focus state.",
     });
   }, [state, hydrated]);
 
-  // Persist the focus history after hydration so finished sessions survive reloads.
+  // Persist the focus history after hydration, but not the first load by itself.
   React.useEffect(() => {
     if (!hydrated) return;
+    if (history === hydratedHistoryRef.current) {
+      hydratedHistoryRef.current = null;
+      return;
+    }
     writeLocalStorageValue(FOCUS_LOG_STORAGE_KEY, serializeFocusLog(history), {
       warnLabel: "[daystack] Could not save focus history.",
     });

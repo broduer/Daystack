@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   STORAGE_SAVE_FAILED_TITLE,
+  getStorageFullSnapshot,
   handleStorageWriteFailure,
   notifyStorageFull,
   resetStorageFullNotice,
   setStorageFullListener,
+  subscribeStorageFull,
   writeStoredValue,
   type StorageFullNotice,
 } from "../lib/storage-write";
@@ -130,5 +132,29 @@ describe("shared storage write handler", () => {
     expect(writeStoredValue(null, "key", "value")).toBe(false);
     expect(writeStoredValue(undefined, "key", "value")).toBe(false);
     expect(notices).toHaveLength(0);
+  });
+
+  it("tracks storage-full state for inline guidance until a write works or the listener resets", () => {
+    const { storage, state } = memoryStorage({ fail: true });
+    const snapshots: boolean[] = [];
+    const unsubscribe = subscribeStorageFull(() => snapshots.push(getStorageFullSnapshot()));
+    expect(getStorageFullSnapshot()).toBe(false);
+
+    expect(writeStoredValue(storage, "key", "one")).toBe(false);
+    expect(getStorageFullSnapshot()).toBe(true);
+    expect(writeStoredValue(storage, "key", "one")).toBe(false);
+    expect(snapshots).toEqual([true]);
+
+    state.fail = false;
+    expect(writeStoredValue(storage, "key", "two")).toBe(true);
+    expect(getStorageFullSnapshot()).toBe(false);
+    expect(snapshots).toEqual([true, false]);
+
+    unsubscribe();
+    notifyStorageFull("Custom title");
+    expect(getStorageFullSnapshot()).toBe(true);
+    expect(snapshots).toEqual([true, false]);
+    setStorageFullListener(null);
+    expect(getStorageFullSnapshot()).toBe(false);
   });
 });

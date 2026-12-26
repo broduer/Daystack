@@ -10,3 +10,10 @@ export function withKeptUndoStorageFullMessage(message: string): string {
     ? message
     : `${message} ${KEPT_UNDO_STORAGE_FULL_MESSAGE}`;
 }
+
+/** Free-space steps shown in Recovery after a save failed because storage is full. */
+export function keptUndoStorageFullGuidance(canClearCopies: boolean): string {
+  return canClearCopies
+    ? "Storage is full. Clear old copies or active copies here, or free space in your browser, then try again. Your copies stay saved until you clear them."
+    : "Storage is full. Free space in your browser, then try again.";
+}

@@ -5,6 +5,7 @@ import {
   getBrowserSessionStorage,
   getBrowserUndoStorage,
 } from "@/lib/browser-storage";
+import { resetStorageFullNotice } from "@/lib/storage-write";
 import { pendingContinueRestoredMessage } from "@/lib/kept-undo-batch";
 import type {
   KeptUndoRecoveryEntry,
@@ -227,6 +228,7 @@ export function useKeptUndoPendingRun({
       toStoredPendingUndoAll(pendingUndoAll),
     );
     if (!saved) onSaveFailedRef.current?.();
+    else resetStorageFullNotice();
   }, [pendingUndoAll]);
 
   // Rebuild a saved Continue run once, by exact copy identity, with fresh
@@ -246,6 +248,7 @@ export function useKeptUndoPendingRun({
     if (!restored) {
       const saved = persistStoredPendingUndoAll(pendingStorage, null);
       if (!saved) onSaveFailedRef.current?.();
+      else resetStorageFullNotice();
       return;
     }
     setPendingUndoAll(restored.pending);

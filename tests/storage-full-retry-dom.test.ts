@@ -4,12 +4,13 @@
 import * as React from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { AppProvider } from "../components/app-provider";
+import { AppProvider, useApp } from "../components/app-provider";
 import { CalendarReminderCard, CalendarSettingsProvider } from "../components/calendar-settings";
 import { FocusProvider, useFocus } from "../components/focus-provider";
 import { SearchView } from "../components/search-view";
 import { WeekView } from "../components/week-view";
 import { ToastProvider } from "../components/ui/toast";
+import { FOCUS_STORAGE_KEY } from "../lib/focus-state";
 import {
   FOCUS_HEATMAP_STORAGE_KEY,
   serializeFocusHeatmapRange,
@@ -20,7 +21,9 @@ import {
   SAVED_SEARCHES_STORAGE_KEY,
   parseSavedSearches,
 } from "../lib/saved-searches";
+import { STORAGE_KEY, parsePersisted } from "../lib/storage";
 import { STORAGE_SAVE_FAILED_TITLE } from "../lib/storage-write";
+import { SUNDAY_RESET_STEPS } from "../lib/week";
 import { buildKeptUndoBaseStorage, makeScenarioItem } from "./helpers/kept-undo-scenarios";
 import {
   allowStorageWrites,
@@ -32,6 +35,7 @@ import {
   mountAsync,
   seedStorage,
   spyStorageWarnings,
+  toastCards,
 } from "./helpers/storage-full-dom";
 
 const { replaceMock } = vi.hoisted(() => ({ replaceMock: vi.fn() }));
@@ -353,5 +357,105 @@ describe("shared storage-full message for other localStorage writers", () => {
       serializeCalendarSettings({ version: 1, reminderMinutes: 60 }),
     );
     expect(select.value).toBe("60");
+  });
+});
+
+function FirstLoadProbe() {
+  const { toggleResetStep } = useApp();
+  const { setMinutes } = useFocus();
+  return React.createElement(
+    React.Fragment,
+    null,
+    React.createElement(
+      "button",
+      { type: "button", onClick: () => toggleResetStep(SUNDAY_RESET_STEPS[0].id) },
+      "Change reset step",
+    ),
+    React.createElement(
+      "button",
+      { type: "button", onClick: () => setMinutes(30) },
+      "Change focus minutes",
+    ),
+  );
+}
+
+describe("first load skips writes when nothing changed", () => {
+  it("writes nothing on load, then saves app and focus changes later", async () => {
+    const now = new Date();
+    seedStorage(buildKeptUndoBaseStorage(now, [makeScenarioItem(now)]));
+    const originalStored = window.localStorage.getItem(STORAGE_KEY);
+    let writes = 0;
+    Storage.prototype.setItem = function setItem(): void {
+      writes += 1;
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    };
+    const { container, root } = await mountAsync(
+      React.createElement(
+        ToastProvider,
+        null,
+        React.createElement(
+          AppProvider,
+          null,
+          React.createElement(
+            FocusProvider,
+            null,
+            React.createElement(FirstLoadProbe),
+          ),
+        ),
+      ),
+    );
+    roots.push(root);
+
+    expect(writes).toBe(0);
+    expect(toastCards()).toHaveLength(0);
+    expect(hasToast(STORAGE_SAVE_FAILED_TITLE)).toBe(false);
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe(originalStored);
+    expect(window.localStorage.getItem(FOCUS_STORAGE_KEY)).toBeNull();
+
+    allowStorageWrites();
+    await React.act(async () => {
+      buttonByText("Change reset step", container).click();
+    });
+    await React.act(async () => {
+      buttonByText("Change focus minutes", container).click();
+    });
+
+    expect(window.localStorage.getItem(STORAGE_KEY)).not.toBe(originalStored);
+    expect(
+      parsePersisted(window.localStorage.getItem(STORAGE_KEY), new Date())?.reset.done,
+    ).toContain(SUNDAY_RESET_STEPS[0].id);
+    const focusRaw = window.localStorage.getItem(FOCUS_STORAGE_KEY);
+    expect(focusRaw).not.toBeNull();
+    expect(JSON.parse(focusRaw!)).toMatchObject({ minutes: 30 });
+    expect(toastCards()).toHaveLength(0);
+  });
+
+  it("writes no default values or toast on load with empty storage when storage is full", async () => {
+    let writes = 0;
+    Storage.prototype.setItem = function setItem(): void {
+      writes += 1;
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    };
+    const { root } = await mountAsync(
+      React.createElement(
+        ToastProvider,
+        null,
+        React.createElement(
+          AppProvider,
+          null,
+          React.createElement(
+            FocusProvider,
+            null,
+            React.createElement(FirstLoadProbe),
+          ),
+        ),
+      ),
+    );
+    roots.push(root);
+
+    expect(writes).toBe(0);
+    expect(toastCards()).toHaveLength(0);
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(window.localStorage.getItem(FOCUS_STORAGE_KEY)).toBeNull();
   });
 });

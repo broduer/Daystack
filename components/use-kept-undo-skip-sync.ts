@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { getBrowserUndoStorage } from "@/lib/browser-storage";
+import { resetStorageFullNotice } from "@/lib/storage-write";
 import { KEPT_UNDO_KEYS } from "@/lib/kept-undo-keys";
 import {
   SKIPPED_UNDO_ALL_STORAGE_KEY,
@@ -65,6 +66,7 @@ export function useKeptUndoSkipSync(options: KeptUndoSkipSyncOptions = {}): Kept
     (storage: Parameters<typeof persistStoredSkippedUndoAllCopies>[0], copies: readonly SkippedUndoAllCopy[]) => {
       const saved = persistStoredSkippedUndoAllCopies(storage, copies);
       if (!saved) onSaveFailedRef.current?.();
+      else resetStorageFullNotice();
       return saved;
     },
     [],
