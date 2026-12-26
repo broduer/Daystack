@@ -39,7 +39,8 @@ export interface UseKeptUndoClearActionsOptions {
   refresh: () => void;
   clearRemoteNotice: () => void;
   endPendingRun: () => void;
-  reportBatchBusy: (clearDropped: boolean) => void;
+  /** Busy notice for Clear all, which keeps the dropped-copy list visible. */
+  reportClearAllBusy: () => void;
 }
 
 export interface KeptUndoClearActions {
@@ -65,7 +66,7 @@ export function useKeptUndoClearActions({
   refresh,
   clearRemoteNotice,
   endPendingRun,
-  reportBatchBusy,
+  reportClearAllBusy,
 }: UseKeptUndoClearActionsOptions): KeptUndoClearActions {
   const handleClear = React.useCallback(
     (id: KeptUndoRecoveryId) => {
@@ -114,7 +115,7 @@ export function useKeptUndoClearActions({
       setUndoAllMessage(clearAllResultMessage(active.length, skippedCount));
       refresh();
     });
-    if (!outcome.ran) reportBatchBusy(false);
+    if (!outcome.ran) reportClearAllBusy();
   }, [
     batchOwner,
     batchSkippedCopyKeys,
@@ -122,7 +123,7 @@ export function useKeptUndoClearActions({
     endPendingRun,
     entriesRef,
     refresh,
-    reportBatchBusy,
+    reportClearAllBusy,
     setBatchDropped,
     setClearedSnapshot,
     setUndoAllMessage,

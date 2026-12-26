@@ -139,53 +139,6 @@ export function useKeptUndoRecovery({
     syncEntries(next);
   }, [loadEntries, syncEntries]);
 
-  const clearPendingMessageRef = React.useRef<() => void>(() => {});
-
-  const {
-    remoteMessage,
-    clearedSnapshot,
-    setClearedSnapshot,
-    clearRemoteNotice,
-  } = useKeptUndoCrossTab({
-    entriesRef,
-    refresh,
-    isDeferred: () => undoingAllRef.current,
-    onCopyAdded: () => {
-      setUndoAllMessage(null);
-      setBatchDropped([]);
-      clearPendingMessageRef.current();
-    },
-    onRemoteMessage: () => setBatchDropped([]),
-  });
-
-  React.useEffect(() => {
-    refresh();
-    // A new copy clears the last batch result. Removing an expired or stale
-    // copy does not, so dropped-copy reasons stay readable after a timer prunes one.
-    const onShoppingChanged = () => {
-      if (undoingAllRef.current) return;
-      setUndoAllMessage(null);
-      setBatchDropped([]);
-      clearPendingMessageRef.current();
-      clearRemoteNotice();
-      refresh();
-    };
-    window.addEventListener(SHOPPING_TRIP_SUMMARY_CHANGED_EVENT, onShoppingChanged);
-    const timer = window.setInterval(refresh, 15_000);
-    return () => {
-      window.removeEventListener(SHOPPING_TRIP_SUMMARY_CHANGED_EVENT, onShoppingChanged);
-      window.clearInterval(timer);
-    };
-  }, [refresh, clearRemoteNotice]);
-
-  // Remove expired entries at their exact 24-hour boundary, not on the next tick.
-  React.useEffect(() => {
-    const delay = nextKeptUndoExpiryDelay(entries, Date.now());
-    if (delay === null) return;
-    const timer = window.setTimeout(refresh, delay);
-    return () => window.clearTimeout(timer);
-  }, [entries, refresh]);
-
   const tokenFor = React.useCallback(
     (id: KeptUndoRecoveryId): string | null => app?.getKeptUndoCopyToken(id) ?? null,
     [app],
@@ -201,15 +154,29 @@ export function useKeptUndoRecovery({
     [entries, skippedKeys],
   );
   const clearResultForDroppedRun = React.useCallback(() => setUndoAllMessage(null), []);
+
+  React.useEffect(() => {
+    refresh();
+    const timer = window.setInterval(refresh, 15_000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
   const {
     pendingUndoAll,
     pendingCandidates,
+    pendingDropped,
+    pendingHeldCopies,
+    canContinue,
+    restoredPendingRun,
     pendingMessage,
     clearPendingMessage,
     endPendingRun,
     stopPendingAt,
     removePendingCopy,
-    restartPendingRun,
+    skipPendingCopy,
+    skipAllPending,
+    unskipAllPending,
+    continueSkipPlan,
     returnPendingCopy,
   } = useKeptUndoPendingRun({
     appReady: app !== null,
@@ -219,16 +186,49 @@ export function useKeptUndoRecovery({
     tokenFor,
     onRunDropped: clearResultForDroppedRun,
   });
-  clearPendingMessageRef.current = clearPendingMessage;
 
-  const pendingDropped = React.useMemo(() => {
-    if (!pendingUndoAll) return [];
-    return pendingUndoAll.remaining.filter(
-      (candidate) => !pendingCandidates.includes(candidate),
-    );
-  }, [pendingUndoAll, pendingCandidates]);
+  const {
+    remoteMessage,
+    clearedSnapshot,
+    setClearedSnapshot,
+    clearRemoteNotice,
+  } = useKeptUndoCrossTab({
+    entriesRef,
+    refresh,
+    isDeferred: () => undoingAllRef.current,
+    onCopyAdded: () => {
+      setUndoAllMessage(null);
+      setBatchDropped([]);
+      clearPendingMessage();
+    },
+    onRemoteMessage: () => setBatchDropped([]),
+  });
 
-  const canContinue = pendingUndoAll !== null && pendingCandidates.length > 0;
+  // A new copy clears the last batch result. Removing an expired or stale
+  // copy does not, so dropped-copy reasons stay readable after a timer prunes one.
+  React.useEffect(() => {
+    const onShoppingChanged = () => {
+      if (undoingAllRef.current) return;
+      setUndoAllMessage(null);
+      setBatchDropped([]);
+      clearPendingMessage();
+      clearRemoteNotice();
+      refresh();
+    };
+    window.addEventListener(SHOPPING_TRIP_SUMMARY_CHANGED_EVENT, onShoppingChanged);
+    return () => {
+      window.removeEventListener(SHOPPING_TRIP_SUMMARY_CHANGED_EVENT, onShoppingChanged);
+    };
+  }, [refresh, clearRemoteNotice, clearPendingMessage]);
+
+  // Remove expired entries at their exact 24-hour boundary, not on the next tick.
+  React.useEffect(() => {
+    const delay = nextKeptUndoExpiryDelay(entries, Date.now());
+    if (delay === null) return;
+    const timer = window.setTimeout(refresh, delay);
+    return () => window.clearTimeout(timer);
+  }, [entries, refresh]);
+
   const batchEntries = React.useMemo(
     () => (canContinue ? pendingCandidates.map((candidate) => candidate.entry) : eligibleEntries),
     [canContinue, pendingCandidates, eligibleEntries],
@@ -236,11 +236,8 @@ export function useKeptUndoRecovery({
   const batchSkippedLabels = React.useMemo(() => {
     let copies: SkippedUndoAllCopy[] = [];
     for (const copy of skippedCopies) copies = addSkippedUndoAllCopy(copies, copy);
-    if (canContinue && pendingUndoAll) {
-      const pendingCopies = pendingUndoAll.stopped
-        ? [...pendingUndoAll.skipped, pendingUndoAll.stopped]
-        : pendingUndoAll.skipped;
-      for (const copy of pendingCopies) {
+    if (canContinue) {
+      for (const copy of pendingHeldCopies) {
         copies = addSkippedUndoAllCopy(copies, copy);
       }
     }
@@ -254,32 +251,34 @@ export function useKeptUndoRecovery({
       }
     }
     return labels;
-  }, [canContinue, pendingDropped, pendingUndoAll, skippedCopies]);
+  }, [canContinue, pendingDropped, pendingHeldCopies, skippedCopies]);
 
   const batchSkippedCopyKeys = React.useMemo(() => {
     const keys = new Set<string>(skippedKeys);
-    if (canContinue && pendingUndoAll) {
-      if (pendingUndoAll.stopped) keys.add(skippedUndoAllCopyKey(pendingUndoAll.stopped));
-      for (const copy of pendingUndoAll.skipped) keys.add(skippedUndoAllCopyKey(copy));
+    if (canContinue) {
+      for (const copy of pendingHeldCopies) keys.add(skippedUndoAllCopyKey(copy));
       for (const candidate of pendingDropped) keys.add(skippedUndoAllCopyKey(candidate.entry));
     }
     return keys as ReadonlySet<string>;
-  }, [skippedKeys, canContinue, pendingUndoAll, pendingDropped]);
+  }, [skippedKeys, canContinue, pendingHeldCopies, pendingDropped]);
 
-  const reportBatchBusy = React.useCallback(
-    (clearDropped: boolean) => {
-      if (clearDropped) setBatchDropped([]);
-      const message = batchBusyMessage();
-      setUndoAllMessage(message);
-      toastContext?.toast({
-        title: "Another tab is running a batch",
-        description: message,
-        tone: "default",
-        announce: false,
-      });
-    },
-    [toastContext],
-  );
+  const announceBatchBusy = React.useCallback(() => {
+    const message = batchBusyMessage();
+    setUndoAllMessage(message);
+    toastContext?.toast({
+      title: "Another tab is running a batch",
+      description: message,
+      tone: "default",
+      announce: false,
+    });
+  }, [toastContext]);
+
+  // Two clear paths for a held batch claim: Undo all and Continue clear the
+  // dropped-copy list, while Clear all keeps it on screen.
+  const reportBatchBusy = React.useCallback(() => {
+    setBatchDropped([]);
+    announceBatchBusy();
+  }, [announceBatchBusy]);
 
   const { handleClear, handleClearAll, handleUndoClear } = useKeptUndoClearActions({
     entriesRef,
@@ -292,7 +291,7 @@ export function useKeptUndoRecovery({
     refresh,
     clearRemoteNotice,
     endPendingRun,
-    reportBatchBusy,
+    reportClearAllBusy: announceBatchBusy,
   });
 
   const handleUndoDone = React.useCallback(
@@ -314,12 +313,11 @@ export function useKeptUndoRecovery({
     skippedCopies,
     skippedKeys,
     batchSkippedCopyKeys,
-    pendingUndoAll,
-    tokenFor,
     updateSkipped,
     clearRemoteNotice,
-    endPendingRun,
-    restartPendingRun,
+    skipPendingCopy,
+    skipAllPending,
+    unskipAllPending,
     returnPendingCopy,
   });
 
@@ -462,19 +460,12 @@ export function useKeptUndoRecovery({
         }
 
         if (continueMode && pendingUndoAll) {
-          const stopped = pendingUndoAll.stopped;
-          let skippedForBatch: SkippedUndoAllCopy[] = [...skippedCopies];
-          for (const copy of pendingUndoAll.skipped) {
-            skippedForBatch = addSkippedUndoAllCopy(skippedForBatch, copy);
-          }
-          if (stopped) {
-            skippedForBatch = addSkippedUndoAllCopy(skippedForBatch, stopped);
-            updateSkipped(addSkippedUndoAllCopy(skippedCopies, stopped));
-          }
+          const skipPlan = continueSkipPlan(skippedCopies);
+          if (skipPlan.stoppedCopy) updateSkipped(skipPlan.savedSkips);
           const candidates = readyEntries.map((entry) => ({ entry, token: tokenFor(entry.id) }));
-          const batch = runUndoAllCandidates(candidates, skippedForBatch);
+          const batch = runUndoAllCandidates(candidates, skipPlan.batchSkipped);
           if (!batch) return;
-          applyUndoAllResult(batch.result, batch.candidates, skippedForBatch, dropped);
+          applyUndoAllResult(batch.result, batch.candidates, skipPlan.batchSkipped, dropped);
           return;
         }
 
@@ -483,7 +474,7 @@ export function useKeptUndoRecovery({
         if (!batch) return;
         applyUndoAllResult(batch.result, batch.candidates, skippedCopies, dropped);
       });
-      if (!outcome.ran) reportBatchBusy(true);
+      if (!outcome.ran) reportBatchBusy();
     },
     [
       app,
@@ -498,6 +489,7 @@ export function useKeptUndoRecovery({
       applyUndoAllResult,
       batchOwner,
       clearRemoteNotice,
+      continueSkipPlan,
       endPendingRun,
       reportBatchBusy,
     ],
@@ -520,6 +512,7 @@ export function useKeptUndoRecovery({
     entries,
     nowMs,
     undoAllMessage: undoAllMessage ?? pendingMessage,
+    restoredPendingRun,
     remoteMessage,
     eligibleEntries,
     canContinue,

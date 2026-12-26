@@ -20,6 +20,7 @@ import {
   toStoredPendingUndoAll,
 } from "@/lib/kept-undo-pending";
 import {
+  addSkippedUndoAllCopy,
   readStoredSkippedUndoAllCopies,
   skippedUndoAllCopyKey,
   type SkippedUndoAllCopy,
@@ -38,6 +39,23 @@ export interface PendingUndoAll {
   skipped: SkippedUndoAllCopy[];
 }
 
+function mergeSkippedCopies(
+  stored: readonly SkippedUndoAllCopy[],
+  copies: readonly SkippedUndoAllCopy[],
+): SkippedUndoAllCopy[] {
+  let next = [...stored];
+  for (const copy of copies) next = addSkippedUndoAllCopy(next, copy);
+  return next;
+}
+
+export interface ContinueSkipPlan {
+  /** Saved skips, pending skips, and the stopped copy for this Continue batch. */
+  batchSkipped: SkippedUndoAllCopy[];
+  /** Stored skips after the stopped copy is saved, or the same input. */
+  savedSkips: readonly SkippedUndoAllCopy[];
+  stoppedCopy: SkippedUndoAllCopy | null;
+}
+
 export interface UseKeptUndoPendingRunOptions {
   /** False until the Recovery app is ready to give copy tokens. */
   appReady: boolean;
@@ -52,6 +70,14 @@ export interface UseKeptUndoPendingRunOptions {
 export interface KeptUndoPendingRun {
   pendingUndoAll: PendingUndoAll | null;
   pendingCandidates: UndoAllCandidate[];
+  /** Waiting copies whose exact copy or token no longer matches. */
+  pendingDropped: UndoAllCandidate[];
+  /** Skipped and stopped copies held by the pending run. */
+  pendingHeldCopies: SkippedUndoAllCopy[];
+  /** True while at least one usable copy waits for Continue. */
+  canContinue: boolean;
+  /** True when this run was rebuilt from the saved run after a reload. */
+  restoredPendingRun: boolean;
   /** Plain result words owned by the pending run, or null. */
   pendingMessage: string | null;
   clearPendingMessage: () => void;
@@ -65,8 +91,21 @@ export interface KeptUndoPendingRun {
   ) => void;
   /** Removes one restored copy from the waiting run. */
   removePendingCopy: (id?: KeptUndoRecoveryId) => void;
-  /** Puts every active copy back into the waiting run with fresh tokens. */
-  restartPendingRun: (entries: readonly KeptUndoRecoveryEntry[]) => void;
+  /**
+   * Skip rule for one row: if no usable copy remains, saves every copy the
+   * pending run holds into the skip list and ends the run.
+   */
+  skipPendingCopy: (
+    nextStored: readonly SkippedUndoAllCopy[],
+  ) => readonly SkippedUndoAllCopy[];
+  /** Skip all: holds every pending copy and ends the run. */
+  skipAllPending: (
+    nextStored: readonly SkippedUndoAllCopy[],
+  ) => readonly SkippedUndoAllCopy[];
+  /** Unskip all restarts an open pending run with fresh tokens. */
+  unskipAllPending: (entries: readonly KeptUndoRecoveryEntry[]) => boolean;
+  /** Skip list and saved stopped copy for a Continue batch. */
+  continueSkipPlan: (storedSkips: readonly SkippedUndoAllCopy[]) => ContinueSkipPlan;
   /** Brings one unskipped copy back into the waiting run in list order. */
   returnPendingCopy: (
     entry: KeptUndoRecoveryEntry,
@@ -91,10 +130,14 @@ export function useKeptUndoPendingRun({
 }: UseKeptUndoPendingRunOptions): KeptUndoPendingRun {
   const [pendingUndoAll, setPendingUndoAll] = React.useState<PendingUndoAll | null>(null);
   const [pendingMessage, setPendingMessage] = React.useState<string | null>(null);
+  const [restoredPendingRun, setRestoredPendingRun] = React.useState(false);
   const pendingReadyRef = React.useRef(false);
 
   const clearPendingMessage = React.useCallback(() => setPendingMessage(null), []);
-  const endPendingRun = React.useCallback(() => setPendingUndoAll(null), []);
+  const endPendingRun = React.useCallback(() => {
+    setPendingUndoAll(null);
+    setRestoredPendingRun(false);
+  }, []);
 
   const stopPendingAt = React.useCallback(
     (
@@ -103,23 +146,75 @@ export function useKeptUndoPendingRun({
       skipped: SkippedUndoAllCopy[],
     ) => {
       setPendingUndoAll({ stopped, remaining, skipped });
+      setRestoredPendingRun(false);
     },
     [],
   );
 
-  const removePendingCopy = React.useCallback((id?: KeptUndoRecoveryId) => {
-    // One row undo removes only that copy from a pending Continue run; other
-    // remaining copies stay ready for Continue.
-    setPendingUndoAll((current) => {
-      if (!current || !id) return current;
-      const remaining = current.remaining.filter((candidate) => candidate.entry.id !== id);
-      const stopped = current.stopped && current.stopped.id === id ? null : current.stopped;
-      return remaining.length > 0 ? { stopped, remaining, skipped: current.skipped } : null;
-    });
-  }, []);
+  const removePendingCopy = React.useCallback(
+    (id?: KeptUndoRecoveryId) => {
+      // One row undo removes only that copy from a pending Continue run; other
+      // remaining copies stay ready for Continue.
+      if (!pendingUndoAll || !id) return;
+      const remaining = pendingUndoAll.remaining.filter((candidate) => candidate.entry.id !== id);
+      const stopped =
+        pendingUndoAll.stopped && pendingUndoAll.stopped.id === id
+          ? null
+          : pendingUndoAll.stopped;
+      if (remaining.length === 0) {
+        setPendingUndoAll(null);
+        setRestoredPendingRun(false);
+        return;
+      }
+      setPendingUndoAll({ stopped, remaining, skipped: pendingUndoAll.skipped });
+    },
+    [pendingUndoAll],
+  );
 
-  const restartPendingRun = React.useCallback(
-    (activeEntries: readonly KeptUndoRecoveryEntry[]) => {
+  const pendingHeldCopies = React.useMemo(() => {
+    if (!pendingUndoAll) return [];
+    return mergeSkippedCopies(
+      [],
+      pendingUndoAll.stopped
+        ? [...pendingUndoAll.skipped, pendingUndoAll.stopped]
+        : pendingUndoAll.skipped,
+    );
+  }, [pendingUndoAll]);
+
+  const skipPendingCopy = React.useCallback(
+    (nextStored: readonly SkippedUndoAllCopy[]): readonly SkippedUndoAllCopy[] => {
+      if (!pendingUndoAll) return nextStored;
+      const candidatesLeft = filterPendingCandidates(pendingUndoAll.remaining, {
+        entries,
+        skippedKeys: new Set(nextStored.map(skippedUndoAllCopyKey)),
+        pendingSkipped: pendingUndoAll.skipped,
+        tokenFor,
+      });
+      if (candidatesLeft.length > 0) return nextStored;
+      // Skipping the last usable copy ends the pending Continue run and saves
+      // every copy it was holding back, so no copy reappears later.
+      const allSkipped = mergeSkippedCopies(nextStored, pendingHeldCopies);
+      setPendingUndoAll(null);
+      setRestoredPendingRun(false);
+      return allSkipped;
+    },
+    [entries, pendingHeldCopies, pendingUndoAll, tokenFor],
+  );
+
+  const skipAllPending = React.useCallback(
+    (nextStored: readonly SkippedUndoAllCopy[]): readonly SkippedUndoAllCopy[] => {
+      if (!pendingUndoAll) return nextStored;
+      const allSkipped = mergeSkippedCopies(nextStored, pendingHeldCopies);
+      setPendingUndoAll(null);
+      setRestoredPendingRun(false);
+      return allSkipped;
+    },
+    [pendingHeldCopies, pendingUndoAll],
+  );
+
+  const unskipAllPending = React.useCallback(
+    (activeEntries: readonly KeptUndoRecoveryEntry[]): boolean => {
+      if (!pendingUndoAll) return false;
       // Every active copy goes back into the pending Continue run, including a
       // stopped copy, with a fresh token for this page load.
       const remaining: UndoAllCandidate[] = activeEntries.map((entry) => ({
@@ -127,8 +222,30 @@ export function useKeptUndoPendingRun({
         token: tokenFor(entry.id),
       }));
       setPendingUndoAll({ stopped: null, remaining, skipped: [] });
+      return true;
     },
-    [tokenFor],
+    [pendingUndoAll, tokenFor],
+  );
+
+  const continueSkipPlan = React.useCallback(
+    (storedSkips: readonly SkippedUndoAllCopy[]): ContinueSkipPlan => {
+      if (!pendingUndoAll) {
+        return { batchSkipped: [...storedSkips], savedSkips: storedSkips, stoppedCopy: null };
+      }
+      const stoppedCopy = pendingUndoAll.stopped;
+      const batchSkipped = mergeSkippedCopies(
+        storedSkips,
+        stoppedCopy ? [...pendingUndoAll.skipped, stoppedCopy] : pendingUndoAll.skipped,
+      );
+      return {
+        batchSkipped,
+        savedSkips: stoppedCopy
+          ? addSkippedUndoAllCopy(storedSkips, stoppedCopy)
+          : storedSkips,
+        stoppedCopy,
+      };
+    },
+    [pendingUndoAll],
   );
 
   const returnPendingCopy = React.useCallback(
@@ -199,6 +316,7 @@ export function useKeptUndoPendingRun({
     if (stopped) skippedLabels.push(stopped.label);
     setPendingUndoAll({ stopped, remaining, skipped });
     setPendingMessage(pendingContinueRestoredMessage(waiting, skippedLabels));
+    setRestoredPendingRun(true);
   }, [appReady, entriesRef, tokenFor]);
 
   const pendingCandidates = React.useMemo(() => {
@@ -210,6 +328,15 @@ export function useKeptUndoPendingRun({
       tokenFor,
     });
   }, [pendingUndoAll, entries, skippedKeys, tokenFor]);
+
+  const pendingDropped = React.useMemo(() => {
+    if (!pendingUndoAll) return [];
+    return pendingUndoAll.remaining.filter(
+      (candidate) => !pendingCandidates.includes(candidate),
+    );
+  }, [pendingUndoAll, pendingCandidates]);
+
+  const canContinue = pendingUndoAll !== null && pendingCandidates.length > 0;
 
   // A fresh page can rebuild the pending run before the app loads copy tokens.
   // Fill a missing token only while the exact saved copy is still active. End
@@ -236,6 +363,7 @@ export function useKeptUndoPendingRun({
     if (pendingCandidates.length === 0) {
       setPendingUndoAll(null);
       setPendingMessage(null);
+      setRestoredPendingRun(false);
       onRunDropped?.();
     }
   }, [pendingUndoAll, entries, tokenFor, pendingCandidates, onRunDropped]);
@@ -243,12 +371,19 @@ export function useKeptUndoPendingRun({
   return {
     pendingUndoAll,
     pendingCandidates,
+    pendingDropped,
+    pendingHeldCopies,
+    canContinue,
+    restoredPendingRun,
     pendingMessage,
     clearPendingMessage,
     endPendingRun,
     stopPendingAt,
     removePendingCopy,
-    restartPendingRun,
+    skipPendingCopy,
+    skipAllPending,
+    unskipAllPending,
+    continueSkipPlan,
     returnPendingCopy,
   };
 }
