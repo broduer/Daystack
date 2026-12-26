@@ -94,6 +94,29 @@ export function acquireUndoAllClaim(
   return { acquired: true };
 }
 
+export type UndoAllClaimRun<T> =
+  | { ran: true; value: T }
+  | { ran: false; expiresAt: number };
+
+/**
+ * One claim flow for every batch action: take the short-lived claim, run the
+ * synchronous work only when this tab owns it, and always release it after.
+ */
+export function runWithUndoAllClaim<T>(
+  storage: ClaimStorage | null,
+  owner: string,
+  nowMs: number,
+  run: () => T,
+): UndoAllClaimRun<T> {
+  const claim = acquireUndoAllClaim(storage, owner, nowMs);
+  if (!claim.acquired) return { ran: false, expiresAt: claim.expiresAt };
+  try {
+    return { ran: true, value: run() };
+  } finally {
+    releaseUndoAllClaim(storage, owner);
+  }
+}
+
 /** Removes the claim only when this owner still holds it. */
 export function releaseUndoAllClaim(storage: ClaimStorage | null, owner: string): void {
   if (!storage) return;

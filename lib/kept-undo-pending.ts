@@ -1,4 +1,7 @@
-import type { KeptUndoRecoveryEntry } from "./kept-undo-catalog";
+import {
+  loadKeptUndoRecoveryEntries,
+  type KeptUndoRecoveryEntry,
+} from "./kept-undo-catalog";
 import type { KeptUndoStorage } from "./kept-undo";
 import {
   formatCopyLabels,
@@ -145,4 +148,24 @@ export function pendingContinueNoticeMessage(
   const waiting =
     stored.remaining.length === 1 ? `1 copy: ${names}` : `${stored.remaining.length} copies: ${names}`;
   return `Continue is ready for ${waiting}. Open Recovery to finish.`;
+}
+
+/**
+ * Notice text for this tab's saved run, but only while its copies are still
+ * active. Null when there is no run or another tab cleared or replaced them.
+ */
+export function readStoredPendingContinueNotice(
+  session: PendingCopyStorage | null,
+  undo: Pick<KeptUndoStorage, "getItem" | "removeItem"> | null,
+  now: Date = new Date(),
+): string | null {
+  const stored = readStoredPendingUndoAll(session);
+  if (!stored) return null;
+  try {
+    const active = loadKeptUndoRecoveryEntries(undo, now);
+    return pendingContinueNoticeMessage(matchStoredPendingUndoAll(stored, active));
+  } catch {
+    // If the list cannot be read, still show the saved run on this tab.
+    return pendingContinueNoticeMessage(stored);
+  }
 }

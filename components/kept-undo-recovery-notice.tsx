@@ -7,15 +7,18 @@ import {
   getBrowserUndoStorage,
   isLocalStorageNotification,
 } from "@/lib/browser-storage";
-import {
-  describeRemoteKeptUndoChange,
-  REMOTE_CHANGE_SETTLE_MS,
-} from "@/lib/kept-undo-batch";
+import { REMOTE_CHANGE_SETTLE_MS } from "@/lib/kept-undo-batch";
 import {
   loadKeptUndoRecoveryEntries,
   type KeptUndoRecoveryEntry,
 } from "@/lib/kept-undo-catalog";
 import { KEPT_UNDO_KEYS } from "@/lib/kept-undo-keys";
+import {
+  noteRemoteBurstEvent,
+  remoteBurstOutcome,
+  startRemoteBurst,
+  type RemoteBurstState,
+} from "@/lib/kept-undo-remote";
 
 function currentEntries(): KeptUndoRecoveryEntry[] {
   try {
@@ -35,7 +38,7 @@ export function KeptUndoRecoveryNotice() {
   const [notice, setNotice] = React.useState<{ id: number; message: string } | null>(null);
   const entriesRef = React.useRef<KeptUndoRecoveryEntry[] | null>(null);
   const pendingRef = React.useRef<{
-    previous: KeptUndoRecoveryEntry[];
+    state: RemoteBurstState<KeptUndoRecoveryEntry>;
     timer: number;
   } | null>(null);
 
@@ -50,18 +53,22 @@ export function KeptUndoRecoveryNotice() {
       }
       if (pendingRef.current === null) {
         const pending = {
-          previous: entriesRef.current ?? [],
-          timer: window.setTimeout(() => {
-            pendingRef.current = null;
-            const next = currentEntries();
-            entriesRef.current = next;
-            const message = describeRemoteKeptUndoChange(pending.previous, next);
-            if (message) {
-              setNotice((current) => ({ id: (current?.id ?? 0) + 1, message }));
-            }
-          }, REMOTE_CHANGE_SETTLE_MS),
+          state: startRemoteBurst(entriesRef.current ?? [], event.newValue !== null),
+          timer: 0,
         };
+        pending.timer = window.setTimeout(() => {
+          if (pendingRef.current !== pending) return;
+          pendingRef.current = null;
+          const next = currentEntries();
+          entriesRef.current = next;
+          const { message } = remoteBurstOutcome(pending.state, next);
+          if (message) {
+            setNotice((current) => ({ id: (current?.id ?? 0) + 1, message }));
+          }
+        }, REMOTE_CHANGE_SETTLE_MS);
         pendingRef.current = pending;
+      } else if (event.newValue !== null) {
+        pendingRef.current.state = noteRemoteBurstEvent(pendingRef.current.state, true);
       }
     };
     window.addEventListener("storage", onStorage);

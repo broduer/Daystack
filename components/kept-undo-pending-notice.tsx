@@ -7,27 +7,11 @@ import {
   getBrowserSessionStorage,
   getBrowserUndoStorage,
 } from "@/lib/browser-storage";
-import { loadKeptUndoRecoveryEntries } from "@/lib/kept-undo-catalog";
 import { KEPT_UNDO_KEYS } from "@/lib/kept-undo-keys";
 import {
   PENDING_UNDO_ALL_CHANGED_EVENT,
-  matchStoredPendingUndoAll,
-  pendingContinueNoticeMessage,
-  readStoredPendingUndoAll,
+  readStoredPendingContinueNotice,
 } from "@/lib/kept-undo-pending";
-
-/** Message for the saved run, but only while its copies are still active. */
-function readPendingNotice(): string | null {
-  const stored = readStoredPendingUndoAll(getBrowserSessionStorage());
-  if (!stored) return null;
-  try {
-    const active = loadKeptUndoRecoveryEntries(getBrowserUndoStorage(), new Date());
-    return pendingContinueNoticeMessage(matchStoredPendingUndoAll(stored, active));
-  } catch {
-    // If the list cannot be read, still show the saved run on this tab.
-    return pendingContinueNoticeMessage(stored);
-  }
-}
 
 /**
  * Shows a short notice outside Settings when this tab has a pending Continue
@@ -40,7 +24,10 @@ export function KeptUndoPendingNotice() {
   const [dismissed, setDismissed] = React.useState<string | null>(null);
 
   React.useEffect(() => {
-    const read = () => setMessage(readPendingNotice());
+    const read = () =>
+      setMessage(
+        readStoredPendingContinueNotice(getBrowserSessionStorage(), getBrowserUndoStorage()),
+      );
     read();
     const onStorage = (event: StorageEvent) => {
       const key = event.key;

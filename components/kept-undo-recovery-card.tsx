@@ -12,6 +12,7 @@ import {
   useKeptUndoRecovery,
   type KeptUndoBatchCheck,
 } from "@/components/use-kept-undo-recovery";
+import { useKeptUndoRecoveryFocus } from "@/components/use-kept-undo-recovery-focus";
 import { skippedUndoAllCopyKey } from "@/lib/kept-undo-skipped";
 import { clearAllDialogDescription } from "@/lib/kept-undo-clear-all";
 import { keptUndoOutcomeToast } from "@/lib/kept-undo";
@@ -377,70 +378,20 @@ export function KeptUndoRecoveryCard() {
   const [clearAllOpen, setClearAllOpen] = React.useState(false);
   const [batchLive, setBatchLive] = React.useState("");
   const [skipLive, setSkipLive] = React.useState("");
-  const sectionRef = React.useRef<HTMLElement>(null);
-  const recoveryHeadingRef = React.useRef<HTMLHeadingElement>(null);
-  const clearAllButtonRef = React.useRef<HTMLButtonElement>(null);
-  const messageRef = React.useRef<HTMLParagraphElement>(null);
-  const pendingRowFocusRef = React.useRef<{
-    removedId: KeptUndoRecoveryId;
-    nextId: KeptUndoRecoveryId | "section";
-  } | null>(null);
-  const returnFocusToClearAllRef = React.useRef(false);
-  const focusMessageAfterClearAllRef = React.useRef(false);
+  const {
+    sectionRef,
+    headingRef: recoveryHeadingRef,
+    clearAllButtonRef,
+    messageRef,
+    scheduleRowFocus,
+    markClearAllCancelled,
+    markClearAllConfirmed,
+  } = useKeptUndoRecoveryFocus({ entries, clearAllOpen });
 
   const closeClearAll = React.useCallback(() => {
-    returnFocusToClearAllRef.current = true;
+    markClearAllCancelled();
     setClearAllOpen(false);
-  }, []);
-
-  // After a row is undone or cleared, move focus to the next row button, or to
-  // the Recovery heading when no row is left, so keyboard users keep their
-  // place. If Undo refuses and the row stays, focus stays on that row.
-  React.useEffect(() => {
-    const pending = pendingRowFocusRef.current;
-    if (pending === null) return;
-    if (entries.some((entry) => entry.id === pending.removedId)) {
-      pendingRowFocusRef.current = null;
-      return;
-    }
-    pendingRowFocusRef.current = null;
-    if (pending.nextId === "section") {
-      recoveryHeadingRef.current?.focus();
-      return;
-    }
-    const row = sectionRef.current?.querySelector(
-      `[data-kept-undo-history-row="${pending.nextId}"]`,
-    );
-    const button = row?.querySelector<HTMLElement>("button");
-    (button ?? recoveryHeadingRef.current)?.focus();
-  }, [entries]);
-
-  // Return focus to the Clear all button after cancel, or to the result
-  // message after a confirmed Clear all.
-  React.useEffect(() => {
-    if (clearAllOpen) return;
-    if (returnFocusToClearAllRef.current) {
-      returnFocusToClearAllRef.current = false;
-      (clearAllButtonRef.current ?? recoveryHeadingRef.current)?.focus();
-    }
-    if (focusMessageAfterClearAllRef.current) {
-      focusMessageAfterClearAllRef.current = false;
-      (messageRef.current ?? recoveryHeadingRef.current)?.focus();
-    }
-  }, [clearAllOpen]);
-
-  const scheduleRowFocus = React.useCallback(
-    (id: KeptUndoRecoveryId) => {
-      const index = entries.findIndex((entry) => entry.id === id);
-      if (index < 0) return;
-      const next = entries[index + 1] ?? entries[index - 1];
-      pendingRowFocusRef.current = {
-        removedId: id,
-        nextId: next ? next.id : "section",
-      };
-    },
-    [entries],
-  );
+  }, [markClearAllCancelled]);
   const skippedSignature = batchSkippedLabels.join("\u0000");
   const previousSkippedRef = React.useRef<string | null>(null);
   const skipBaselineReadyRef = React.useRef(false);
@@ -817,7 +768,7 @@ export function KeptUndoRecoveryCard() {
         confirmLabel="Clear all copies"
         onConfirm={() => {
           setClearAllOpen(false);
-          focusMessageAfterClearAllRef.current = true;
+          markClearAllConfirmed();
           handleClearAll();
         }}
       />
