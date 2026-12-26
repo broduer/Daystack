@@ -339,6 +339,31 @@ describe("Recovery keyboard focus", () => {
       container.querySelector("[data-kept-undo-all-message]"),
     );
   });
+
+  it("closes Clear all and moves focus to the heading when another tab clears every copy", async () => {
+    const now = new Date();
+    seedStorage(combinedStorage(now));
+    const container = await mountCard();
+    const clearAll = byData<HTMLButtonElement>("data-kept-undo-clear-all", container)!;
+    clearAll.focus();
+    await React.act(async () => {
+      clearAll.click();
+    });
+    expect(document.querySelector("dialog[open]")).not.toBeNull();
+
+    // Another tab clears every copy while the dialog is open.
+    window.localStorage.removeItem(KEPT_UNDO_KEYS.reviewLog);
+    window.localStorage.removeItem(KEPT_UNDO_KEYS.deletedItem);
+    await React.act(async () => {
+      window.dispatchEvent(new StorageEvent("storage", { key: null, newValue: null }));
+      await new Promise((resolve) => window.setTimeout(resolve, 90));
+    });
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(container.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(0);
+    expect(document.activeElement).toBe(
+      container.querySelector("#settings-recovery-title"),
+    );
+  });
 });
 
 describe("pending Continue notice outside Settings", () => {
