@@ -83,11 +83,7 @@ export function KeptUndoRecoveryNotice() {
   return (
     <KeptUndoNoticeBanner
       message={notice?.message ?? null}
-      tone="warn"
-      liveDataAttribute="data-kept-undo-recovery-notice-live"
-      bannerDataAttribute="data-kept-undo-recovery-notice"
-      linkDataAttribute="data-kept-undo-recovery-notice-link"
-      dismissLabel="Dismiss Recovery notice"
+      kind="recovery"
       onDismiss={() => setNotice(null)}
     />
   );

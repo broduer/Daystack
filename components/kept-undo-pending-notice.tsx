@@ -47,11 +47,7 @@ export function KeptUndoPendingNotice() {
   return (
     <KeptUndoNoticeBanner
       message={visible}
-      tone="accent"
-      liveDataAttribute="data-kept-undo-pending-live"
-      bannerDataAttribute="data-kept-undo-pending-notice"
-      linkDataAttribute="data-kept-undo-pending-notice-link"
-      dismissLabel="Dismiss Continue notice"
+      kind="pending"
       onDismiss={() => setDismissed(visible)}
     />
   );
