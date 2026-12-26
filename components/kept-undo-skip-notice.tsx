@@ -13,6 +13,7 @@ import { useKeptUndoSkipSync } from "@/components/use-kept-undo-skip-sync";
 export function KeptUndoSkipNotice({ announce = true }: { announce?: boolean } = {}) {
   const [notice, setNotice] = React.useState<{ id: number; message: string } | null>(null);
   useKeptUndoSkipSync({
+    watchCopyChanges: true,
     onRemoteChange: (message) => {
       setNotice((current) => ({ id: (current?.id ?? 0) + 1, message }));
     },

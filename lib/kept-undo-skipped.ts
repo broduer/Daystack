@@ -26,6 +26,39 @@ function isSavedAt(value: unknown): value is string {
   return typeof value === "string" && !Number.isNaN(new Date(value).getTime());
 }
 
+/** Copies only the exact identity fields from a copy or Recovery entry. */
+export function skippedUndoAllCopyFrom(copy: SkippedUndoAllCopy): SkippedUndoAllCopy {
+  return {
+    id: copy.id,
+    savedAt: copy.savedAt,
+    fingerprint: copy.fingerprint,
+    label: copy.label,
+  };
+}
+
+/** Checks one stored copy reference and returns a clean exact-identity copy. */
+export function toSkippedUndoAllCopy(value: unknown): SkippedUndoAllCopy | null {
+  if (!value || typeof value !== "object") return null;
+  const candidate = value as Record<string, unknown>;
+  if (
+    typeof candidate.id !== "string" ||
+    !(candidate.id in KEPT_UNDO_KEYS) ||
+    !isSavedAt(candidate.savedAt) ||
+    typeof candidate.fingerprint !== "string" ||
+    candidate.fingerprint.length === 0 ||
+    typeof candidate.label !== "string" ||
+    candidate.label.length === 0
+  ) {
+    return null;
+  }
+  return skippedUndoAllCopyFrom({
+    id: candidate.id as SkippedUndoAllCopy["id"],
+    savedAt: candidate.savedAt,
+    fingerprint: candidate.fingerprint,
+    label: candidate.label,
+  });
+}
+
 function parseSkippedCopies(raw: string | null): SkippedUndoAllCopy[] | null {
   if (raw === null) return [];
   try {
@@ -34,25 +67,8 @@ function parseSkippedCopies(raw: string | null): SkippedUndoAllCopy[] | null {
     const copies: SkippedUndoAllCopy[] = [];
     const seen = new Set<string>();
     for (const entry of file.skipped.slice(0, 64)) {
-      if (!entry || typeof entry !== "object") return null;
-      const candidate = entry as Record<string, unknown>;
-      if (
-        typeof candidate.id !== "string" ||
-        !(candidate.id in KEPT_UNDO_KEYS) ||
-        !isSavedAt(candidate.savedAt) ||
-        typeof candidate.fingerprint !== "string" ||
-        candidate.fingerprint.length === 0 ||
-        typeof candidate.label !== "string" ||
-        candidate.label.length === 0
-      ) {
-        return null;
-      }
-      const copy: SkippedUndoAllCopy = {
-        id: candidate.id as SkippedUndoAllCopy["id"],
-        savedAt: candidate.savedAt,
-        fingerprint: candidate.fingerprint,
-        label: candidate.label,
-      };
+      const copy = toSkippedUndoAllCopy(entry);
+      if (!copy) return null;
       const key = skippedUndoAllCopyKey(copy);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -127,7 +143,8 @@ export function reconcileSkippedUndoAllCopies(
   return result;
 }
 
-function formatSkippedNames(labels: readonly string[]): string {
+/** Joins copy labels with plain words, such as “Milk, Bread and Card 1”. */
+export function formatCopyLabels(labels: readonly string[]): string {
   const unique = labels.filter((label, index) => labels.indexOf(label) === index);
   if (unique.length === 0) return "";
   if (unique.length === 1) return unique[0]!;
@@ -144,10 +161,10 @@ export function describeSkippedUndoAllChange(
 ): string | null {
   const previousKeys = new Set(previous.map(skippedUndoAllCopyKey));
   const nextKeys = new Set(next.map(skippedUndoAllCopyKey));
-  const added = formatSkippedNames(
+  const added = formatCopyLabels(
     next.filter((copy) => !previousKeys.has(skippedUndoAllCopyKey(copy))).map((copy) => copy.label),
   );
-  const cleared = formatSkippedNames(
+  const cleared = formatCopyLabels(
     previous
       .filter((copy) => !nextKeys.has(skippedUndoAllCopyKey(copy)))
       .map((copy) => copy.label),
@@ -169,6 +186,26 @@ export function addSkippedUndoAllCopy(
   const key = skippedUndoAllCopyKey(copy);
   const rest = skipped.filter((entry) => skippedUndoAllCopyKey(entry) !== key);
   return [...rest, copy];
+}
+
+/** Removes only the skip for the exact same copy identity. */
+export function removeSkippedUndoAllCopy(
+  skipped: readonly SkippedUndoAllCopy[],
+  copy: Pick<SkippedUndoAllCopy, "id" | "savedAt" | "fingerprint">,
+): SkippedUndoAllCopy[] {
+  const key = skippedUndoAllCopyKey(copy);
+  return skipped.filter((entry) => skippedUndoAllCopyKey(entry) !== key);
+}
+
+/** Adds or removes one skip by exact copy identity, leaving other copies alone. */
+export function toggleSkippedUndoAllCopy(
+  skipped: readonly SkippedUndoAllCopy[],
+  copy: SkippedUndoAllCopy,
+): SkippedUndoAllCopy[] {
+  const key = skippedUndoAllCopyKey(copy);
+  return skipped.some((entry) => skippedUndoAllCopyKey(entry) === key)
+    ? removeSkippedUndoAllCopy(skipped, copy)
+    : addSkippedUndoAllCopy(skipped, copy);
 }
 
 export function sameSkippedUndoAllCopies(

@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { getBrowserUndoStorage } from "@/lib/browser-storage";
+import { KEPT_UNDO_KEYS } from "@/lib/kept-undo-keys";
 import {
   SKIPPED_UNDO_ALL_STORAGE_KEY,
   describeSkippedUndoAllChange,
@@ -19,6 +20,12 @@ export interface KeptUndoSkipSyncOptions {
   isDeferred?: () => boolean;
   /** Plain words for a remote skip change, or null when nothing changed. */
   onRemoteChange?: (message: string) => void;
+  /**
+   * Rechecks saved skips after another tab changes a kept copy. A skip can be
+   * removed locally when the copy changes first, so no skip event reaches this
+   * tab; the notice still has to report the cleared skip.
+   */
+  watchCopyChanges?: boolean;
 }
 
 /**
@@ -30,7 +37,7 @@ export interface KeptUndoSkipSyncOptions {
  * deferred during a batch run until the caller calls flushRemote.
  */
 export function useKeptUndoSkipSync(options: KeptUndoSkipSyncOptions = {}) {
-  const { isDeferred, onRemoteChange } = options;
+  const { isDeferred, onRemoteChange, watchCopyChanges } = options;
   const [skippedCopies, setSkippedCopies] = React.useState<SkippedUndoAllCopy[]>([]);
   const skippedRef = React.useRef<SkippedUndoAllCopy[]>([]);
   const entriesRef = React.useRef<readonly SkippedActiveEntry[] | undefined>(undefined);
@@ -38,7 +45,10 @@ export function useKeptUndoSkipSync(options: KeptUndoSkipSyncOptions = {}) {
   isDeferredRef.current = isDeferred;
   const onRemoteChangeRef = React.useRef(onRemoteChange);
   onRemoteChangeRef.current = onRemoteChange;
+  const watchCopyChangesRef = React.useRef(watchCopyChanges);
+  watchCopyChangesRef.current = watchCopyChanges;
   const pendingRemoteRef = React.useRef(false);
+  const copyCheckRef = React.useRef<number | null>(null);
 
   const applyStored = React.useCallback((announce: boolean) => {
     const storage = getBrowserUndoStorage();
@@ -67,7 +77,24 @@ export function useKeptUndoSkipSync(options: KeptUndoSkipSyncOptions = {}) {
     skippedRef.current = loaded;
     setSkippedCopies(loaded);
     const onStorage = (event: StorageEvent) => {
-      if (event.key !== null && event.key !== SKIPPED_UNDO_ALL_STORAGE_KEY) return;
+      if (event.key !== null && event.key !== SKIPPED_UNDO_ALL_STORAGE_KEY) {
+        if (
+          watchCopyChangesRef.current &&
+          event.isTrusted &&
+          Object.values(KEPT_UNDO_KEYS).includes(event.key as never) &&
+          copyCheckRef.current === null
+        ) {
+          copyCheckRef.current = window.setTimeout(() => {
+            copyCheckRef.current = null;
+            if (isDeferredRef.current?.()) {
+              pendingRemoteRef.current = true;
+              return;
+            }
+            applyStored(true);
+          }, 0);
+        }
+        return;
+      }
       if (isDeferredRef.current?.()) {
         pendingRemoteRef.current = true;
         return;
@@ -75,7 +102,13 @@ export function useKeptUndoSkipSync(options: KeptUndoSkipSyncOptions = {}) {
       applyStored(true);
     };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      if (copyCheckRef.current !== null) {
+        window.clearTimeout(copyCheckRef.current);
+        copyCheckRef.current = null;
+      }
+    };
   }, [applyStored]);
 
   /**

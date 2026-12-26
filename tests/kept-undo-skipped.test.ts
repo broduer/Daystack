@@ -4,7 +4,9 @@ import {
   persistStoredSkippedUndoAllCopies,
   readStoredSkippedUndoAllCopies,
   reconcileSkippedUndoAllCopies,
+  removeSkippedUndoAllCopy,
   SKIPPED_UNDO_ALL_STORAGE_KEY,
+  toggleSkippedUndoAllCopy,
   type SkippedUndoAllCopy,
 } from "../lib/kept-undo-skipped";
 
@@ -90,5 +92,23 @@ describe("skipped Undo-all copy storage", () => {
   it("adds a skipped copy once even when Continue skips it again", () => {
     expect(addSkippedUndoAllCopy([FIRST], FIRST)).toEqual([FIRST]);
     expect(addSkippedUndoAllCopy([FIRST], SECOND)).toEqual([FIRST, SECOND]);
+  });
+
+  it("toggles a skip only for the exact copy identity", () => {
+    expect(toggleSkippedUndoAllCopy([], FIRST)).toEqual([FIRST]);
+    expect(toggleSkippedUndoAllCopy([FIRST, SECOND], FIRST)).toEqual([SECOND]);
+
+    const sameSlotNewTime = { ...FIRST, savedAt: "2026-12-25T11:00:00.000Z" };
+    expect(toggleSkippedUndoAllCopy([FIRST], sameSlotNewTime)).toEqual([
+      FIRST,
+      sameSlotNewTime,
+    ]);
+
+    const sameSlotNewContent = { ...SECOND, fingerprint: "18:changed" };
+    expect(removeSkippedUndoAllCopy([FIRST, SECOND], sameSlotNewContent)).toEqual([
+      FIRST,
+      SECOND,
+    ]);
+    expect(removeSkippedUndoAllCopy([FIRST, SECOND], SECOND)).toEqual([FIRST]);
   });
 });
