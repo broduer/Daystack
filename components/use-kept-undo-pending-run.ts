@@ -17,10 +17,10 @@ import {
   matchStoredPendingUndoAll,
   persistStoredPendingUndoAll,
   readStoredPendingUndoAll,
+  toStoredPendingUndoAll,
 } from "@/lib/kept-undo-pending";
 import {
   readStoredSkippedUndoAllCopies,
-  skippedUndoAllCopyFrom,
   skippedUndoAllCopyKey,
   type SkippedUndoAllCopy,
 } from "@/lib/kept-undo-skipped";
@@ -45,20 +45,41 @@ export interface UseKeptUndoPendingRunOptions {
   entriesRef: { current: KeptUndoRecoveryEntry[] };
   skippedKeys: ReadonlySet<string>;
   tokenFor: (id: KeptUndoRecoveryId) => string | null;
-  setUndoAllMessage: React.Dispatch<React.SetStateAction<string | null>>;
+  /** Called when the last usable copy disappears, so other result text can clear. */
+  onRunDropped?: () => void;
 }
 
 export interface KeptUndoPendingRun {
   pendingUndoAll: PendingUndoAll | null;
-  setPendingUndoAll: React.Dispatch<React.SetStateAction<PendingUndoAll | null>>;
   pendingCandidates: UndoAllCandidate[];
+  /** Plain result words owned by the pending run, or null. */
+  pendingMessage: string | null;
+  clearPendingMessage: () => void;
+  /** Ends the run without saving any copies. */
+  endPendingRun: () => void;
+  /** Saves a stopped copy and the copies that still wait for Continue. */
+  stopPendingAt: (
+    stopped: SkippedUndoAllCopy,
+    remaining: UndoAllCandidate[],
+    skipped: SkippedUndoAllCopy[],
+  ) => void;
+  /** Removes one restored copy from the waiting run. */
+  removePendingCopy: (id?: KeptUndoRecoveryId) => void;
+  /** Puts every active copy back into the waiting run with fresh tokens. */
+  restartPendingRun: (entries: readonly KeptUndoRecoveryEntry[]) => void;
+  /** Brings one unskipped copy back into the waiting run in list order. */
+  returnPendingCopy: (
+    entry: KeptUndoRecoveryEntry,
+    key: string,
+    entries: readonly KeptUndoRecoveryEntry[],
+  ) => void;
 }
 
 /**
  * One focused owner for the pending Continue run in this tab. It loads a saved
  * run once by exact copy identity, saves every change to session storage so a
- * reload can rebuild it, fills fresh copy tokens when the app is ready, and
- * ends the run when no usable copy remains.
+ * reload can rebuild it, fills fresh copy tokens when the app is ready, owns
+ * the run's plain messages, and ends the run when no usable copy remains.
  */
 export function useKeptUndoPendingRun({
   appReady,
@@ -66,26 +87,77 @@ export function useKeptUndoPendingRun({
   entriesRef,
   skippedKeys,
   tokenFor,
-  setUndoAllMessage,
+  onRunDropped,
 }: UseKeptUndoPendingRunOptions): KeptUndoPendingRun {
   const [pendingUndoAll, setPendingUndoAll] = React.useState<PendingUndoAll | null>(null);
+  const [pendingMessage, setPendingMessage] = React.useState<string | null>(null);
   const pendingReadyRef = React.useRef(false);
+
+  const clearPendingMessage = React.useCallback(() => setPendingMessage(null), []);
+  const endPendingRun = React.useCallback(() => setPendingUndoAll(null), []);
+
+  const stopPendingAt = React.useCallback(
+    (
+      stopped: SkippedUndoAllCopy,
+      remaining: UndoAllCandidate[],
+      skipped: SkippedUndoAllCopy[],
+    ) => {
+      setPendingUndoAll({ stopped, remaining, skipped });
+    },
+    [],
+  );
+
+  const removePendingCopy = React.useCallback((id?: KeptUndoRecoveryId) => {
+    // One row undo removes only that copy from a pending Continue run; other
+    // remaining copies stay ready for Continue.
+    setPendingUndoAll((current) => {
+      if (!current || !id) return current;
+      const remaining = current.remaining.filter((candidate) => candidate.entry.id !== id);
+      const stopped = current.stopped && current.stopped.id === id ? null : current.stopped;
+      return remaining.length > 0 ? { stopped, remaining, skipped: current.skipped } : null;
+    });
+  }, []);
+
+  const restartPendingRun = React.useCallback(
+    (activeEntries: readonly KeptUndoRecoveryEntry[]) => {
+      // Every active copy goes back into the pending Continue run, including a
+      // stopped copy, with a fresh token for this page load.
+      const remaining: UndoAllCandidate[] = activeEntries.map((entry) => ({
+        entry,
+        token: tokenFor(entry.id),
+      }));
+      setPendingUndoAll({ stopped: null, remaining, skipped: [] });
+    },
+    [tokenFor],
+  );
+
+  const returnPendingCopy = React.useCallback(
+    (entry: KeptUndoRecoveryEntry, key: string, activeEntries: readonly KeptUndoRecoveryEntry[]) => {
+      setPendingUndoAll((current) => {
+        if (!current) return current;
+        const stoppedKey = current.stopped ? skippedUndoAllCopyKey(current.stopped) : null;
+        const stopped = stoppedKey === key ? null : current.stopped;
+        const skipped = current.skipped.filter((copy) => skippedUndoAllCopyKey(copy) !== key);
+        const order = new Map(activeEntries.map((item, index) => [item.id, index]));
+        const candidate: UndoAllCandidate = { entry, token: tokenFor(entry.id) };
+        const remaining = [
+          ...current.remaining.filter((item) => item.entry.id !== entry.id),
+          candidate,
+        ].sort((left, right) => {
+          const leftIndex = order.get(left.entry.id) ?? Number.MAX_SAFE_INTEGER;
+          const rightIndex = order.get(right.entry.id) ?? Number.MAX_SAFE_INTEGER;
+          return leftIndex - rightIndex;
+        });
+        return { stopped, remaining, skipped };
+      });
+    },
+    [tokenFor],
+  );
 
   // Save the pending run in this tab whenever it changes so a reload can rebuild it.
   React.useEffect(() => {
     if (!pendingReadyRef.current) return;
-    persistStoredPendingUndoAll(
-      getBrowserSessionStorage(),
-      pendingUndoAll === null
-        ? null
-        : {
-            stopped: pendingUndoAll.stopped,
-            remaining: pendingUndoAll.remaining.map((candidate) =>
-              skippedUndoAllCopyFrom(candidate.entry),
-            ),
-            skipped: pendingUndoAll.skipped,
-          },
-    );
+    persistStoredPendingUndoAll(getBrowserSessionStorage(), toStoredPendingUndoAll(pendingUndoAll));
   }, [pendingUndoAll]);
 
   // Rebuild a saved Continue run once, by exact copy identity, with fresh
@@ -126,8 +198,8 @@ export function useKeptUndoPendingRun({
     for (const copy of [...storedSkipped, ...skipped]) skippedLabels.push(copy.label);
     if (stopped) skippedLabels.push(stopped.label);
     setPendingUndoAll({ stopped, remaining, skipped });
-    setUndoAllMessage(pendingContinueRestoredMessage(waiting, skippedLabels));
-  }, [appReady, entriesRef, setUndoAllMessage, tokenFor]);
+    setPendingMessage(pendingContinueRestoredMessage(waiting, skippedLabels));
+  }, [appReady, entriesRef, tokenFor]);
 
   const pendingCandidates = React.useMemo(() => {
     if (!pendingUndoAll) return [];
@@ -163,9 +235,20 @@ export function useKeptUndoPendingRun({
     }
     if (pendingCandidates.length === 0) {
       setPendingUndoAll(null);
-      setUndoAllMessage(null);
+      setPendingMessage(null);
+      onRunDropped?.();
     }
-  }, [pendingUndoAll, entries, tokenFor, pendingCandidates, setUndoAllMessage]);
+  }, [pendingUndoAll, entries, tokenFor, pendingCandidates, onRunDropped]);
 
-  return { pendingUndoAll, setPendingUndoAll, pendingCandidates };
+  return {
+    pendingUndoAll,
+    pendingCandidates,
+    pendingMessage,
+    clearPendingMessage,
+    endPendingRun,
+    stopPendingAt,
+    removePendingCopy,
+    restartPendingRun,
+    returnPendingCopy,
+  };
 }

@@ -1,0 +1,165 @@
+"use client";
+
+import * as React from "react";
+import {
+  clearBrowserStorageValue,
+  getBrowserUndoStorage,
+  notifyBrowserStorageKey,
+} from "@/lib/browser-storage";
+import { clearAllResultMessage } from "@/lib/kept-undo-clear-all";
+import {
+  clearAllStoredKeptUndos,
+  keptUndoStorageKey,
+  type KeptUndoRecoveryEntry,
+  type KeptUndoRecoveryId,
+} from "@/lib/kept-undo-catalog";
+import { runWithUndoAllClaim } from "@/lib/kept-undo-batch-claim";
+import {
+  captureClearedUndoSnapshot,
+  persistClearedUndoSnapshot,
+  readClearedUndoSnapshot,
+  restoreClearedUndoResultMessage,
+  restoreClearedUndoSnapshot,
+  type ClearedUndoSnapshot,
+} from "@/lib/kept-undo-cleared";
+import {
+  skippedUndoAllCopyKey,
+  type SkippedUndoAllCopy,
+} from "@/lib/kept-undo-skipped";
+import type { PreviewDroppedCopy } from "@/lib/kept-undo-batch";
+
+export interface UseKeptUndoClearActionsOptions {
+  entriesRef: { current: KeptUndoRecoveryEntry[] };
+  batchSkippedCopyKeys: ReadonlySet<string>;
+  batchOwner: string;
+  setClearedSnapshot: React.Dispatch<React.SetStateAction<ClearedUndoSnapshot | null>>;
+  setUndoAllMessage: React.Dispatch<React.SetStateAction<string | null>>;
+  setBatchDropped: React.Dispatch<React.SetStateAction<PreviewDroppedCopy[]>>;
+  updateSkipped: (next: readonly SkippedUndoAllCopy[]) => void;
+  refresh: () => void;
+  clearRemoteNotice: () => void;
+  endPendingRun: () => void;
+  reportBatchBusy: (clearDropped: boolean) => void;
+}
+
+export interface KeptUndoClearActions {
+  handleClear: (id: KeptUndoRecoveryId) => void;
+  handleClearAll: () => void;
+  handleUndoClear: () => void;
+}
+
+/**
+ * Clear and Undo clear actions for the Recovery card. Clearing one row or all
+ * rows saves a five-minute safety copy, ends any pending Continue run, and
+ * clears the rows. Undo clear restores empty slots, keeps newer copies, and
+ * counts only the copies the list still shows after refresh.
+ */
+export function useKeptUndoClearActions({
+  entriesRef,
+  batchSkippedCopyKeys,
+  batchOwner,
+  setClearedSnapshot,
+  setUndoAllMessage,
+  setBatchDropped,
+  updateSkipped,
+  refresh,
+  clearRemoteNotice,
+  endPendingRun,
+  reportBatchBusy,
+}: UseKeptUndoClearActionsOptions): KeptUndoClearActions {
+  const handleClear = React.useCallback(
+    (id: KeptUndoRecoveryId) => {
+      const storage = getBrowserUndoStorage();
+      const key = keptUndoStorageKey(id);
+      const snapshot = captureClearedUndoSnapshot(storage, "one", Date.now(), key);
+      if (snapshot.copies.length > 0) persistClearedUndoSnapshot(storage, snapshot);
+      setClearedSnapshot(snapshot.copies.length > 0 ? snapshot : null);
+      clearRemoteNotice();
+      clearBrowserStorageValue(key);
+      setUndoAllMessage(
+        snapshot.copies.length > 0
+          ? "Cleared 1 copy. Undo clear is ready for 5 minutes."
+          : "Cleared 1 copy.",
+      );
+      endPendingRun();
+      setBatchDropped([]);
+      refresh();
+    },
+    [
+      clearRemoteNotice,
+      endPendingRun,
+      refresh,
+      setBatchDropped,
+      setClearedSnapshot,
+      setUndoAllMessage,
+    ],
+  );
+
+  const handleClearAll = React.useCallback(() => {
+    const active = entriesRef.current;
+    if (active.length === 0) return;
+    const skippedCount = active.filter((entry) =>
+      batchSkippedCopyKeys.has(skippedUndoAllCopyKey(entry)),
+    ).length;
+    const storage = getBrowserUndoStorage();
+    const outcome = runWithUndoAllClaim(storage, batchOwner, Date.now(), () => {
+      const snapshot = captureClearedUndoSnapshot(storage, "all", Date.now());
+      if (snapshot.copies.length > 0) persistClearedUndoSnapshot(storage, snapshot);
+      setClearedSnapshot(snapshot.copies.length > 0 ? snapshot : null);
+      clearRemoteNotice();
+      clearAllStoredKeptUndos(storage, (key) => notifyBrowserStorageKey(key, null));
+      updateSkipped([]);
+      endPendingRun();
+      setBatchDropped([]);
+      setUndoAllMessage(clearAllResultMessage(active.length, skippedCount));
+      refresh();
+    });
+    if (!outcome.ran) reportBatchBusy(false);
+  }, [
+    batchOwner,
+    batchSkippedCopyKeys,
+    clearRemoteNotice,
+    endPendingRun,
+    entriesRef,
+    refresh,
+    reportBatchBusy,
+    setBatchDropped,
+    setClearedSnapshot,
+    setUndoAllMessage,
+    updateSkipped,
+  ]);
+
+  const handleUndoClear = React.useCallback(() => {
+    const storage = getBrowserUndoStorage();
+    const snapshot = readClearedUndoSnapshot(storage, Date.now());
+    clearRemoteNotice();
+    if (!snapshot) {
+      setClearedSnapshot(null);
+      setUndoAllMessage("No cleared copies are left to restore.");
+      return;
+    }
+    const result = restoreClearedUndoSnapshot(storage, snapshot);
+    persistClearedUndoSnapshot(storage, null);
+    setClearedSnapshot(null);
+    if (result.skippedChanged) updateSkipped(result.skipped);
+    for (const key of result.restoredKeys) {
+      const copy = snapshot.copies.find((entry) => entry.key === key);
+      notifyBrowserStorageKey(key, copy?.raw ?? null);
+    }
+    refresh();
+    // A restored copy may already be past its 24-hour limit. Count only the
+    // copies the list still shows after refresh.
+    const activeKeys = new Set(entriesRef.current.map((entry) => keptUndoStorageKey(entry.id)));
+    const visibleRestored = result.restoredKeys.filter((key) => activeKeys.has(key)).length;
+    setUndoAllMessage(restoreClearedUndoResultMessage(visibleRestored, result.keptKeys.length));
+  }, [
+    clearRemoteNotice,
+    entriesRef,
+    refresh,
+    setClearedSnapshot,
+    setUndoAllMessage,
+    updateSkipped,
+  ]);
+
+  return { handleClear, handleClearAll, handleUndoClear };
+}

@@ -5,6 +5,7 @@ import {
 import type { KeptUndoStorage } from "./kept-undo";
 import {
   formatCopyLabels,
+  skippedUndoAllCopyFrom,
   skippedUndoAllCopyKey,
   toSkippedUndoAllCopy,
   type SkippedUndoAllCopy,
@@ -116,6 +117,30 @@ export function readStoredPendingUndoAll(
     return null;
   }
   return parsed;
+}
+
+/** The live pending run shape that is saved for the next reload. */
+export interface PendingUndoAllLike<
+  TCandidate extends { readonly entry: KeptUndoRecoveryEntry },
+> {
+  stopped: SkippedUndoAllCopy | null;
+  remaining: readonly TCandidate[];
+  skipped: readonly SkippedUndoAllCopy[];
+}
+
+/**
+ * One mapper from the live pending Continue run to its stored copy shape.
+ * Null stays null so callers can pass the state directly.
+ */
+export function toStoredPendingUndoAll<
+  TCandidate extends { readonly entry: KeptUndoRecoveryEntry },
+>(pending: PendingUndoAllLike<TCandidate> | null): StoredPendingUndoAll | null {
+  if (pending === null) return null;
+  return {
+    stopped: pending.stopped,
+    remaining: pending.remaining.map((candidate) => skippedUndoAllCopyFrom(candidate.entry)),
+    skipped: [...pending.skipped],
+  };
 }
 
 /** Saves a pending Continue run in this tab across reloads. Null removes it. */
