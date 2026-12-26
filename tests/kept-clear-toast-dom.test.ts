@@ -69,6 +69,7 @@ async function clickClearToastUndo(outcome: KeptUndoOutcome): Promise<void> {
   const container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
+  let keptToken: string | null = null;
   await React.act(async () => {
     root!.render(
       React.createElement(
@@ -76,8 +77,11 @@ async function clickClearToastUndo(outcome: KeptUndoOutcome): Promise<void> {
         null,
         React.createElement(ReviewMoveLog, {
           entries: [ENTRY],
-          onClear: () => undefined,
+          onClear: (confirmed) => {
+            if (confirmed) keptToken = "kept-clear-token";
+          },
           onUndoClear: () => outcome,
+          getUndoToken: () => keptToken,
         }),
       ),
     );

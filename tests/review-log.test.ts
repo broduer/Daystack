@@ -193,6 +193,7 @@ describe("review move log", () => {
           entries,
           onClear: () => undefined,
           onUndoClear: () => ({ undone: true }),
+          getUndoToken: () => null,
         }),
       ),
     );
