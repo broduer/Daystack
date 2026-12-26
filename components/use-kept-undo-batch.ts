@@ -2,55 +2,32 @@
 
 import * as React from "react";
 import { getBrowserUndoStorage } from "@/lib/browser-storage";
+import { keptUndoFailureDescription, type KeptUndoAllResult } from "@/lib/kept-undo";
 import {
-  keptUndoFailureDescription,
-  type KeptUndoAllCommand,
-  type KeptUndoAllResult,
-} from "@/lib/kept-undo";
-import {
-  batchBusyMessage,
   copyKey,
-  noCopiesRestoredMessage,
-  undoAllFinishedMessage,
-  undoAllStoppedMessage,
-  withDroppedMessage,
+  selectBatchBusyResult,
+  selectFinishedUndoAllResult,
+  selectNoReadyBatchResult,
+  selectStoppedUndoAllResult,
+  type KeptUndoBatchCheck,
   type PreviewDroppedCopy,
 } from "@/lib/kept-undo-batch";
+import type { KeptUndoBatchController } from "@/lib/kept-undo-batch-controller";
 import { runWithUndoAllClaim } from "@/lib/kept-undo-batch-claim";
-import type {
-  KeptUndoRecoveryEntry,
-  KeptUndoRecoveryId,
-} from "@/lib/kept-undo-catalog";
-import type {
-  ContinueSkipPlan,
-  PendingUndoAll,
-  UndoAllCandidate,
-} from "@/lib/kept-undo-pending-rules";
+import type { KeptUndoRecoveryEntry } from "@/lib/kept-undo-catalog";
+import type { UndoAllCandidate } from "@/lib/kept-undo-pending-rules";
 import {
   addSkippedUndoAllCopy,
   skippedUndoAllCopyKey,
   type SkippedUndoAllCopy,
 } from "@/lib/kept-undo-skipped";
-import type { ToastOptions } from "@/lib/toast-state";
 
-export interface KeptUndoRecoveryApp {
-  getKeptUndoCopyToken: (id: KeptUndoRecoveryId) => string | null;
-  undoAllKeptCopies: (command: readonly KeptUndoAllCommand[]) => KeptUndoAllResult;
-}
-
-export interface KeptUndoRecoveryToast {
-  toast: (options: ToastOptions) => unknown;
-}
-
-/** The part of a preflight result that a batch action needs. */
-export interface KeptUndoBatchCheck {
-  ready: readonly {
-    id: KeptUndoRecoveryId;
-    savedAt: string;
-    fingerprint?: string;
-  }[];
-  dropped: readonly PreviewDroppedCopy[];
-}
+export type {
+  KeptUndoBatchCheck,
+  KeptUndoRecoveryApp,
+  KeptUndoRecoveryToast,
+} from "@/lib/kept-undo-batch";
+export type { KeptUndoBatchController } from "@/lib/kept-undo-batch-controller";
 
 function defaultBatchCheck(entries: readonly KeptUndoRecoveryEntry[]): KeptUndoBatchCheck {
   return {
@@ -61,36 +38,6 @@ function defaultBatchCheck(entries: readonly KeptUndoRecoveryEntry[]): KeptUndoB
     })),
     dropped: [],
   };
-}
-
-export interface UseKeptUndoBatchOptions {
-  app: KeptUndoRecoveryApp | null;
-  toastContext: KeptUndoRecoveryToast | null;
-  preflightBatch?: (entries: readonly KeptUndoRecoveryEntry[]) => KeptUndoBatchCheck;
-  eligibleEntries: KeptUndoRecoveryEntry[];
-  skippedCopies: readonly SkippedUndoAllCopy[];
-  skippedKeys: ReadonlySet<string>;
-  pendingUndoAll: PendingUndoAll | null;
-  pendingCandidates: UndoAllCandidate[];
-  pendingDropped: UndoAllCandidate[];
-  pendingHeldCopies: SkippedUndoAllCopy[];
-  canContinue: boolean;
-  tokenFor: (id: KeptUndoRecoveryId) => string | null;
-  updateSkipped: (next: readonly SkippedUndoAllCopy[]) => void;
-  stopPendingAt: (
-    stopped: SkippedUndoAllCopy,
-    remaining: UndoAllCandidate[],
-    skipped: SkippedUndoAllCopy[],
-  ) => void;
-  endPendingRun: () => void;
-  continueSkipPlan: (storedSkips: readonly SkippedUndoAllCopy[]) => ContinueSkipPlan;
-  flushRemote: () => void;
-  clearRemoteNotice: () => void;
-  refresh: () => void;
-  undoingAllRef: { current: boolean };
-  batchOwner: string;
-  setUndoAllMessage: React.Dispatch<React.SetStateAction<string | null>>;
-  setBatchDropped: React.Dispatch<React.SetStateAction<PreviewDroppedCopy[]>>;
 }
 
 export interface KeptUndoBatch {
@@ -108,31 +55,36 @@ export interface KeptUndoBatch {
  * messages, toast announcements, and the stopped-copy handoff to the pending
  * Continue run.
  */
-export function useKeptUndoBatch({
-  app,
-  toastContext,
-  preflightBatch,
-  eligibleEntries,
-  skippedCopies,
-  skippedKeys,
-  pendingUndoAll,
-  pendingCandidates,
-  pendingDropped,
-  pendingHeldCopies,
-  canContinue,
-  tokenFor,
-  updateSkipped,
-  stopPendingAt,
-  endPendingRun,
-  continueSkipPlan,
-  flushRemote,
-  clearRemoteNotice,
-  refresh,
-  undoingAllRef,
-  batchOwner,
-  setUndoAllMessage,
-  setBatchDropped,
-}: UseKeptUndoBatchOptions): KeptUndoBatch {
+export function useKeptUndoBatch(controller: KeptUndoBatchController): KeptUndoBatch {
+  const {
+    services: { app, toastContext, preflightBatch },
+    copies: {
+      eligible: eligibleEntries,
+      skipped: skippedCopies,
+      skippedKeys,
+      pending: pendingUndoAll,
+      candidates: pendingCandidates,
+      droppedCandidates: pendingDropped,
+      held: pendingHeldCopies,
+      canContinue,
+    },
+    actions: {
+      tokenFor,
+      saveSkips: updateSkipped,
+      stopAt: stopPendingAt,
+      endPending: endPendingRun,
+      skipPlan: continueSkipPlan,
+      flushRemote,
+      clearRemoteNotice,
+      refresh,
+    },
+    result: {
+      undoingAllRef,
+      owner: batchOwner,
+      setMessage: setUndoAllMessage,
+      setDropped: setBatchDropped,
+    },
+  } = controller;
   const batchEntries = React.useMemo(
     () => (canContinue ? pendingCandidates.map((candidate) => candidate.entry) : eligibleEntries),
     [canContinue, pendingCandidates, eligibleEntries],
@@ -167,14 +119,9 @@ export function useKeptUndoBatch({
   }, [skippedKeys, canContinue, pendingHeldCopies, pendingDropped]);
 
   const announceBatchBusy = React.useCallback(() => {
-    const message = batchBusyMessage();
-    setUndoAllMessage(message);
-    toastContext?.toast({
-      title: "Another tab is running a batch",
-      description: message,
-      tone: "default",
-      announce: false,
-    });
+    const notice = selectBatchBusyResult();
+    setUndoAllMessage(notice.message);
+    if (notice.toast) toastContext?.toast(notice.toast);
   }, [setUndoAllMessage, toastContext]);
 
   // Two clear paths for a held batch claim: Undo all and Continue clear the
@@ -223,40 +170,22 @@ export function useKeptUndoBatch({
         } else {
           endPendingRun();
         }
-        const message = withDroppedMessage(
-          undoAllStoppedMessage(result.undone, result.total, label, description, skippedLabels),
+        const notice = selectStoppedUndoAllResult({
+          undone: result.undone,
+          total: result.total,
+          label,
+          description,
+          skippedLabels,
           dropped,
-        );
-        setUndoAllMessage(message);
-        toastContext?.toast({
-          title: "Could not undo all copies",
-          description: withDroppedMessage(`${label}: ${description}`, dropped),
-          tone: "danger",
-          announce: false,
         });
+        setUndoAllMessage(notice.message);
+        if (notice.toast) toastContext?.toast(notice.toast);
         return;
       }
       endPendingRun();
-      const message = withDroppedMessage(
-        undoAllFinishedMessage(result.undone, skippedLabels),
-        dropped,
-      );
-      setUndoAllMessage(message);
-      if (result.undone > 0) {
-        toastContext?.toast({
-          title: "Kept copies undone",
-          description: message,
-          tone: "success",
-          announce: false,
-        });
-      } else if (skippedLabels.length > 0 || dropped.length > 0) {
-        toastContext?.toast({
-          title: skippedLabels.length === 0 ? "No copies restored" : "No more copies to undo",
-          description: message,
-          tone: "default",
-          announce: false,
-        });
-      }
+      const notice = selectFinishedUndoAllResult(result.undone, skippedLabels, dropped);
+      setUndoAllMessage(notice.message);
+      if (notice.toast) toastContext?.toast(notice.toast);
     },
     [
       endPendingRun,
@@ -317,14 +246,9 @@ export function useKeptUndoBatch({
 
         if (readyEntries.length === 0) {
           if (continueMode) endPendingRun();
-          const message = noCopiesRestoredMessage(dropped);
-          setUndoAllMessage(message);
-          toastContext?.toast({
-            title: "No copies restored",
-            description: message,
-            tone: "default",
-            announce: false,
-          });
+          const notice = selectNoReadyBatchResult(dropped);
+          setUndoAllMessage(notice.message);
+          if (notice.toast) toastContext?.toast(notice.toast);
           refresh();
           return;
         }

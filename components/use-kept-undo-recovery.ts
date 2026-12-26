@@ -3,6 +3,7 @@
 import * as React from "react";
 import { getBrowserUndoStorage } from "@/lib/browser-storage";
 import { nextKeptUndoExpiryDelay, type PreviewDroppedCopy } from "@/lib/kept-undo-batch";
+import type { KeptUndoBatchController } from "@/lib/kept-undo-batch-controller";
 import { createUndoAllClaimOwner } from "@/lib/kept-undo-batch-claim";
 import {
   loadKeptUndoRecoveryEntries,
@@ -182,32 +183,37 @@ export function useKeptUndoRecovery({
     return () => window.clearTimeout(timer);
   }, [entries, refresh]);
 
-  const { batchEntries, batchSkippedLabels, batchSkippedCopyKeys, announceBatchBusy, handleUndoAll, handleContinue } =
-    useKeptUndoBatch({
-      app,
-      toastContext,
-      preflightBatch,
-      eligibleEntries,
-      skippedCopies,
+  const batchController: KeptUndoBatchController = {
+    services: { app, toastContext, preflightBatch },
+    copies: {
+      eligible: eligibleEntries,
+      skipped: skippedCopies,
       skippedKeys,
-      pendingUndoAll,
-      pendingCandidates,
-      pendingDropped,
-      pendingHeldCopies,
+      pending: pendingUndoAll,
+      candidates: pendingCandidates,
+      droppedCandidates: pendingDropped,
+      held: pendingHeldCopies,
       canContinue,
+    },
+    actions: {
       tokenFor,
-      updateSkipped,
-      stopPendingAt,
-      endPendingRun,
-      continueSkipPlan,
+      saveSkips: updateSkipped,
+      stopAt: stopPendingAt,
+      endPending: endPendingRun,
+      skipPlan: continueSkipPlan,
       flushRemote,
       clearRemoteNotice,
       refresh,
+    },
+    result: {
       undoingAllRef,
-      batchOwner,
-      setUndoAllMessage,
-      setBatchDropped,
-    });
+      owner: batchOwner,
+      setMessage: setUndoAllMessage,
+      setDropped: setBatchDropped,
+    },
+  };
+  const { batchEntries, batchSkippedLabels, batchSkippedCopyKeys, announceBatchBusy, handleUndoAll, handleContinue } =
+    useKeptUndoBatch(batchController);
 
   const { handleClear, handleClearAll, handleUndoClear } = useKeptUndoClearActions({
     entriesRef,

@@ -1,14 +1,35 @@
+import type { KeptUndoAllCommand, KeptUndoAllResult } from "./kept-undo";
 import type { KeptUndoRecoveryEntry, KeptUndoRecoveryId } from "./kept-undo-catalog";
 import {
   formatCopyLabels,
   skippedUndoAllCopyKey,
   type SkippedUndoAllCopy,
 } from "./kept-undo-skipped";
+import type { ToastOptions } from "./toast-state";
 
 /** One copy dropped by the pre-write check, with a plain reason. */
 export interface PreviewDroppedCopy {
   label: string;
   description: string;
+}
+
+export interface KeptUndoRecoveryApp {
+  getKeptUndoCopyToken: (id: KeptUndoRecoveryId) => string | null;
+  undoAllKeptCopies: (command: readonly KeptUndoAllCommand[]) => KeptUndoAllResult;
+}
+
+export interface KeptUndoRecoveryToast {
+  toast: (options: ToastOptions) => unknown;
+}
+
+/** The part of a preflight result that a batch action needs. */
+export interface KeptUndoBatchCheck {
+  ready: readonly {
+    id: KeptUndoRecoveryId;
+    savedAt: string;
+    fingerprint?: string;
+  }[];
+  dropped: readonly PreviewDroppedCopy[];
 }
 
 export interface BatchCopyIdentity {
@@ -100,6 +121,107 @@ export function withDroppedMessage(
 export function noCopiesRestoredMessage(dropped: readonly PreviewDroppedCopy[]): string {
   const droppedText = formatPreviewDropped(dropped);
   return droppedText ? `No copies restored. ${droppedText}` : "No more copies to undo.";
+}
+
+export type KeptUndoBatchToast = Pick<
+  ToastOptions,
+  "title" | "description" | "tone" | "announce"
+>;
+
+/** The one result line and optional toast for a batch outcome. */
+export interface KeptUndoBatchResultNotice {
+  message: string;
+  toast: KeptUndoBatchToast | null;
+}
+
+export function selectBatchBusyResult(): KeptUndoBatchResultNotice {
+  const message = batchBusyMessage();
+  return {
+    message,
+    toast: {
+      title: "Another tab is running a batch",
+      description: message,
+      tone: "default",
+      announce: false,
+    },
+  };
+}
+
+export function selectNoReadyBatchResult(
+  dropped: readonly PreviewDroppedCopy[],
+): KeptUndoBatchResultNotice {
+  const message = noCopiesRestoredMessage(dropped);
+  return {
+    message,
+    toast: {
+      title: "No copies restored",
+      description: message,
+      tone: "default",
+      announce: false,
+    },
+  };
+}
+
+export interface StoppedUndoAllResultInput {
+  undone: number;
+  total: number;
+  label: string;
+  description: string;
+  skippedLabels: readonly string[];
+  dropped: readonly PreviewDroppedCopy[];
+}
+
+export function selectStoppedUndoAllResult({
+  undone,
+  total,
+  label,
+  description,
+  skippedLabels,
+  dropped,
+}: StoppedUndoAllResultInput): KeptUndoBatchResultNotice {
+  return {
+    message: withDroppedMessage(
+      undoAllStoppedMessage(undone, total, label, description, skippedLabels),
+      dropped,
+    ),
+    toast: {
+      title: "Could not undo all copies",
+      description: withDroppedMessage(`${label}: ${description}`, dropped),
+      tone: "danger",
+      announce: false,
+    },
+  };
+}
+
+export function selectFinishedUndoAllResult(
+  undone: number,
+  skippedLabels: readonly string[],
+  dropped: readonly PreviewDroppedCopy[],
+): KeptUndoBatchResultNotice {
+  const message = withDroppedMessage(undoAllFinishedMessage(undone, skippedLabels), dropped);
+  if (undone > 0) {
+    return {
+      message,
+      toast: {
+        title: "Kept copies undone",
+        description: message,
+        tone: "success",
+        announce: false,
+      },
+    };
+  }
+  if (skippedLabels.length > 0 || dropped.length > 0) {
+    return {
+      message,
+      toast: {
+        title: skippedLabels.length === 0 ? "No copies restored" : "No more copies to undo",
+        description: message,
+        tone: "default",
+        announce: false,
+      },
+    };
+  }
+  return { message, toast: null };
 }
 
 /** Wait this long so a burst of storage events counts as one change. */
