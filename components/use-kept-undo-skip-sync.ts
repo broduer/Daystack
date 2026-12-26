@@ -15,6 +15,13 @@ import {
 
 type SkippedActiveEntry = Pick<SkippedUndoAllCopy, "id" | "savedAt" | "fingerprint">;
 
+export interface KeptUndoSkipSync {
+  skippedCopies: SkippedUndoAllCopy[];
+  updateSkipped: (next: readonly SkippedUndoAllCopy[]) => boolean;
+  flushRemote: () => void;
+  syncEntries: (activeEntries: readonly SkippedActiveEntry[]) => void;
+}
+
 export interface KeptUndoSkipSyncOptions {
   /** Defers remote storage events while a batch write runs. */
   isDeferred?: () => boolean;
@@ -38,7 +45,7 @@ export interface KeptUndoSkipSyncOptions {
  * refresh; the notice stays a raw cross-tab watcher. Storage events stay
  * deferred during a batch run until the caller calls flushRemote.
  */
-export function useKeptUndoSkipSync(options: KeptUndoSkipSyncOptions = {}) {
+export function useKeptUndoSkipSync(options: KeptUndoSkipSyncOptions = {}): KeptUndoSkipSync {
   const { isDeferred, onRemoteChange, watchCopyChanges, onSaveFailed } = options;
   const [skippedCopies, setSkippedCopies] = React.useState<SkippedUndoAllCopy[]>([]);
   const skippedRef = React.useRef<SkippedUndoAllCopy[]>([]);

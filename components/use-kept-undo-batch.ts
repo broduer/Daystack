@@ -1,19 +1,15 @@
 "use client";
 
 import * as React from "react";
-import { getBrowserUndoStorage } from "@/lib/browser-storage";
 import { keptUndoFailureDescription, type KeptUndoAllResult } from "@/lib/kept-undo";
 import {
-  copyKey,
   selectBatchBusyResult,
   selectFinishedUndoAllResult,
   selectNoReadyBatchResult,
   selectStoppedUndoAllResult,
-  type KeptUndoBatchCheck,
   type PreviewDroppedCopy,
 } from "@/lib/kept-undo-batch";
 import type { KeptUndoBatchController } from "@/lib/kept-undo-batch-controller";
-import { runWithUndoAllClaim } from "@/lib/kept-undo-batch-claim";
 import type { KeptUndoRecoveryEntry } from "@/lib/kept-undo-catalog";
 import {
   KEPT_UNDO_STORAGE_FULL_MESSAGE,
@@ -33,17 +29,6 @@ export type {
 } from "@/lib/kept-undo-batch";
 export type { KeptUndoBatchController } from "@/lib/kept-undo-batch-controller";
 
-function defaultBatchCheck(entries: readonly KeptUndoRecoveryEntry[]): KeptUndoBatchCheck {
-  return {
-    ready: entries.map((entry) => ({
-      id: entry.id,
-      savedAt: entry.savedAt,
-      fingerprint: entry.fingerprint,
-    })),
-    dropped: [],
-  };
-}
-
 export interface KeptUndoBatch {
   batchEntries: KeptUndoRecoveryEntry[];
   batchSkippedLabels: string[];
@@ -55,13 +40,12 @@ export interface KeptUndoBatch {
 
 /**
  * Focused owner for Undo all and Continue: batch entries, labels, skipped
- * keys, the one cross-tab claim, the fresh preflight check, the result
- * messages, toast announcements, and the stopped-copy handoff to the pending
- * Continue run.
+ * keys, result messages, toast announcements, and the stopped-copy handoff to
+ * the pending Continue run. The controller owns the claim and preflight check.
  */
 export function useKeptUndoBatch(controller: KeptUndoBatchController): KeptUndoBatch {
   const {
-    services: { app, toastContext, preflightBatch },
+    services: { app, toastContext },
     copies: {
       eligible: eligibleEntries,
       skipped: skippedCopies,
@@ -84,10 +68,11 @@ export function useKeptUndoBatch(controller: KeptUndoBatchController): KeptUndoB
     },
     result: {
       undoingAllRef,
-      owner: batchOwner,
       setMessage: setUndoAllMessage,
       setDropped: setBatchDropped,
     },
+    runClaimed,
+    preflight,
   } = controller;
   const batchEntries = React.useMemo(
     () => (canContinue ? pendingCandidates.map((candidate) => candidate.entry) : eligibleEntries),
@@ -263,18 +248,11 @@ export function useKeptUndoBatch(controller: KeptUndoBatchController): KeptUndoB
     (entriesToCheck: readonly KeptUndoRecoveryEntry[], continueMode: boolean) => {
       if (!app) return;
       if (continueMode && !pendingUndoAll) return;
-      // Only one tab runs a batch at a time. The claim lasts a few seconds and
-      // is released as soon as this synchronous run finishes.
-      const claimStorage = getBrowserUndoStorage();
-      const outcome = runWithUndoAllClaim(claimStorage, batchOwner, Date.now(), () => {
+      // Only one tab runs a batch at a time. The controller owns the claim and
+      // releases it as soon as this synchronous run finishes.
+      const ran = runClaimed(() => {
         clearRemoteNotice();
-        const check = (preflightBatch ?? defaultBatchCheck)(entriesToCheck);
-        const readyKeys = new Set(check.ready.map(copyKey));
-        const readyEntries = entriesToCheck.filter((entry) => readyKeys.has(copyKey(entry)));
-        const dropped = check.dropped.map((copy) => ({
-          label: copy.label,
-          description: copy.description,
-        }));
+        const { readyEntries, dropped } = preflight(entriesToCheck);
         setBatchDropped(dropped);
 
         if (readyEntries.length === 0) {
@@ -309,12 +287,10 @@ export function useKeptUndoBatch(controller: KeptUndoBatchController): KeptUndoB
         if (!batch) return;
         applyUndoAllResult(batch.result, batch.candidates, skippedCopies, dropped);
       });
-      if (!outcome.ran) reportBatchBusy();
+      if (!ran) reportBatchBusy();
     },
     [
       app,
-      preflightBatch,
-      toastContext,
       pendingUndoAll,
       skippedCopies,
       updateSkipped,
@@ -322,13 +298,15 @@ export function useKeptUndoBatch(controller: KeptUndoBatchController): KeptUndoB
       refresh,
       runUndoAllCandidates,
       applyUndoAllResult,
-      batchOwner,
       clearRemoteNotice,
       continueSkipPlan,
       endPendingRun,
+      preflight,
       reportBatchBusy,
+      runClaimed,
       setBatchDropped,
       setUndoAllMessage,
+      toastContext,
     ],
   );
 

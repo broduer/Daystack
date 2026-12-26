@@ -1,5 +1,4 @@
 import type {
-  KeptUndoBatchCheck,
   KeptUndoRecoveryApp,
   KeptUndoRecoveryToast,
   PreviewDroppedCopy,
@@ -12,16 +11,20 @@ import type {
 } from "./kept-undo-pending-rules";
 import type { SkippedUndoAllCopy } from "./kept-undo-skipped";
 
+export interface KeptUndoBatchPreflight {
+  readyEntries: KeptUndoRecoveryEntry[];
+  dropped: PreviewDroppedCopy[];
+}
+
 /**
- * One controller groups every input that the batch hook needs. Recovery builds
- * it once per render, so the hook takes one argument instead of 23 separate
- * values: app services, current copies, actions, and result state.
+ * One controller groups every input that the batch hook needs and owns the
+ * batch claim and fresh preflight check. The controller hook builds it from
+ * Recovery's slices; the batch hook only calls its methods and reads copies.
  */
 export interface KeptUndoBatchController {
   services: {
     app: KeptUndoRecoveryApp | null;
     toastContext: KeptUndoRecoveryToast | null;
-    preflightBatch?: (entries: readonly KeptUndoRecoveryEntry[]) => KeptUndoBatchCheck;
   };
   copies: {
     eligible: KeptUndoRecoveryEntry[];
@@ -49,8 +52,11 @@ export interface KeptUndoBatchController {
   };
   result: {
     undoingAllRef: { current: boolean };
-    owner: string;
     setMessage: (message: string | null) => void;
     setDropped: (dropped: PreviewDroppedCopy[]) => void;
   };
+  /** Runs one batch under the single cross-tab claim; false when another tab owns it. */
+  runClaimed: (run: () => void) => boolean;
+  /** Rechecks copies against live data and names dropped copies. */
+  preflight: (entries: readonly KeptUndoRecoveryEntry[]) => KeptUndoBatchPreflight;
 }

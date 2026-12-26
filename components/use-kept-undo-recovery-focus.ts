@@ -9,6 +9,8 @@ import {
   type PendingRowFocus,
 } from "@/lib/kept-undo-focus";
 
+export type KeptUndoRecoveryFocusButton = "clearAll" | "clearOld";
+
 export interface KeptUndoRecoveryFocusOptions {
   entries: readonly { id: KeptUndoRecoveryId }[];
   clearAllOpen: boolean;
@@ -25,11 +27,13 @@ export interface KeptUndoRecoveryFocus {
   messageRef: React.RefObject<HTMLParagraphElement | null>;
   scheduleRowFocus: (id: KeptUndoRecoveryId) => void;
   scheduleMessageFocus: () => void;
-  markClearAllCancelled: () => void;
-  markClearAllConfirmed: () => void;
-  markClearOldCancelled: () => void;
-  markClearOldConfirmed: () => void;
+  scheduleButtonFocus: (button: KeptUndoRecoveryFocusButton) => void;
 }
+
+type PendingRecoveryFocus =
+  | { kind: "row"; row: PendingRowFocus }
+  | { kind: "message" }
+  | { kind: "button"; button: KeptUndoRecoveryFocusButton };
 
 /**
  * Focus moves for the Recovery card: after a row Undo or Clear succeeds, focus
@@ -50,77 +54,48 @@ export function useKeptUndoRecoveryFocus({
   const clearAllButtonRef = React.useRef<HTMLButtonElement>(null);
   const clearOldButtonRef = React.useRef<HTMLButtonElement>(null);
   const messageRef = React.useRef<HTMLParagraphElement>(null);
-  const pendingRowRef = React.useRef<PendingRowFocus | null>(null);
-  const returnToClearAllRef = React.useRef(false);
-  const focusMessageRef = React.useRef(false);
-  const returnToClearOldRef = React.useRef(false);
-  const focusOldMessageRef = React.useRef(false);
-  const focusAfterMessageRef = React.useRef(false);
+  const pendingFocusRef = React.useRef<PendingRecoveryFocus | null>(null);
 
   React.useEffect(() => {
-    const pending = pendingRowRef.current;
-    if (pending === null) return;
-    pendingRowRef.current = null;
-    const target = resolveRowFocusTarget(pending, entries);
+    const pending = pendingFocusRef.current;
+    if (!pending || pending.kind !== "row") return;
+    pendingFocusRef.current = null;
+    const target = resolveRowFocusTarget(pending.row, entries);
     if (target === null) return;
     applyRowFocus(target, sectionRef.current, headingRef.current);
   }, [entries]);
 
   React.useEffect(() => {
-    if (clearAllOpen) return;
-    if (returnToClearAllRef.current) {
-      returnToClearAllRef.current = false;
-      (clearAllButtonRef.current ?? headingRef.current)?.focus();
+    const pending = pendingFocusRef.current;
+    if (!pending || pending.kind === "row") return;
+    if (pending.kind === "button") {
+      const dialogOpen = pending.button === "clearAll" ? clearAllOpen : clearOldOpen;
+      if (dialogOpen) return;
+      pendingFocusRef.current = null;
+      const button =
+        pending.button === "clearAll" ? clearAllButtonRef.current : clearOldButtonRef.current;
+      (button ?? headingRef.current)?.focus();
+      return;
     }
-    if (focusMessageRef.current) {
-      focusMessageRef.current = false;
-      (messageRef.current ?? headingRef.current)?.focus();
-    }
-  }, [clearAllOpen]);
-
-  React.useEffect(() => {
-    if (clearOldOpen) return;
-    if (returnToClearOldRef.current) {
-      returnToClearOldRef.current = false;
-      (clearOldButtonRef.current ?? headingRef.current)?.focus();
-    }
-    if (focusOldMessageRef.current) {
-      focusOldMessageRef.current = false;
-      (messageRef.current ?? headingRef.current)?.focus();
-    }
-  }, [clearOldOpen]);
-
-  React.useEffect(() => {
-    if (!focusAfterMessageRef.current) return;
-    focusAfterMessageRef.current = false;
+    if (clearAllOpen || clearOldOpen) return;
+    pendingFocusRef.current = null;
     (messageRef.current ?? headingRef.current)?.focus();
-  }, [message, entries]);
+  }, [clearAllOpen, clearOldOpen, message, entries]);
 
   const scheduleRowFocus = React.useCallback(
     (id: KeptUndoRecoveryId) => {
-      pendingRowRef.current = nextRowFocusTarget(entries, id);
+      const row = nextRowFocusTarget(entries, id);
+      pendingFocusRef.current = row ? { kind: "row", row } : null;
     },
     [entries],
   );
 
   const scheduleMessageFocus = React.useCallback(() => {
-    focusAfterMessageRef.current = true;
+    pendingFocusRef.current = { kind: "message" };
   }, []);
 
-  const markClearAllCancelled = React.useCallback(() => {
-    returnToClearAllRef.current = true;
-  }, []);
-
-  const markClearAllConfirmed = React.useCallback(() => {
-    focusMessageRef.current = true;
-  }, []);
-
-  const markClearOldCancelled = React.useCallback(() => {
-    returnToClearOldRef.current = true;
-  }, []);
-
-  const markClearOldConfirmed = React.useCallback(() => {
-    focusOldMessageRef.current = true;
+  const scheduleButtonFocus = React.useCallback((button: KeptUndoRecoveryFocusButton) => {
+    pendingFocusRef.current = { kind: "button", button };
   }, []);
 
   return {
@@ -131,9 +106,6 @@ export function useKeptUndoRecoveryFocus({
     messageRef,
     scheduleRowFocus,
     scheduleMessageFocus,
-    markClearAllCancelled,
-    markClearAllConfirmed,
-    markClearOldCancelled,
-    markClearOldConfirmed,
+    scheduleButtonFocus,
   };
 }

@@ -419,6 +419,8 @@ export function KeptUndoRecoveryCard() {
   const firstBatchRowRef = React.useRef<HTMLButtonElement>(null);
   const [clearAllOpen, setClearAllOpen] = React.useState(false);
   const [clearOldOpen, setClearOldOpen] = React.useState(false);
+  const confirmingClearAllRef = React.useRef(false);
+  const confirmingClearOldRef = React.useRef(false);
   const [batchLive, setBatchLive] = React.useState("");
   const [skipLive, setSkipLive] = React.useState("");
   const {
@@ -429,10 +431,7 @@ export function KeptUndoRecoveryCard() {
     messageRef,
     scheduleRowFocus,
     scheduleMessageFocus,
-    markClearAllCancelled,
-    markClearAllConfirmed,
-    markClearOldCancelled,
-    markClearOldConfirmed,
+    scheduleButtonFocus,
   } = useKeptUndoRecoveryFocus({
     entries,
     clearAllOpen,
@@ -441,13 +440,21 @@ export function KeptUndoRecoveryCard() {
   });
 
   const closeClearAll = React.useCallback(() => {
-    markClearAllCancelled();
+    if (confirmingClearAllRef.current) {
+      confirmingClearAllRef.current = false;
+      return;
+    }
+    scheduleButtonFocus("clearAll");
     setClearAllOpen(false);
-  }, [markClearAllCancelled]);
+  }, [scheduleButtonFocus]);
   const closeClearOld = React.useCallback(() => {
-    markClearOldCancelled();
+    if (confirmingClearOldRef.current) {
+      confirmingClearOldRef.current = false;
+      return;
+    }
+    scheduleButtonFocus("clearOld");
     setClearOldOpen(false);
-  }, [markClearOldCancelled]);
+  }, [scheduleButtonFocus]);
   const skippedSignature = batchSkippedLabels.join("\u0000");
   const previousSkippedRef = React.useRef<string | null>(null);
   const skipBaselineReadyRef = React.useRef(false);
@@ -869,8 +876,9 @@ export function KeptUndoRecoveryCard() {
         description={clearAllDescription}
         confirmLabel="Clear all copies"
         onConfirm={() => {
+          confirmingClearAllRef.current = true;
           setClearAllOpen(false);
-          markClearAllConfirmed();
+          scheduleMessageFocus();
           handleClearAll();
         }}
       />
@@ -881,8 +889,9 @@ export function KeptUndoRecoveryCard() {
         description={clearOldCopiesDialogDescription(oldCopies)}
         confirmLabel="Clear old copies"
         onConfirm={() => {
+          confirmingClearOldRef.current = true;
           setClearOldOpen(false);
-          markClearOldConfirmed();
+          scheduleMessageFocus();
           handleClearOldCopies();
         }}
       />
