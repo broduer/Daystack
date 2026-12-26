@@ -3,7 +3,6 @@
 import * as React from "react";
 import {
   clearBrowserStorageValue,
-  getBrowserSessionStorage,
   getBrowserUndoStorage,
   notifyBrowserStorageKey,
 } from "@/lib/browser-storage";
@@ -26,7 +25,6 @@ import {
   filterPendingCandidates,
   nextKeptUndoExpiryDelay,
   noCopiesRestoredMessage,
-  pendingContinueRestoredMessage,
   undoAllFinishedMessage,
   undoAllStoppedMessage,
   withDroppedMessage,
@@ -45,23 +43,22 @@ import {
 } from "@/lib/kept-undo-cleared";
 import {
   addSkippedUndoAllCopy,
-  readStoredSkippedUndoAllCopies,
   skippedUndoAllCopyFrom,
   skippedUndoAllCopyKey,
   toggleSkippedUndoAllCopy,
   type SkippedUndoAllCopy,
 } from "@/lib/kept-undo-skipped";
-import {
-  matchStoredPendingUndoAll,
-  persistStoredPendingUndoAll,
-  readStoredPendingUndoAll,
-} from "@/lib/kept-undo-pending";
 import { useKeptUndoCrossTab } from "@/components/use-kept-undo-cross-tab";
+import {
+  useKeptUndoPendingRun,
+  type UndoAllCandidate,
+} from "@/components/use-kept-undo-pending-run";
 import { useKeptUndoSkipSync } from "@/components/use-kept-undo-skip-sync";
 import { SHOPPING_TRIP_SUMMARY_CHANGED_EVENT } from "@/lib/shopping-trip";
 import type { ToastOptions } from "@/lib/toast-state";
 
 export type { PreviewDroppedCopy } from "@/lib/kept-undo-batch";
+export type { UndoAllCandidate } from "@/components/use-kept-undo-pending-run";
 
 export interface KeptUndoRecoveryApp {
   getKeptUndoCopyToken: (id: KeptUndoRecoveryId) => string | null;
@@ -72,11 +69,6 @@ export interface KeptUndoRecoveryToast {
   toast: (options: ToastOptions) => unknown;
 }
 
-export interface UndoAllCandidate {
-  entry: KeptUndoRecoveryEntry;
-  token: string | null;
-}
-
 /** The part of a preflight result that a batch action needs. */
 export interface KeptUndoBatchCheck {
   ready: readonly {
@@ -85,14 +77,6 @@ export interface KeptUndoBatchCheck {
     fingerprint?: string;
   }[];
   dropped: readonly PreviewDroppedCopy[];
-}
-
-interface PendingUndoAll {
-  /** Null after the user brings the stopped copy back into the batch. */
-  stopped: SkippedUndoAllCopy | null;
-  remaining: UndoAllCandidate[];
-  /** Skipped copies in this Continue run, kept for batch messages. */
-  skipped: SkippedUndoAllCopy[];
 }
 
 export interface UseKeptUndoRecoveryOptions {
@@ -130,8 +114,10 @@ function defaultBatchCheck(entries: readonly KeptUndoRecoveryEntry[]): KeptUndoB
  * records, and refreshes the Recovery list once at the end of each batch.
  * Pure wording and matching helpers live in `lib/kept-undo-batch.ts` and
  * `lib/kept-undo-cleared.ts`; the claim flow lives in
- * `lib/kept-undo-batch-claim.ts`, and cross-tab storage notices and the
- * safety-copy timer live in `components/use-kept-undo-cross-tab.ts`.
+ * `lib/kept-undo-batch-claim.ts`, cross-tab storage notices and the
+ * safety-copy timer live in `components/use-kept-undo-cross-tab.ts`, and the
+ * pending Continue run and its saved copy live in
+ * `components/use-kept-undo-pending-run.ts`.
  */
 export function useKeptUndoRecovery({
   app,
@@ -142,7 +128,6 @@ export function useKeptUndoRecovery({
   const [entries, setEntries] = React.useState<KeptUndoRecoveryEntry[]>([]);
   const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
   const [undoAllMessage, setUndoAllMessage] = React.useState<string | null>(null);
-  const [pendingUndoAll, setPendingUndoAll] = React.useState<PendingUndoAll | null>(null);
   const [batchDropped, setBatchDropped] = React.useState<PreviewDroppedCopy[]>([]);
   const [batchOwner] = React.useState(createUndoAllClaimOwner);
   const undoingAllRef = React.useRef(false);
@@ -215,66 +200,6 @@ export function useKeptUndoRecovery({
     [app],
   );
 
-  const pendingReadyRef = React.useRef(false);
-
-  // Save the pending run in this tab whenever it changes so a reload can rebuild it.
-  React.useEffect(() => {
-    if (!pendingReadyRef.current) return;
-    persistStoredPendingUndoAll(
-      getBrowserSessionStorage(),
-      pendingUndoAll === null
-        ? null
-        : {
-            stopped: pendingUndoAll.stopped,
-            remaining: pendingUndoAll.remaining.map((candidate) =>
-              skippedUndoAllCopyFrom(candidate.entry),
-            ),
-            skipped: pendingUndoAll.skipped,
-          },
-    );
-  }, [pendingUndoAll]);
-
-  // Rebuild a saved Continue run once, by exact copy identity, with fresh
-  // tokens for this page load. Copies that changed or expired are left out.
-  React.useEffect(() => {
-    if (!app || pendingReadyRef.current) return;
-    pendingReadyRef.current = true;
-    const pendingStorage = getBrowserSessionStorage();
-    const stored = readStoredPendingUndoAll(pendingStorage);
-    if (!stored) return;
-    const active = entriesRef.current;
-    const matched = matchStoredPendingUndoAll(stored, active);
-    if (!matched) {
-      persistStoredPendingUndoAll(pendingStorage, null);
-      return;
-    }
-    const activeByKey = new Map(
-      active.map((entry) => [skippedUndoAllCopyKey(entry), entry]),
-    );
-    const remaining: UndoAllCandidate[] = [];
-    for (const copy of matched.remaining) {
-      const entry = activeByKey.get(skippedUndoAllCopyKey(copy));
-      if (entry) remaining.push({ entry, token: tokenFor(entry.id) });
-    }
-    const { stopped, skipped } = matched;
-    const storedSkipped = readStoredSkippedUndoAllCopies(getBrowserUndoStorage());
-    const waiting = filterPendingCandidates(remaining, {
-      entries: active,
-      skippedKeys: new Set(storedSkipped.map(skippedUndoAllCopyKey)),
-      pendingSkipped: skipped,
-      tokenFor,
-    });
-    if (waiting.length === 0) {
-      persistStoredPendingUndoAll(pendingStorage, null);
-      return;
-    }
-    const skippedLabels: string[] = [];
-    for (const copy of [...storedSkipped, ...skipped]) skippedLabels.push(copy.label);
-    if (stopped) skippedLabels.push(stopped.label);
-    setPendingUndoAll({ stopped, remaining, skipped });
-    setUndoAllMessage(pendingContinueRestoredMessage(waiting, skippedLabels));
-  }, [app, tokenFor]);
-
   const skippedKeys = React.useMemo(
     () => new Set(skippedCopies.map(skippedUndoAllCopyKey)),
     [skippedCopies],
@@ -284,43 +209,14 @@ export function useKeptUndoRecovery({
       entries.filter((entry) => !skippedKeys.has(skippedUndoAllCopyKey(entry))),
     [entries, skippedKeys],
   );
-  const pendingCandidates = React.useMemo(() => {
-    if (!pendingUndoAll) return [];
-    return filterPendingCandidates(pendingUndoAll.remaining, {
-      entries,
-      skippedKeys,
-      pendingSkipped: pendingUndoAll.skipped,
-      tokenFor,
-    });
-  }, [pendingUndoAll, entries, skippedKeys, tokenFor]);
-
-  // A fresh page can rebuild the pending run before the app loads copy tokens.
-  // Fill a missing token only while the exact saved copy is still active. End
-  // the pending run when no usable copy remains, so no stale key stays saved.
-  React.useEffect(() => {
-    if (!pendingUndoAll) return;
-    let changed = false;
-    const remaining = pendingUndoAll.remaining.map((candidate) => {
-      if (candidate.token !== null) return candidate;
-      const key = skippedUndoAllCopyKey(candidate.entry);
-      const active = entries.find(
-        (entry) => entry.id === candidate.entry.id && skippedUndoAllCopyKey(entry) === key,
-      );
-      if (!active) return candidate;
-      const token = tokenFor(candidate.entry.id);
-      if (token === null) return candidate;
-      changed = true;
-      return { ...candidate, token };
-    });
-    if (changed) {
-      setPendingUndoAll({ ...pendingUndoAll, remaining });
-      return;
-    }
-    if (pendingCandidates.length === 0) {
-      setPendingUndoAll(null);
-      setUndoAllMessage(null);
-    }
-  }, [pendingUndoAll, entries, tokenFor, pendingCandidates]);
+  const { pendingUndoAll, setPendingUndoAll, pendingCandidates } = useKeptUndoPendingRun({
+    appReady: app !== null,
+    entries,
+    entriesRef,
+    skippedKeys,
+    tokenFor,
+    setUndoAllMessage,
+  });
 
   const pendingDropped = React.useMemo(() => {
     if (!pendingUndoAll) return [];
