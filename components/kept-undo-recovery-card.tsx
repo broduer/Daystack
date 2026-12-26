@@ -111,12 +111,14 @@ function BatchCopyRow({
   skipped,
   onToggleSkip,
   onUndoDone,
+  previewButtonRef,
 }: {
   entry: KeptUndoRecoveryEntry;
   nowMs: number;
   skipped: boolean;
   onToggleSkip: (id: KeptUndoRecoveryId) => void;
   onUndoDone?: (id: KeptUndoRecoveryId) => void;
+  previewButtonRef?: React.Ref<HTMLButtonElement>;
 }) {
   const [previewOpen, setPreviewOpen] = React.useState(false);
   const togglePreview = React.useCallback(() => {
@@ -150,6 +152,7 @@ function BatchCopyRow({
         </div>
         <div className="flex w-full flex-wrap items-center justify-end gap-1.5 sm:w-auto">
           <Button
+            ref={previewButtonRef}
             type="button"
             variant="secondary"
             size="sm"
@@ -354,6 +357,7 @@ export function KeptUndoRecoveryCard() {
     entries,
     nowMs,
     undoAllMessage,
+    restoredPendingRun,
     remoteMessage,
     canContinue,
     eligibleEntries,
@@ -375,6 +379,9 @@ export function KeptUndoRecoveryCard() {
     handleContinue,
   } = useKeptUndoRecovery({ app, toastContext, preflightBatch });
   const [batchPreviewOpen, setBatchPreviewOpen] = React.useState(false);
+  const [focusFirstBatchRow, setFocusFirstBatchRow] = React.useState(false);
+  const autoPreviewHandledRef = React.useRef(false);
+  const firstBatchRowRef = React.useRef<HTMLButtonElement>(null);
   const [clearAllOpen, setClearAllOpen] = React.useState(false);
   const [batchLive, setBatchLive] = React.useState("");
   const [skipLive, setSkipLive] = React.useState("");
@@ -404,6 +411,22 @@ export function KeptUndoRecoveryCard() {
   React.useEffect(() => {
     if (clearAllOpen && entries.length === 0) setClearAllOpen(false);
   }, [clearAllOpen, entries.length]);
+
+  // A saved Continue run opens straight to the batch preview once per visit.
+  React.useEffect(() => {
+    if (!restoredPendingRun || !canContinue || autoPreviewHandledRef.current) return;
+    autoPreviewHandledRef.current = true;
+    setBatchPreviewOpen(true);
+    setFocusFirstBatchRow(true);
+  }, [canContinue, restoredPendingRun]);
+
+  React.useEffect(() => {
+    if (!batchPreviewOpen || !focusFirstBatchRow) return;
+    const firstRow = firstBatchRowRef.current;
+    if (!firstRow) return;
+    setFocusFirstBatchRow(false);
+    firstRow.focus();
+  }, [batchPreviewOpen, entries.length, focusFirstBatchRow]);
 
   const skippedActiveCount = entries.filter((entry) =>
     batchSkippedCopyKeys.has(skippedUndoAllCopyKey(entry)),
@@ -624,7 +647,7 @@ export function KeptUndoRecoveryCard() {
               batch actions until you unskip them.
             </p>
             <ul className="mt-2 space-y-1.5" aria-label="Active copies in Recovery">
-              {entries.map((entry) => (
+              {entries.map((entry, index) => (
                 <BatchCopyRow
                   key={entry.id}
                   entry={entry}
@@ -632,6 +655,7 @@ export function KeptUndoRecoveryCard() {
                   skipped={batchSkippedCopyKeys.has(skippedUndoAllCopyKey(entry))}
                   onToggleSkip={handleToggleSkip}
                   onUndoDone={handleUndoDone}
+                  previewButtonRef={index === 0 ? firstBatchRowRef : undefined}
                 />
               ))}
             </ul>
