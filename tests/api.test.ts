@@ -50,6 +50,7 @@ function post(body: unknown, headers: Record<string, string> = {}): Request {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -95,6 +96,8 @@ describe("POST /api/parse without an AI key", () => {
 
 describe("POST /api/parse with an AI key", () => {
   it("uses the user's local date and strict JSON schema for the AI request", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-24T03:00:00.000Z"));
     vi.stubEnv("AI_API_KEY", "test-key");
     vi.stubEnv("AI_BASE_URL", "https://ai.example.test/v1");
     vi.stubEnv("AI_MODEL", "test-model");
