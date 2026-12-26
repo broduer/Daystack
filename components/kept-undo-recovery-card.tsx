@@ -1,7 +1,9 @@
 "use client";
 
 import * as React from "react";
+import { Trash2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { RestorePreview } from "@/components/restore-preview";
 import { KeptUndoPreviewPanel } from "@/components/kept-undo-preview-dialog";
 import { useOptionalApp } from "@/components/app-provider";
@@ -11,6 +13,7 @@ import {
   type KeptUndoBatchCheck,
 } from "@/components/use-kept-undo-recovery";
 import { skippedUndoAllCopyKey } from "@/lib/kept-undo-skipped";
+import { clearAllDialogDescription } from "@/lib/kept-undo-clear-all";
 import { keptUndoOutcomeToast } from "@/lib/kept-undo";
 import {
   formatKeptUndoMadeAt,
@@ -100,16 +103,18 @@ function RecoveryPreviewButton({
   );
 }
 
-/** One copy row inside the batch preview panel with its own Preview and Undo. */
+/** One copy row inside the batch preview panel with Preview, Skip, and Undo. */
 function BatchCopyRow({
   entry,
   nowMs,
   skipped,
+  onToggleSkip,
   onUndoDone,
 }: {
   entry: KeptUndoRecoveryEntry;
   nowMs: number;
   skipped: boolean;
+  onToggleSkip: (id: KeptUndoRecoveryId) => void;
   onUndoDone?: (id: KeptUndoRecoveryId) => void;
 }) {
   const [previewOpen, setPreviewOpen] = React.useState(false);
@@ -154,6 +159,21 @@ function BatchCopyRow({
             className="h-11 shrink-0 px-3 text-xs"
           >
             {previewOpen ? "Hide" : "Preview"}
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => onToggleSkip(entry.id)}
+            aria-label={
+              skipped
+                ? `Unskip copy in batch: ${entry.label}`
+                : `Skip copy in batch: ${entry.label}`
+            }
+            data-kept-undo-batch-row-skip
+            className="h-11 shrink-0 px-3 text-xs"
+          >
+            {skipped ? "Unskip" : "Skip"}
           </Button>
           <CopyUndoButton entry={entry} onDone={onUndoDone} scope="batch" />
         </div>
@@ -293,7 +313,7 @@ function batchPreviewNote(
   hasReady: boolean,
 ): string {
   if (!hasEntries) {
-    return "No copies are ready to restore. Skipped copies stay skipped.";
+    return "No copies are ready to restore. Use Unskip to put a copy back in the batch.";
   }
   if (!hasReady) {
     return "No copies are ready to restore. Copies that cannot restore are dropped with the reason.";
@@ -333,6 +353,7 @@ export function KeptUndoRecoveryCard() {
     entries,
     nowMs,
     undoAllMessage,
+    remoteMessage,
     canContinue,
     eligibleEntries,
     batchEntries,
@@ -341,14 +362,85 @@ export function KeptUndoRecoveryCard() {
     batchSkippedCopyKeys,
     batchDropped,
     clearBatchDropped,
+    canUndoClear,
+    handleToggleSkip,
+    handleSkipAll,
+    handleUnskipAll,
     handleClear,
+    handleClearAll,
+    handleUndoClear,
     handleUndoDone,
     handleUndoAll,
     handleContinue,
   } = useKeptUndoRecovery({ app, toastContext, preflightBatch });
   const [batchPreviewOpen, setBatchPreviewOpen] = React.useState(false);
+  const [clearAllOpen, setClearAllOpen] = React.useState(false);
   const [batchLive, setBatchLive] = React.useState("");
   const [skipLive, setSkipLive] = React.useState("");
+  const sectionRef = React.useRef<HTMLElement>(null);
+  const recoveryHeadingRef = React.useRef<HTMLHeadingElement>(null);
+  const clearAllButtonRef = React.useRef<HTMLButtonElement>(null);
+  const messageRef = React.useRef<HTMLParagraphElement>(null);
+  const pendingRowFocusRef = React.useRef<{
+    removedId: KeptUndoRecoveryId;
+    nextId: KeptUndoRecoveryId | "section";
+  } | null>(null);
+  const returnFocusToClearAllRef = React.useRef(false);
+  const focusMessageAfterClearAllRef = React.useRef(false);
+
+  const closeClearAll = React.useCallback(() => {
+    returnFocusToClearAllRef.current = true;
+    setClearAllOpen(false);
+  }, []);
+
+  // After a row is undone or cleared, move focus to the next row button, or to
+  // the Recovery heading when no row is left, so keyboard users keep their
+  // place. If Undo refuses and the row stays, focus stays on that row.
+  React.useEffect(() => {
+    const pending = pendingRowFocusRef.current;
+    if (pending === null) return;
+    if (entries.some((entry) => entry.id === pending.removedId)) {
+      pendingRowFocusRef.current = null;
+      return;
+    }
+    pendingRowFocusRef.current = null;
+    if (pending.nextId === "section") {
+      recoveryHeadingRef.current?.focus();
+      return;
+    }
+    const row = sectionRef.current?.querySelector(
+      `[data-kept-undo-history-row="${pending.nextId}"]`,
+    );
+    const button = row?.querySelector<HTMLElement>("button");
+    (button ?? recoveryHeadingRef.current)?.focus();
+  }, [entries]);
+
+  // Return focus to the Clear all button after cancel, or to the result
+  // message after a confirmed Clear all.
+  React.useEffect(() => {
+    if (clearAllOpen) return;
+    if (returnFocusToClearAllRef.current) {
+      returnFocusToClearAllRef.current = false;
+      (clearAllButtonRef.current ?? recoveryHeadingRef.current)?.focus();
+    }
+    if (focusMessageAfterClearAllRef.current) {
+      focusMessageAfterClearAllRef.current = false;
+      (messageRef.current ?? recoveryHeadingRef.current)?.focus();
+    }
+  }, [clearAllOpen]);
+
+  const scheduleRowFocus = React.useCallback(
+    (id: KeptUndoRecoveryId) => {
+      const index = entries.findIndex((entry) => entry.id === id);
+      if (index < 0) return;
+      const next = entries[index + 1] ?? entries[index - 1];
+      pendingRowFocusRef.current = {
+        removedId: id,
+        nextId: next ? next.id : "section",
+      };
+    },
+    [entries],
+  );
   const skippedSignature = batchSkippedLabels.join("\u0000");
   const previousSkippedRef = React.useRef<string | null>(null);
   const skipBaselineReadyRef = React.useRef(false);
@@ -357,6 +449,21 @@ export function KeptUndoRecoveryCard() {
     if (!undoAllMessage) return;
     setBatchLive(undoAllMessage);
   }, [undoAllMessage]);
+
+  React.useEffect(() => {
+    if (clearAllOpen && entries.length === 0) setClearAllOpen(false);
+  }, [clearAllOpen, entries.length]);
+
+  const skippedActiveCount = entries.filter((entry) =>
+    batchSkippedCopyKeys.has(skippedUndoAllCopyKey(entry)),
+  ).length;
+  const anyActiveSkipped = skippedActiveCount > 0;
+  const allActiveSkipped = entries.length > 0 && skippedActiveCount === entries.length;
+  const clearAllDescription = clearAllDialogDescription(
+    entries.length,
+    skippedActiveCount,
+    canContinue,
+  );
 
   // Announce skip changes on Settings as a polite status update. The global
   // skip notice suppresses its own live region on Settings to avoid doubles.
@@ -387,14 +494,17 @@ export function KeptUndoRecoveryCard() {
 
   return (
     <section
+      ref={sectionRef}
       id="settings-recovery"
       aria-labelledby="settings-recovery-title"
       className="mt-7 scroll-mt-24 rounded-[2rem] border border-line bg-surface/80 p-4 shadow-card sm:p-6"
     >
       <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-faint">Recovery</p>
       <h2
+        ref={recoveryHeadingRef}
         id="settings-recovery-title"
-        className="mt-2 font-display text-2xl font-semibold leading-tight tracking-[-0.02em] text-ink"
+        tabIndex={-1}
+        className="mt-2 font-display text-2xl font-semibold leading-tight tracking-[-0.02em] text-ink focus:outline-none"
       >
         Kept Undo copies.
       </h2>
@@ -419,10 +529,14 @@ export function KeptUndoRecoveryCard() {
       <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
         Every active Undo copy is kept for 24 hours. Preview shows what an Undo will restore without
         changing anything. Preview batch shows the combined result, lists each copy with its own
-        Preview and Undo buttons, and holds Undo all or Continue. Every batch action checks each
-        copy again before writing; a copy that cannot restore is dropped with the reason, and ready
-        copies still run. Undo puts it back. Clear removes the copy right away. Undo all runs the
-        list from newest to oldest. Continue checks the remaining copies the same way.
+        Preview, Skip, and Undo buttons, and holds Undo all or Continue. Skip keeps a copy out of the
+        batch until you press Unskip; the copy stays saved. Skip all and Unskip all do the same for
+        every active copy. Every batch action checks each copy again before writing; a copy that
+        cannot restore is dropped with the reason, and ready copies still run. Undo puts it back.
+        Clear removes one copy right away. Clear all removes every active copy, including skipped
+        copies, after you confirm. The latest Clear or Clear all keeps a safety copy for 5 minutes,
+        so you can press Undo clear. Undo all runs the list from newest to oldest. Continue checks the
+        remaining copies the same way. One tab runs a batch at a time.
       </p>
       {entries.length > 0 ? (
         <div className="mt-4 flex flex-wrap items-end justify-between gap-2">
@@ -471,6 +585,20 @@ export function KeptUndoRecoveryCard() {
                 </Button>
               ) : null
             ) : null}
+            <Button
+              ref={clearAllButtonRef}
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={!app}
+              onClick={() => setClearAllOpen(true)}
+              aria-label="Clear all active copies"
+              data-kept-undo-clear-all
+              className="h-11 shrink-0 px-3 text-xs text-danger hover:bg-danger/10 hover:text-danger"
+            >
+              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden="true" />
+              Clear all
+            </Button>
           </div>
         </div>
       ) : null}
@@ -505,16 +633,44 @@ export function KeptUndoRecoveryCard() {
             data-kept-undo-batch-rows
             className="rounded-2xl border border-line/70 bg-canvas/40 px-3 py-2.5"
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-bold text-ink">Active copies</h3>
-              <span className="rounded-full border border-line px-2 py-0.5 text-[10px] font-bold text-muted">
-                {entries.length} {entries.length === 1 ? "copy" : "copies"}
-              </span>
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                <span className="rounded-full border border-line px-2 py-0.5 text-[10px] font-bold text-muted">
+                  {entries.length} {entries.length === 1 ? "copy" : "copies"}
+                </span>
+                {!allActiveSkipped ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleSkipAll}
+                    aria-label="Skip all active copies"
+                    data-kept-undo-batch-skip-all
+                    className="h-11 shrink-0 px-3 text-xs"
+                  >
+                    Skip all
+                  </Button>
+                ) : null}
+                {anyActiveSkipped ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleUnskipAll}
+                    aria-label="Unskip all active copies"
+                    data-kept-undo-batch-unskip-all
+                    className="h-11 shrink-0 px-3 text-xs"
+                  >
+                    Unskip all
+                  </Button>
+                ) : null}
+              </div>
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-muted">
               {batchEntries.length} {batchEntries.length === 1 ? "copy" : "copies"} in this
-              batch. Undo or preview one copy on its own. Skipped copies stay out of the batch
-              actions.
+              batch. Preview, undo, or skip one copy on its own. Skipped copies stay out of the
+              batch actions until you unskip them.
             </p>
             <ul className="mt-2 space-y-1.5" aria-label="Active copies in Recovery">
               {entries.map((entry) => (
@@ -523,6 +679,7 @@ export function KeptUndoRecoveryCard() {
                   entry={entry}
                   nowMs={nowMs}
                   skipped={batchSkippedCopyKeys.has(skippedUndoAllCopyKey(entry))}
+                  onToggleSkip={handleToggleSkip}
                   onUndoDone={handleUndoDone}
                 />
               ))}
@@ -599,20 +756,70 @@ export function KeptUndoRecoveryCard() {
           </ul>
         </div>
       ) : null}
-      {undoAllMessage ? (
+      {remoteMessage ? (
         <p
-          data-kept-undo-all-message
-          className="mt-3 rounded-2xl border border-line/70 bg-canvas/40 px-3 py-2 text-[11px] leading-relaxed text-muted"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          data-kept-undo-remote-message
+          className="mt-3 rounded-2xl border border-warn/30 bg-warn/[0.06] px-3 py-2 text-[11px] leading-relaxed text-muted"
         >
-          {undoAllMessage}
+          {remoteMessage}
         </p>
+      ) : null}
+      {undoAllMessage || canUndoClear ? (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          {undoAllMessage ? (
+            <p
+              ref={messageRef}
+              tabIndex={-1}
+              data-kept-undo-all-message
+              className="min-w-0 flex-1 rounded-2xl border border-line/70 bg-canvas/40 px-3 py-2 text-[11px] leading-relaxed text-muted focus:outline-none"
+            >
+              {undoAllMessage}
+            </p>
+          ) : (
+            <span className="flex-1" />
+          )}
+          {canUndoClear ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handleUndoClear}
+              data-kept-undo-undo-clear
+              className="h-11 shrink-0 px-3 text-xs"
+            >
+              <Undo2 className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden="true" />
+              Undo clear
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       <KeptUndoRecoveryList
         entries={entries}
         nowMs={nowMs}
         skippedCopyKeys={skippedCopyKeys}
-        onClear={handleClear}
-        onUndoDone={handleUndoDone}
+        onClear={(id) => {
+          scheduleRowFocus(id);
+          handleClear(id);
+        }}
+        onUndoDone={(id) => {
+          scheduleRowFocus(id);
+          handleUndoDone(id);
+        }}
+      />
+      <ConfirmDialog
+        open={clearAllOpen}
+        onClose={closeClearAll}
+        title="Clear all active copies?"
+        description={clearAllDescription}
+        confirmLabel="Clear all copies"
+        onConfirm={() => {
+          setClearAllOpen(false);
+          focusMessageAfterClearAllRef.current = true;
+          handleClearAll();
+        }}
       />
     </section>
   );

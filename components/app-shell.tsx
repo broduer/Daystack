@@ -21,10 +21,11 @@ import { BackupControls } from "@/components/backup-controls";
 import { CardDeepLinkOpener } from "@/components/card-deep-link";
 import { KeptUndoNotices } from "@/components/kept-undo-notices";
 import { KeptUndoSkipNotice } from "@/components/kept-undo-skip-notice";
+import { KeptUndoPendingNotice } from "@/components/kept-undo-pending-notice";
+import { KeptUndoRecoveryNotice } from "@/components/kept-undo-recovery-notice";
 import { DueReminderRunner } from "@/components/due-reminder-runner";
 import { Logo, LogoMark } from "@/components/logo";
-import { Button } from "@/components/ui/button";
-import { Modal } from "@/components/ui/modal";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 import { useApp } from "@/components/app-provider";
 import { useShellDialogs } from "@/components/use-shell-dialogs";
@@ -294,6 +295,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       >
         <div className="mx-auto w-full max-w-[74rem] px-4 pt-6 sm:px-6 lg:px-10 lg:pt-11">
           {hydrated ? <KeptUndoSkipNotice announce={!settingsActive} /> : null}
+          {hydrated && !settingsActive ? <KeptUndoRecoveryNotice /> : null}
+          {hydrated && !settingsActive ? <KeptUndoPendingNotice /> : null}
           {hydrated ? <KeptUndoNotices /> : null}
           {hydrated ? (
             children
@@ -351,39 +354,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </ul>
       </nav>
 
-      <Modal
+      <ConfirmDialog
         open={demoDialogOpen}
         onClose={closeDialog}
         title="Load demo mode?"
         description="This replaces the cards on this device with the Daystack demo stack. Your current items will be removed."
-        footer={
-          <>
-            <Button variant="ghost" onClick={closeDialog}>
-              Keep my data
-            </Button>
-            <Button variant="primary" onClick={loadDemoNow}>
-              <Sparkles className="h-4 w-4" strokeWidth={2} />
-              Load demo
-            </Button>
-          </>
-        }
+        cancelLabel="Keep my data"
+        confirmLabel="Load demo"
+        confirmVariant="primary"
+        confirmIcon={<Sparkles className="h-4 w-4" strokeWidth={2} aria-hidden="true" />}
+        onConfirm={loadDemoNow}
       />
 
-      <Modal
+      <ConfirmDialog
         open={clearDialogOpen}
         onClose={closeDialog}
         title="Clear all local data?"
         description="This removes every card and checklist item saved in this browser. It cannot be undone."
-        footer={
-          <>
-            <Button variant="ghost" onClick={closeDialog}>
-              Cancel
-            </Button>
-            <Button variant="danger" onClick={confirmClear}>
-              Clear everything
-            </Button>
-          </>
-        }
+        confirmLabel="Clear everything"
+        onConfirm={confirmClear}
       />
     </div>
   );

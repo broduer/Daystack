@@ -1,5 +1,14 @@
 import type { KeptUndoStorage } from "./kept-undo";
 
+const LOCAL_STORAGE_EVENT_FLAG = "daystackLocalNotification";
+
+type LocalStorageEvent = Event & { daystackLocalNotification?: boolean };
+
+/** True for a storage event sent by this tab, not by another tab. */
+export function isLocalStorageNotification(event: Event): boolean {
+  return Boolean((event as LocalStorageEvent)[LOCAL_STORAGE_EVENT_FLAG]);
+}
+
 /** Tells this tab that a storage key changed, as other tabs get natively. */
 export function notifyBrowserStorageKey(key: string, value: string | null): void {
   if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
@@ -12,6 +21,7 @@ export function notifyBrowserStorageKey(key: string, value: string | null): void
       Object.defineProperty(event, "key", { value });
       Object.defineProperty(event, "newValue", { value });
     }
+    Object.defineProperty(event, LOCAL_STORAGE_EVENT_FLAG, { value: true });
     window.dispatchEvent(event);
   } catch {
     // An environment without events has no mounted listener to notify.
@@ -49,6 +59,22 @@ export function getBrowserUndoStorage(): KeptUndoStorage | null {
     },
     removeItem(key) {
       window.localStorage.removeItem(key);
+    },
+  };
+}
+
+/** Tab-scoped storage that survives a reload but does not leak to other tabs. */
+export function getBrowserSessionStorage(): KeptUndoStorage | null {
+  if (typeof window === "undefined") return null;
+  return {
+    getItem(key) {
+      return window.sessionStorage.getItem(key);
+    },
+    setItem(key, value) {
+      window.sessionStorage.setItem(key, value);
+    },
+    removeItem(key) {
+      window.sessionStorage.removeItem(key);
     },
   };
 }

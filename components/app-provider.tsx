@@ -44,10 +44,14 @@ import {
   type FocusLogEntry,
 } from "@/lib/focus-log";
 import {
+  getBrowserSessionStorage,
   getBrowserUndoStorage,
   readBrowserStorageValue,
   restoreBrowserStorageValue,
 } from "@/lib/browser-storage";
+import { persistClearedUndoSnapshot } from "@/lib/kept-undo-cleared";
+import { persistStoredPendingUndoAll } from "@/lib/kept-undo-pending";
+import { persistStoredSkippedUndoAllCopies } from "@/lib/kept-undo-skipped";
 import { usePantryStore } from "@/components/use-pantry-store";
 import { PANTRY_SECTION_NAMES, pantrySectionStorageKey } from "@/lib/pantry-store";
 import { useReviewStore } from "@/components/use-review-store";
@@ -804,6 +808,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const clearLocalLogs = React.useCallback((options?: { keepItemHistory?: boolean }) => {
     clearKeptUndos();
+    persistClearedUndoSnapshot(getBrowserUndoStorage(), null);
+    persistStoredSkippedUndoAllCopies(getBrowserUndoStorage(), []);
+    persistStoredPendingUndoAll(getBrowserSessionStorage(), null);
     clearRestoreUndo();
     clearReviewLogLocal();
     clearReminderLocal();
