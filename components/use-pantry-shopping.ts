@@ -33,6 +33,7 @@ import {
 } from "@/lib/shopping-trip";
 import { formatShortDate, parseIso, toDateInputValue } from "@/lib/dates";
 import { keptUndoFailureDescription } from "@/lib/kept-undo";
+import { keptUndoStorageFullToast } from "@/lib/kept-undo-storage";
 import { shoppingTripKeptUndoCopyMeta } from "@/lib/kept-undo-catalog";
 
 export interface PantryOfferView {
@@ -49,12 +50,14 @@ function persistTripDraft(draft: ShoppingTripDraft): void {
   }
 }
 
-function persistTripSummary(record: ShoppingTripSummaryRecord): void {
-  if (typeof window === "undefined") return;
+function persistTripSummary(record: ShoppingTripSummaryRecord): boolean {
+  if (typeof window === "undefined") return false;
   try {
     persistStoredShoppingTripSummary(window.localStorage, record);
+    return true;
   } catch (error) {
     console.warn("[daystack] Could not save the shopping trip summary.", error);
+    return false;
   }
 }
 
@@ -411,8 +414,12 @@ export function usePantryShopping(now: Date) {
       summary: completed,
       completedAt: new Date().toISOString(),
     };
+    if (!persistTripSummary(record)) {
+      // Keep the earlier summary on screen when the new copy cannot be saved.
+      toast(keptUndoStorageFullToast());
+      return;
+    }
     setTripSummaryRecord(record);
-    persistTripSummary(record);
   };
 
   const undoTrip = () => {

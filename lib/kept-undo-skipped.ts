@@ -106,19 +106,21 @@ export function readStoredSkippedUndoAllCopies(storage: SkippedCopyStorage | nul
 export function persistStoredSkippedUndoAllCopies(
   storage: SkippedCopyStorage | null,
   copies: readonly SkippedUndoAllCopy[],
-): void {
-  if (!storage) return;
+): boolean {
+  if (!storage) return true;
   try {
     if (copies.length === 0) {
       storage.removeItem(SKIPPED_UNDO_ALL_STORAGE_KEY);
-      return;
+      return true;
     }
     storage.setItem(
       SKIPPED_UNDO_ALL_STORAGE_KEY,
       JSON.stringify({ version: 1, skipped: copies }),
     );
+    return true;
   } catch {
     // Storage may be blocked; in-memory skips still apply to this screen.
+    return false;
   }
 }
 

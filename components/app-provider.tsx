@@ -52,6 +52,8 @@ import {
 import { persistClearedUndoSnapshot } from "@/lib/kept-undo-cleared";
 import { persistStoredPendingUndoAll } from "@/lib/kept-undo-pending";
 import { persistStoredSkippedUndoAllCopies } from "@/lib/kept-undo-skipped";
+import { keptUndoStorageFullToast } from "@/lib/kept-undo-storage";
+import { useOptionalToast } from "@/components/ui/toast";
 import { usePantryStore } from "@/components/use-pantry-store";
 import { PANTRY_SECTION_NAMES, pantrySectionStorageKey } from "@/lib/pantry-store";
 import { useReviewStore } from "@/components/use-review-store";
@@ -320,11 +322,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       focusHistoryAccess,
     ],
   );
+  const toastContext = useOptionalToast();
+  const handleKeptUndoSaveFailed = React.useCallback(() => {
+    toastContext?.toast(keptUndoStorageFullToast());
+  }, [toastContext]);
   // One engine instance owns every kept Undo slot for the whole app.
   const keptUndoSlots = useKeptUndoSlots({
     readPantryData,
     applyPantryData,
     clearAccess: clearUndoAccess,
+    onSaveFailed: handleKeptUndoSaveFailed,
   });
   const {
     reviewLogUndo,
@@ -364,6 +371,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     getReviewEntries: getReviewLogEntries,
     setReviewEntries: setReviewLogEntries,
     clearKeptUndos,
+    onSaveFailed: handleKeptUndoSaveFailed,
   });
   const { exportBackup, createRestoreSession, applyRestore } = useBackupTools({
     stateRef,

@@ -776,8 +776,7 @@ export function KeptUndoRecoveryCard() {
         nowMs={nowMs}
         skippedCopyKeys={skippedCopyKeys}
         onClear={(id) => {
-          scheduleRowFocus(id);
-          handleClear(id);
+          if (handleClear(id)) scheduleRowFocus(id);
         }}
         onUndoDone={(id) => {
           scheduleRowFocus(id);

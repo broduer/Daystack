@@ -45,6 +45,8 @@ interface UseRestoreUndoOptions {
   getReviewEntries: () => ReviewMoveLogEntry[];
   setReviewEntries: (next: ReviewMoveLogEntry[]) => void;
   clearKeptUndos: () => void;
+  /** Called when browser storage refuses the restore Undo copy write. */
+  onSaveFailed?: () => void;
 }
 
 /**
@@ -61,6 +63,7 @@ export function useRestoreUndo({
   getReviewEntries,
   setReviewEntries,
   clearKeptUndos,
+  onSaveFailed,
 }: UseRestoreUndoOptions) {
   const [record, setRecord] = React.useState<RestoreUndoRecord | null>(null);
   const recordRef = React.useRef<RestoreUndoRecord | null>(null);
@@ -117,7 +120,7 @@ export function useRestoreUndo({
 
   /**
    * Saves a pre-restore snapshot and only then offers Undo. If the write fails,
-   * the earlier saved copy is removed too, so Undo never points at stale state.
+   * the earlier saved copy stays on screen and the caller shows one message.
    */
   const save = React.useCallback((next: RestoreUndoRecord): boolean => {
     try {
@@ -129,11 +132,10 @@ export function useRestoreUndo({
       return true;
     } catch (error) {
       console.warn("[daystack] Could not save the restore Undo snapshot.", error);
-      clearBrowserStorageValue(RESTORE_UNDO_STORAGE_KEY);
-      updateRecord(null);
+      onSaveFailed?.();
       return false;
     }
-  }, [updateRecord]);
+  }, [onSaveFailed, updateRecord]);
 
   const clear = React.useCallback(() => {
     clearBrowserStorageValue(RESTORE_UNDO_STORAGE_KEY);

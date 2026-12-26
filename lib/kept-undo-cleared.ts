@@ -113,19 +113,21 @@ export function captureClearedUndoSnapshot(
 export function persistClearedUndoSnapshot(
   storage: ClearedStorage | null,
   snapshot: ClearedUndoSnapshot | null,
-): void {
-  if (!storage) return;
+): boolean {
+  if (!storage) return snapshot === null;
   try {
     if (snapshot === null) {
       storage.removeItem(CLEARED_UNDO_ALL_STORAGE_KEY);
-      return;
+      return true;
     }
     storage.setItem(
       CLEARED_UNDO_ALL_STORAGE_KEY,
       JSON.stringify({ version: 1, ...snapshot }),
     );
+    return true;
   } catch {
-    // Storage may be blocked; Undo clear is not ready after a reload.
+    // Storage may be full or blocked; the caller keeps the copies on screen.
+    return false;
   }
 }
 
@@ -160,13 +162,28 @@ export function readClearedUndoSnapshot(
 export interface RestoreClearedUndoResult {
   restoredKeys: string[];
   keptKeys: string[];
+  /** True when a write failed; any written copies were rolled back. */
+  storageFailed: boolean;
   skipped: SkippedUndoAllCopy[];
   skippedChanged: boolean;
+}
+
+function removeWrittenKeys(storage: ClearedStorage | null, keys: readonly string[]): void {
+  if (!storage) return;
+  for (const key of [...keys].reverse()) {
+    try {
+      storage.removeItem(key);
+    } catch {
+      // Storage is already failing; the rollback is best effort.
+    }
+  }
 }
 
 /**
  * Puts cleared records back into empty slots only. A newer copy in the same
  * slot stays in place. Saved skips return for copies that are active again.
+ * A failed write rolls back every copy this call wrote and keeps the safety
+ * copy in storage.
  */
 export function restoreClearedUndoSnapshot(
   storage: ClearedStorage | null,
@@ -174,6 +191,8 @@ export function restoreClearedUndoSnapshot(
 ): RestoreClearedUndoResult {
   const restoredKeys: string[] = [];
   const keptKeys: string[] = [];
+  const writtenKeys: string[] = [];
+  let storageFailed = false;
   if (storage) {
     for (const copy of snapshot.copies) {
       try {
@@ -181,13 +200,26 @@ export function restoreClearedUndoSnapshot(
         if (current === null) {
           storage.setItem(copy.key, copy.raw);
           restoredKeys.push(copy.key);
+          writtenKeys.push(copy.key);
         } else {
           keptKeys.push(copy.key);
         }
       } catch {
-        keptKeys.push(copy.key);
+        storageFailed = true;
+        break;
       }
     }
+  }
+  if (storageFailed) {
+    removeWrittenKeys(storage, writtenKeys);
+    const skipped = readStoredSkippedUndoAllCopies(storage);
+    return {
+      restoredKeys: [],
+      keptKeys,
+      storageFailed: true,
+      skipped,
+      skippedChanged: false,
+    };
   }
   const currentSkipped = readStoredSkippedUndoAllCopies(storage);
   let skipped = currentSkipped;
@@ -211,12 +243,22 @@ export function restoreClearedUndoSnapshot(
       skipped = [...skipped, copy];
     }
     if (!sameSkippedUndoAllCopies(skipped, currentSkipped)) {
-      persistStoredSkippedUndoAllCopies(storage, skipped);
+      if (!persistStoredSkippedUndoAllCopies(storage, skipped)) {
+        removeWrittenKeys(storage, writtenKeys);
+        return {
+          restoredKeys: [],
+          keptKeys,
+          storageFailed: true,
+          skipped: currentSkipped,
+          skippedChanged: false,
+        };
+      }
     }
   }
   return {
     restoredKeys,
     keptKeys,
+    storageFailed: false,
     skipped,
     skippedChanged: !sameSkippedUndoAllCopies(skipped, currentSkipped),
   };

@@ -67,10 +67,13 @@ export function useKeptUndoSlots({
   readPantryData,
   applyPantryData,
   clearAccess,
+  onSaveFailed,
 }: {
   readPantryData?: () => PantryDataState;
   applyPantryData?: (data: PantryDataState) => void;
   clearAccess?: KeptUndoClearAccess;
+  /** Called when browser storage refuses a kept Undo write, such as when full. */
+  onSaveFailed?: () => void;
 }): KeptUndoSlotsApi {
   const [records, setRecords] = React.useState<RecordsMap>({});
   const recordsRef = React.useRef<RecordsMap>({});
@@ -80,6 +83,8 @@ export function useKeptUndoSlots({
   const versionRef = React.useRef<Partial<Record<KeptSlotId, number>>>({});
   const clearAccessRef = React.useRef(clearAccess);
   clearAccessRef.current = clearAccess;
+  const onSaveFailedRef = React.useRef(onSaveFailed);
+  onSaveFailedRef.current = onSaveFailed;
 
   const bumpVersion = React.useCallback((id: KeptSlotId) => {
     versionRef.current[id] = (versionRef.current[id] ?? 0) + 1;
@@ -222,15 +227,10 @@ export function useKeptUndoSlots({
           serializedRef.current[slot.id] = raw;
           notifyBrowserStorageKey(slot.key, raw);
         } catch (error) {
+          // Keep the existing stored and on-screen copy unchanged, then tell
+          // the user once that storage refused the new save.
           console.warn("[daystack] Could not save the kept Undo snapshot.", error);
-          try {
-            slot.store.clear(storage);
-          } catch {
-            // Storage is already failing; the old copy is gone.
-          }
-          clearBrowserStorageValue(slot.key);
-          serializedRef.current[slot.id] = null;
-          setSlotRecord(slot.id, null);
+          onSaveFailedRef.current?.();
           return false;
         }
       }

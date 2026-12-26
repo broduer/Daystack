@@ -27,6 +27,7 @@ import {
   type SkippedUndoAllCopy,
 } from "@/lib/kept-undo-skipped";
 import type { PreviewDroppedCopy } from "@/lib/kept-undo-batch";
+import { KEPT_UNDO_STORAGE_FULL_MESSAGE } from "@/lib/kept-undo-storage";
 
 export interface UseKeptUndoClearActionsOptions {
   entriesRef: { current: KeptUndoRecoveryEntry[] };
@@ -44,7 +45,8 @@ export interface UseKeptUndoClearActionsOptions {
 }
 
 export interface KeptUndoClearActions {
-  handleClear: (id: KeptUndoRecoveryId) => void;
+  /** Clears one row and returns false when storage kept it on screen. */
+  handleClear: (id: KeptUndoRecoveryId) => boolean;
   handleClearAll: () => void;
   handleUndoClear: () => void;
 }
@@ -68,12 +70,24 @@ export function useKeptUndoClearActions({
   endPendingRun,
   reportClearAllBusy,
 }: UseKeptUndoClearActionsOptions): KeptUndoClearActions {
+  const failStorageFull = React.useCallback(() => {
+    clearRemoteNotice();
+    setUndoAllMessage(KEPT_UNDO_STORAGE_FULL_MESSAGE);
+  }, [clearRemoteNotice, setUndoAllMessage]);
+
   const handleClear = React.useCallback(
-    (id: KeptUndoRecoveryId) => {
+    (id: KeptUndoRecoveryId): boolean => {
       const storage = getBrowserUndoStorage();
       const key = keptUndoStorageKey(id);
       const snapshot = captureClearedUndoSnapshot(storage, "one", Date.now(), key);
-      if (snapshot.copies.length > 0) persistClearedUndoSnapshot(storage, snapshot);
+      if (
+        snapshot.copies.length > 0 &&
+        !persistClearedUndoSnapshot(storage, snapshot)
+      ) {
+        // Keep every copy on screen when the safety copy cannot be saved.
+        failStorageFull();
+        return false;
+      }
       setClearedSnapshot(snapshot.copies.length > 0 ? snapshot : null);
       clearRemoteNotice();
       clearBrowserStorageValue(key);
@@ -85,10 +99,12 @@ export function useKeptUndoClearActions({
       endPendingRun();
       setBatchDropped([]);
       refresh();
+      return true;
     },
     [
       clearRemoteNotice,
       endPendingRun,
+      failStorageFull,
       refresh,
       setBatchDropped,
       setClearedSnapshot,
@@ -105,7 +121,14 @@ export function useKeptUndoClearActions({
     const storage = getBrowserUndoStorage();
     const outcome = runWithUndoAllClaim(storage, batchOwner, Date.now(), () => {
       const snapshot = captureClearedUndoSnapshot(storage, "all", Date.now());
-      if (snapshot.copies.length > 0) persistClearedUndoSnapshot(storage, snapshot);
+      if (
+        snapshot.copies.length > 0 &&
+        !persistClearedUndoSnapshot(storage, snapshot)
+      ) {
+        // Keep every copy on screen when the safety copy cannot be saved.
+        failStorageFull();
+        return;
+      }
       setClearedSnapshot(snapshot.copies.length > 0 ? snapshot : null);
       clearRemoteNotice();
       clearAllStoredKeptUndos(storage, (key) => notifyBrowserStorageKey(key, null));
@@ -122,6 +145,7 @@ export function useKeptUndoClearActions({
     clearRemoteNotice,
     endPendingRun,
     entriesRef,
+    failStorageFull,
     refresh,
     reportClearAllBusy,
     setBatchDropped,
@@ -140,6 +164,11 @@ export function useKeptUndoClearActions({
       return;
     }
     const result = restoreClearedUndoSnapshot(storage, snapshot);
+    if (result.storageFailed) {
+      // Keep the safety copy and every visible copy when storage is full.
+      failStorageFull();
+      return;
+    }
     persistClearedUndoSnapshot(storage, null);
     setClearedSnapshot(null);
     if (result.skippedChanged) updateSkipped(result.skipped);
@@ -156,6 +185,7 @@ export function useKeptUndoClearActions({
   }, [
     clearRemoteNotice,
     entriesRef,
+    failStorageFull,
     refresh,
     setClearedSnapshot,
     setUndoAllMessage,
