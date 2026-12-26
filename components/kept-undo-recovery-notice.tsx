@@ -1,8 +1,6 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
-import { X } from "lucide-react";
 import {
   getBrowserUndoStorage,
   isLocalStorageNotification,
@@ -13,6 +11,7 @@ import {
   type KeptUndoRecoveryEntry,
 } from "@/lib/kept-undo-catalog";
 import { KEPT_UNDO_KEYS } from "@/lib/kept-undo-keys";
+import { KeptUndoNoticeBanner } from "@/components/kept-undo-notice-banner";
 import {
   noteRemoteBurstEvent,
   remoteBurstOutcome,
@@ -82,43 +81,14 @@ export function KeptUndoRecoveryNotice() {
   }, []);
 
   return (
-    <>
-      <p
-        data-kept-undo-recovery-notice-live
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        className="sr-only"
-      >
-        {notice?.message ?? ""}
-      </p>
-      {notice ? (
-        <div
-          data-kept-undo-recovery-notice
-          className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-warn/30 bg-warn/[0.07] px-3 py-2"
-        >
-          <p className="min-w-0 flex-1 text-[11px] font-semibold leading-relaxed text-ink">
-            {notice.message}
-          </p>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Link
-              href="/settings#settings-recovery"
-              data-kept-undo-recovery-notice-link
-              className="inline-flex min-h-11 items-center rounded-full border border-line bg-canvas/60 px-3 text-xs font-bold text-accent transition hover:border-accent/40 hover:bg-accent/10"
-            >
-              Open Recovery
-            </Link>
-            <button
-              type="button"
-              onClick={() => setNotice(null)}
-              aria-label="Dismiss Recovery notice"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-faint transition hover:bg-white/[0.06] hover:text-ink"
-            >
-              <X className="h-4 w-4" strokeWidth={1.8} />
-            </button>
-          </div>
-        </div>
-      ) : null}
-    </>
+    <KeptUndoNoticeBanner
+      message={notice?.message ?? null}
+      tone="warn"
+      liveDataAttribute="data-kept-undo-recovery-notice-live"
+      bannerDataAttribute="data-kept-undo-recovery-notice"
+      linkDataAttribute="data-kept-undo-recovery-notice-link"
+      dismissLabel="Dismiss Recovery notice"
+      onDismiss={() => setNotice(null)}
+    />
   );
 }

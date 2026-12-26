@@ -1,8 +1,6 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
-import { X } from "lucide-react";
 import {
   getBrowserSessionStorage,
   getBrowserUndoStorage,
@@ -12,6 +10,7 @@ import {
   PENDING_UNDO_ALL_CHANGED_EVENT,
   readStoredPendingContinueNotice,
 } from "@/lib/kept-undo-pending";
+import { KeptUndoNoticeBanner } from "@/components/kept-undo-notice-banner";
 
 /**
  * Shows a short notice outside Settings when this tab has a pending Continue
@@ -46,43 +45,14 @@ export function KeptUndoPendingNotice() {
   const visible = message !== null && message !== dismissed ? message : null;
 
   return (
-    <>
-      <p
-        data-kept-undo-pending-live
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        className="sr-only"
-      >
-        {visible ?? ""}
-      </p>
-      {visible ? (
-        <div
-          data-kept-undo-pending-notice
-          className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-accent/30 bg-accent/[0.07] px-3 py-2"
-        >
-          <p className="min-w-0 flex-1 text-[11px] font-semibold leading-relaxed text-ink">
-            {visible}
-          </p>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Link
-              href="/settings#settings-recovery"
-              data-kept-undo-pending-notice-link
-              className="inline-flex min-h-11 items-center rounded-full border border-line bg-canvas/60 px-3 text-xs font-bold text-accent transition hover:border-accent/40 hover:bg-accent/10"
-            >
-              Open Recovery
-            </Link>
-            <button
-              type="button"
-              onClick={() => setDismissed(visible)}
-              aria-label="Dismiss Continue notice"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-faint transition hover:bg-white/[0.06] hover:text-ink"
-            >
-              <X className="h-4 w-4" strokeWidth={1.8} />
-            </button>
-          </div>
-        </div>
-      ) : null}
-    </>
+    <KeptUndoNoticeBanner
+      message={visible}
+      tone="accent"
+      liveDataAttribute="data-kept-undo-pending-live"
+      bannerDataAttribute="data-kept-undo-pending-notice"
+      linkDataAttribute="data-kept-undo-pending-notice-link"
+      dismissLabel="Dismiss Continue notice"
+      onDismiss={() => setDismissed(visible)}
+    />
   );
 }
