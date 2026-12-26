@@ -121,6 +121,10 @@ describe("useKeptUndoPendingRun ownership", () => {
     expect(latest.current?.pendingUndoAll?.remaining).toEqual([
       { entry: reviewEntry, token: "token-reviewLog" },
     ]);
+    expect(latest.current?.restoredPendingRun).toBe(true);
+    expect(latest.current?.pendingHeldCopies).toEqual([storedCopy(deletedEntry)]);
+    expect(latest.current?.canContinue).toBe(true);
+    expect(latest.current?.pendingDropped).toEqual([]);
     expect(latest.current?.pendingMessage).toBe(
       "Continue is ready for 1 copy: Review move log clear. Skipped Deleted Pantry item.",
     );
@@ -134,6 +138,7 @@ describe("useKeptUndoPendingRun ownership", () => {
     });
     expect(latest.current?.pendingUndoAll).toBeNull();
     expect(latest.current?.pendingMessage).toBeNull();
+    expect(latest.current?.restoredPendingRun).toBe(false);
     expect(onRunDropped).toHaveBeenCalledTimes(1);
     expect(container.textContent).toBe("|0");
   });
@@ -155,12 +160,59 @@ describe("useKeptUndoPendingRun ownership", () => {
     expect(latest.current?.pendingUndoAll?.remaining).toHaveLength(1);
   });
 
-  it("owns stop, remove, return, restart, and end updates", async () => {
+  it("owns the skip rules for a pending run", async () => {
     const { latest } = mountPending([reviewEntry, deletedEntry]);
-    expect(latest.current?.pendingUndoAll).toBeNull();
 
+    // Skipping the last usable copy holds every copy the run kept and ends it.
     await React.act(async () => {
-      latest.current?.restartPendingRun([reviewEntry, deletedEntry]);
+      latest.current?.stopPendingAt(
+        storedCopy(deletedEntry),
+        [{ entry: reviewEntry, token: "token-reviewLog" }],
+        [],
+      );
+    });
+    expect(latest.current?.pendingHeldCopies).toEqual([storedCopy(deletedEntry)]);
+    let saved: readonly ReturnType<typeof storedCopy>[] = [];
+    await React.act(async () => {
+      saved = latest.current!.skipPendingCopy([storedCopy(reviewEntry)]);
+    });
+    expect(latest.current?.pendingUndoAll).toBeNull();
+    expect(saved.map(skippedUndoAllCopyKey)).toEqual([
+      skippedUndoAllCopyKey(storedCopy(reviewEntry)),
+      skippedUndoAllCopyKey(storedCopy(deletedEntry)),
+    ]);
+
+    // Skip all holds the pending copies even when the stored list was empty.
+    await React.act(async () => {
+      latest.current?.stopPendingAt(
+        storedCopy(deletedEntry),
+        [{ entry: reviewEntry, token: "token-reviewLog" }],
+        [],
+      );
+    });
+    await React.act(async () => {
+      saved = latest.current!.skipAllPending([]);
+    });
+    expect(latest.current?.pendingUndoAll).toBeNull();
+    expect(saved.map(skippedUndoAllCopyKey)).toEqual([
+      skippedUndoAllCopyKey(storedCopy(deletedEntry)),
+    ]);
+
+    // Unskip all restarts only an open run.
+    await React.act(async () => {
+      saved = [storedCopy(reviewEntry)];
+      expect(latest.current?.unskipAllPending([reviewEntry, deletedEntry])).toBe(false);
+    });
+    expect(latest.current?.pendingUndoAll).toBeNull();
+    await React.act(async () => {
+      latest.current?.stopPendingAt(
+        storedCopy(reviewEntry),
+        [{ entry: reviewEntry, token: "token-reviewLog" }],
+        [],
+      );
+    });
+    await React.act(async () => {
+      expect(latest.current?.unskipAllPending([reviewEntry, deletedEntry])).toBe(true);
     });
     expect(latest.current?.pendingUndoAll).toEqual({
       stopped: null,
@@ -170,17 +222,20 @@ describe("useKeptUndoPendingRun ownership", () => {
       ],
       skipped: [],
     });
-    expect(latest.current?.pendingCandidates).toHaveLength(2);
+  });
+
+  it("owns stop, remove, return, and end updates", async () => {
+    const { latest } = mountPending([reviewEntry, deletedEntry]);
+    expect(latest.current?.pendingUndoAll).toBeNull();
 
     await React.act(async () => {
-      latest.current?.stopPendingAt(storedCopy(deletedEntry), [
-        { entry: reviewEntry, token: "token-reviewLog" },
-      ], []);
+      latest.current?.stopPendingAt(
+        storedCopy(deletedEntry),
+        [{ entry: reviewEntry, token: "token-reviewLog" }],
+        [],
+      );
     });
-    expect(latest.current?.pendingUndoAll?.stopped).toEqual(storedCopy(deletedEntry));
-    expect(latest.current?.pendingUndoAll?.remaining).toEqual([
-      { entry: reviewEntry, token: "token-reviewLog" },
-    ]);
+    expect(latest.current?.pendingCandidates).toHaveLength(1);
 
     await React.act(async () => {
       latest.current?.returnPendingCopy(
@@ -195,9 +250,19 @@ describe("useKeptUndoPendingRun ownership", () => {
       { entry: deletedEntry, token: "token-deletedItem" },
     ]);
 
+    // Unskip all refreshes both tokens and clears the stopped copy.
     await React.act(async () => {
-      latest.current?.restartPendingRun([reviewEntry, deletedEntry]);
+      latest.current?.unskipAllPending([reviewEntry, deletedEntry]);
     });
+    expect(latest.current?.pendingUndoAll).toEqual({
+      stopped: null,
+      remaining: [
+        { entry: reviewEntry, token: "token-reviewLog" },
+        { entry: deletedEntry, token: "token-deletedItem" },
+      ],
+      skipped: [],
+    });
+
     await React.act(async () => {
       latest.current?.removePendingCopy("reviewLog");
     });
@@ -211,12 +276,53 @@ describe("useKeptUndoPendingRun ownership", () => {
     expect(latest.current?.pendingUndoAll).toBeNull();
 
     await React.act(async () => {
-      latest.current?.restartPendingRun([reviewEntry]);
+      latest.current?.stopPendingAt(
+        storedCopy(reviewEntry),
+        [{ entry: reviewEntry, token: "token-reviewLog" }],
+        [],
+      );
     });
     await React.act(async () => {
       latest.current?.endPendingRun();
     });
     expect(latest.current?.pendingUndoAll).toBeNull();
     expect(latest.current?.pendingCandidates).toEqual([]);
+    expect(latest.current?.canContinue).toBe(false);
+  });
+
+  it("clears the restored flag when the last waiting copy is undone", async () => {
+    const stored: StoredPendingUndoAll = {
+      stopped: null,
+      remaining: [storedCopy(reviewEntry)],
+      skipped: [],
+    };
+    persistStoredPendingUndoAll(getBrowserSessionStorage(), stored);
+    const { latest } = mountPending([reviewEntry]);
+    expect(latest.current?.restoredPendingRun).toBe(true);
+    await React.act(async () => {
+      latest.current?.removePendingCopy("reviewLog");
+    });
+    expect(latest.current?.pendingUndoAll).toBeNull();
+    expect(latest.current?.restoredPendingRun).toBe(false);
+  });
+
+  it("builds the Continue skip plan without exposing pending internals", async () => {
+    const { latest } = mountPending([reviewEntry, deletedEntry]);
+    await React.act(async () => {
+      latest.current?.stopPendingAt(
+        storedCopy(reviewEntry),
+        [{ entry: deletedEntry, token: "token-deletedItem" }],
+        [],
+      );
+    });
+    const plan = latest.current!.continueSkipPlan([storedCopy(deletedEntry)]);
+    expect(plan.stoppedCopy).toEqual(storedCopy(reviewEntry));
+    expect(plan.savedSkips.map(skippedUndoAllCopyKey)).toEqual([
+      skippedUndoAllCopyKey(storedCopy(deletedEntry)),
+      skippedUndoAllCopyKey(storedCopy(reviewEntry)),
+    ]);
+    expect(plan.batchSkipped.map(skippedUndoAllCopyKey)).toEqual(
+      plan.savedSkips.map(skippedUndoAllCopyKey),
+    );
   });
 });

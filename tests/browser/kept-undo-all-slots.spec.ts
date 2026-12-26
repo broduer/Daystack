@@ -1744,8 +1744,16 @@ test("a stopped Continue run keeps its remaining copies and stopped badge after 
   expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBe(reviewRawBefore);
   expect(await storedKey(page, KEPT_UNDO_KEYS.deletedItem)).not.toBeNull();
 
-  await page.locator("[data-kept-undo-batch-preview-toggle]").click();
+  // The restored pending run opens straight to the batch preview.
   const panel = page.locator("[data-kept-undo-batch-preview]");
+  await expect(panel).toBeVisible();
+  await expect(page.locator("[data-kept-undo-batch-preview-toggle]")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await expect(
+    panel.getByRole("button", { name: "Preview copy in batch: Review move log clear", exact: true }),
+  ).toBeFocused();
   await expect(panel).toContainText("1 copy in this batch.");
   await expect(panel).toContainText("1 change");
   await expect(panel).not.toContainText("Card 1");
@@ -2178,6 +2186,60 @@ test("a pending Continue notice shows outside Settings and survives a reload", a
   await expect(page).toHaveURL(/\/settings#settings-recovery$/);
   await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeVisible();
   await expect(page.locator("[data-kept-undo-pending-notice]")).toHaveCount(0);
+});
+
+test("Recovery opens straight to the batch preview for a pending Continue run at 390px", async ({
+  page,
+}) => {
+  expect(page.viewportSize()).toEqual({ width: 390, height: 844 });
+  const now = Date.now();
+  const review = buildKeptUndoScenario("reviewLog", new Date(now));
+  const deleted = buildKeptUndoScenario("deletedItem", new Date(now - 2 * HOUR));
+  await seedRawStorage(page, {
+    ...deleted.storage,
+    [KEPT_UNDO_KEYS.reviewLog]: review.storage[review.copyKey]!,
+  });
+  await page.goto("/settings");
+  await failNextReviewBatchRead(page);
+  await page.getByRole("button", { name: "Undo all", exact: true }).click();
+  await expect(page.locator("[data-kept-undo-all-message]")).toContainText(
+    "Stopped at Review move log clear",
+  );
+  expect(await storedSessionKey(page, PENDING_UNDO_ALL_STORAGE_KEY)).not.toBeNull();
+
+  // The notice link opens Recovery with the batch preview already open.
+  await page.goto("/pantry");
+  const notice = page.locator("[data-kept-undo-pending-notice]");
+  await notice.getByRole("link", { name: "Open Recovery" }).click();
+  await expect(page).toHaveURL(/\/settings#settings-recovery$/);
+  const panel = page.locator("[data-kept-undo-batch-preview]");
+  await expect(panel).toBeVisible();
+  await expect(page.locator("[data-kept-undo-batch-preview-toggle]")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  const firstRow = panel.locator("[data-kept-undo-batch-row]").first();
+  await expect(firstRow).toHaveAttribute("data-kept-undo-batch-row", "reviewLog");
+  const firstRowPreview = firstRow.getByRole("button", {
+    name: "Preview copy in batch: Review move log clear",
+    exact: true,
+  });
+  await expect(firstRowPreview).toBeFocused();
+  expect(
+    await panel.evaluate(
+      (element) =>
+        element.scrollWidth <= element.clientWidth &&
+        document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+
+  // A reload opens the same preview and focuses the first row again.
+  await page.reload();
+  await expect(panel).toBeVisible();
+  await expect(firstRowPreview).toBeFocused();
+  await expect(page.locator("[data-kept-undo-batch-skipped-badge]").first()).toHaveText(
+    "Skipped",
+  );
 });
 
 test("batch preview Skip all and Unskip all work, and Undo clear puts Clear all copies back", async ({

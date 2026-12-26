@@ -563,4 +563,78 @@ describe("cross-tab batch lock", () => {
     expect(window.localStorage.getItem(UNDO_ALL_CLAIM_STORAGE_KEY)).toBeNull();
     expect(container.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(0);
   });
+
+  async function showDroppedBatchRow(container: HTMLDivElement, now: Date) {
+    // Change the Review copy so Undo all drops it before writing and keeps
+    // the dropped row on screen.
+    const reviewRaw = window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog);
+    if (!reviewRaw) throw new Error("missing review copy");
+    const review = JSON.parse(reviewRaw) as { clearedAt: string };
+    review.clearedAt = new Date(now.getTime() - 30 * 60 * 1000).toISOString();
+    window.localStorage.setItem(KEPT_UNDO_KEYS.reviewLog, JSON.stringify(review));
+    await React.act(async () => {
+      buttonByText("Undo all", container).click();
+    });
+    const dropped = byData("data-kept-undo-batch-dropped", container);
+    expect(dropped?.textContent).toContain("Review move log clear");
+  }
+
+  async function holdOtherTabClaim() {
+    window.localStorage.setItem(
+      UNDO_ALL_CLAIM_STORAGE_KEY,
+      JSON.stringify({ version: 1, owner: "other-tab", expiresAt: Date.now() + 5000 }),
+    );
+  }
+
+  it("clears dropped batch rows when Undo all is blocked by another tab's claim", async () => {
+    const now = new Date();
+    seedStorage(combinedStorage(now));
+    const container = await mountCard();
+    await showDroppedBatchRow(container, now);
+    await holdOtherTabClaim();
+
+    await React.act(async () => {
+      buttonByText("Undo all", container).click();
+    });
+    expect(container.querySelector("[data-kept-undo-all-message]")?.textContent).toBe(
+      "Another tab is running a batch. Wait a moment and try again.",
+    );
+    expect(byData("data-kept-undo-batch-dropped", container)).toBeNull();
+    expect(
+      JSON.parse(window.localStorage.getItem(UNDO_ALL_CLAIM_STORAGE_KEY)!).owner,
+    ).toBe("other-tab");
+  });
+
+  it("keeps dropped batch rows when Clear all is blocked by another tab's claim", async () => {
+    const now = new Date();
+    seedStorage(combinedStorage(now));
+    const container = await mountCard();
+    await showDroppedBatchRow(container, now);
+    const reviewRaw = window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog);
+    const rowsBefore = container.querySelectorAll("[data-kept-undo-history-row]").length;
+    await holdOtherTabClaim();
+
+    const clearAll = byData<HTMLButtonElement>("data-kept-undo-clear-all", container)!;
+    await React.act(async () => {
+      clearAll.click();
+    });
+    const dialog = document.querySelector("dialog[open]");
+    if (!dialog) throw new Error("missing Clear all dialog");
+    await React.act(async () => {
+      buttonByText("Clear all copies", dialog).click();
+    });
+    expect(container.querySelector("[data-kept-undo-all-message]")?.textContent).toBe(
+      "Another tab is running a batch. Wait a moment and try again.",
+    );
+    expect(byData("data-kept-undo-batch-dropped", container)?.textContent).toContain(
+      "Review move log clear",
+    );
+    expect(container.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(rowsBefore);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBe(reviewRaw);
+    expect(window.localStorage.getItem(CLEARED_UNDO_ALL_STORAGE_KEY)).toBeNull();
+    expect(byData("data-kept-undo-undo-clear", container)).toBeNull();
+    expect(document.activeElement).toBe(
+      container.querySelector("[data-kept-undo-all-message]"),
+    );
+  });
 });

@@ -1395,15 +1395,20 @@ describe("Recovery batch Preview", () => {
     expect(reloaded.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(2);
     expect(window.sessionStorage.getItem(PENDING_UNDO_ALL_STORAGE_KEY)).not.toBeNull();
 
+    // A restored pending run opens the batch preview straight away and puts
+    // focus on the first row's Preview button.
     const toggle = reloaded.querySelector(
       "[data-kept-undo-batch-preview-toggle]",
     ) as HTMLButtonElement | null;
     if (!toggle) throw new Error("missing Preview batch button");
-    await React.act(async () => {
-      toggle.click();
-    });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     const panel = reloaded.querySelector("[data-kept-undo-batch-preview]");
     if (!panel) throw new Error("missing batch preview panel");
+    const firstRowPreview = panel.querySelector(
+      '[data-kept-undo-batch-row="reviewLog"] [data-kept-undo-batch-row-preview]',
+    );
+    expect(firstRowPreview).not.toBeNull();
+    expect(document.activeElement).toBe(firstRowPreview);
     expect(panel.textContent).toContain("1 copy in this batch.");
     const reviewRow = panel.querySelector('[data-kept-undo-batch-row="reviewLog"]');
     if (!reviewRow) throw new Error("missing review batch row");
