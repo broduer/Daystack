@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
 import { FieldLabel, Input } from "@/components/ui/input";
 import { quantityLabel, type RestockPurchase } from "@/lib/pantry";
@@ -45,21 +46,13 @@ export function DeletePantryItemDialog({
   onConfirm: () => void;
 }) {
   return (
-    <Modal
+    <ConfirmDialog
       open
       onClose={onClose}
       title={`Delete ${item.title}?`}
       description={`This removes “${item.title}” and its stock (${quantityLabel(item)}) from Pantry. Its item history stays.`}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="danger" onClick={onConfirm}>
-            Delete item
-          </Button>
-        </>
-      }
+      confirmLabel="Delete item"
+      onConfirm={onConfirm}
     />
   );
 }

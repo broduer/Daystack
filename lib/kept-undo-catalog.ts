@@ -286,6 +286,7 @@ export function clearKeptUndoOutcomeToast(
 /** Clears all stored kept Undo copies, including the restore copy. */
 export function clearAllStoredKeptUndos(
   storage: Pick<KeptUndoStorage, "removeItem"> | null,
+  onRemoved?: (key: string) => void,
 ): void {
   if (!storage) return;
   for (const key of Object.values(KEPT_UNDO_KEYS)) {
@@ -294,5 +295,6 @@ export function clearAllStoredKeptUndos(
     } catch {
       // Storage may be blocked; the live copy still clears.
     }
+    onRemoved?.(key);
   }
 }

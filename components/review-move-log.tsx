@@ -5,7 +5,7 @@ import { Trash2 } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
 import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { Button } from "@/components/ui/button";
-import { Modal } from "@/components/ui/modal";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { formatShortDate, formatTime, fromDateInputValue, parseIso } from "@/lib/dates";
 import { clearKeptUndoOutcomeToast } from "@/lib/kept-undo-catalog";
 import type { KeptClearUndoInfo, KeptUndoOutcome } from "@/lib/kept-undo";
@@ -126,21 +126,13 @@ export function ReviewMoveLog({
         )}
       </div>
 
-      <Modal
+      <ConfirmDialog
         open={confirmOpen}
         onClose={handleCancel}
         title="Clear review move log?"
         description={`This removes ${entries.length === 1 ? "1 move" : `${entries.length} moves`} from the move log on this device. The cards and their dates stay as they are.`}
-        footer={
-          <>
-            <Button variant="ghost" onClick={handleCancel}>
-              Cancel
-            </Button>
-            <Button variant="danger" onClick={handleConfirm}>
-              Clear log
-            </Button>
-          </>
-        }
+        confirmLabel="Clear log"
+        onConfirm={handleConfirm}
       />
     </>
   );

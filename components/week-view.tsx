@@ -26,7 +26,7 @@ import { RepeatQuickMenu, RepeatSummaryLine } from "@/components/repeat-quick-me
 import { WeekReviewPanel } from "@/components/week-review-panel";
 import { FocusHeatmap } from "@/components/focus-heatmap";
 import { CalendarReminderCard } from "@/components/calendar-settings";
-import { Modal } from "@/components/ui/modal";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FieldLabel, Input } from "@/components/ui/input";
 import { ConnectorHelpers } from "@/components/connector-helpers";
 import { useApp } from "@/components/app-provider";
@@ -659,21 +659,13 @@ export function WeekView() {
           <BackupControls />
         </aside>
       </div>
-      <Modal
+      <ConfirmDialog
         open={confirmClear}
         onClose={() => setConfirmClear(false)}
         title="Clear focus history?"
         description={`This removes ${focusHistory.length === 1 ? "1 finished focus session" : `${focusHistory.length} finished focus sessions`} from this device. Focus totals and the week chart start from zero. You can undo this for 24 hours after clearing.`}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setConfirmClear(false)}>
-              Cancel
-            </Button>
-            <Button variant="danger" onClick={handleClearHistory}>
-              Clear history
-            </Button>
-          </>
-        }
+        confirmLabel="Clear history"
+        onConfirm={handleClearHistory}
       />
     </div>
   );

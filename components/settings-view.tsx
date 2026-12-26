@@ -4,7 +4,7 @@ import * as React from "react";
 import { BellRing, Smartphone, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
-import { Modal } from "@/components/ui/modal";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { useApp } from "@/components/app-provider";
@@ -287,21 +287,13 @@ export function SettingsView() {
         ) : null}
       </section>
 
-      <Modal
+      <ConfirmDialog
         open={confirmOpen}
         onClose={() => setConfirmOpen(false)}
         title="Clear reminder history?"
         description={`This removes ${reminderHistory.length === 1 ? "1 reminder" : `${reminderHistory.length} reminders`} from this device. Your cards stay as they are.`}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setConfirmOpen(false)}>
-              Cancel
-            </Button>
-            <Button variant="danger" onClick={handleConfirm}>
-              Clear history
-            </Button>
-          </>
-        }
+        confirmLabel="Clear history"
+        onConfirm={handleConfirm}
       />
     </div>
   );
