@@ -4,6 +4,7 @@ import {
   matchStoredPendingUndoAll,
   persistStoredPendingUndoAll,
   readStoredPendingUndoAll,
+  toStoredPendingUndoAll,
 } from "@/lib/kept-undo-pending";
 import type { SkippedUndoAllCopy } from "@/lib/kept-undo-skipped";
 
@@ -123,5 +124,49 @@ describe("pending Continue storage", () => {
       expect(readStoredPendingUndoAll(storage)).toBeNull();
       expect(storage.getItem(PENDING_UNDO_ALL_STORAGE_KEY)).toBeNull();
     }
+  });
+});
+
+describe("pending Continue storage mapper", () => {
+  it("maps null to null and live candidates to exact stored copies", () => {
+    expect(toStoredPendingUndoAll(null)).toBeNull();
+    const entry = {
+      id: remaining.id,
+      savedAt: remaining.savedAt,
+      fingerprint: remaining.fingerprint,
+      label: remaining.label,
+    } as never;
+    const mapped = toStoredPendingUndoAll({
+      stopped,
+      remaining: [{ entry, token: "fresh-token" }],
+      skipped: [skipped],
+    });
+    expect(mapped).toEqual({
+      stopped,
+      remaining: [remaining],
+      skipped: [skipped],
+    });
+    const storage = new MemoryStorage();
+    persistStoredPendingUndoAll(storage, mapped);
+    expect(readStoredPendingUndoAll(storage)).toEqual(mapped);
+  });
+
+  it("copies the skipped list so a later live change does not alter the mapped run", () => {
+    const entry = {
+      id: remaining.id,
+      savedAt: remaining.savedAt,
+      fingerprint: remaining.fingerprint,
+      label: remaining.label,
+    } as never;
+    const liveSkipped = [skipped];
+    const mapped = toStoredPendingUndoAll({
+      stopped: null,
+      remaining: [{ entry, token: null }],
+      skipped: liveSkipped,
+    })!;
+    liveSkipped.length = 0;
+    expect(mapped.skipped).toEqual([skipped]);
+    expect(mapped.stopped).toBeNull();
+    expect(mapped.remaining).toEqual([remaining]);
   });
 });

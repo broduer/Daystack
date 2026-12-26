@@ -1001,6 +1001,7 @@ describe("useKeptUndoRecovery orchestration", () => {
       undoAll.click();
     });
     expect(latestRef.current?.canContinue).toBe(true);
+    expect(latestRef.current?.undoAllMessage).toContain("Stopped at Review move log clear");
     expect(window.sessionStorage.getItem(PENDING_UNDO_ALL_STORAGE_KEY)).not.toBeNull();
 
     window.localStorage.removeItem(KEPT_UNDO_KEYS.deletedItem);
@@ -1010,6 +1011,8 @@ describe("useKeptUndoRecovery orchestration", () => {
       );
     });
     expect(latestRef.current?.canContinue).toBe(false);
+    // The stale stopped result goes away with the pending run.
+    expect(latestRef.current?.undoAllMessage).toBeNull();
     expect(window.sessionStorage.getItem(PENDING_UNDO_ALL_STORAGE_KEY)).toBeNull();
   });
 

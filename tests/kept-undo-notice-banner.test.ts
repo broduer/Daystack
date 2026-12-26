@@ -64,24 +64,26 @@ describe("shared keep Undo notice banner", () => {
     const container = await mount(
       React.createElement(KeptUndoNoticeBanner, {
         message: "Another tab cleared all Recovery copies.",
-        tone: "warn",
-        liveDataAttribute: "data-test-live",
-        bannerDataAttribute: "data-test-banner",
-        linkDataAttribute: "data-test-link",
-        dismissLabel: "Dismiss test notice",
+        kind: "recovery",
         onDismiss,
       }),
     );
-    const live = container.querySelector("[data-test-live]")!;
+    const live = container.querySelector("[data-kept-undo-recovery-notice-live]")!;
     expect(live.getAttribute("role")).toBe("status");
     expect(live.textContent).toBe("Another tab cleared all Recovery copies.");
-    const banner = container.querySelector("[data-test-banner]")!;
+    const banner = container.querySelector("[data-kept-undo-recovery-notice]")!;
     expect(banner.className).toContain("border-warn/30");
-    const link = container.querySelector("[data-test-link]")!;
+    const link = container.querySelector("[data-kept-undo-recovery-notice-link]")!;
     expect(link.textContent).toBe("Open Recovery");
     expect(link.getAttribute("href")).toBe("/settings#settings-recovery");
+    expect(
+      container.querySelector('button[aria-label="Dismiss Recovery notice"]'),
+    ).not.toBeNull();
+    expect(container.querySelector("[data-kept-undo-pending-notice]")).toBeNull();
     await React.act(async () => {
-      container.querySelector<HTMLButtonElement>('button[aria-label="Dismiss test notice"]')!.click();
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="Dismiss Recovery notice"]')!
+        .click();
     });
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
@@ -90,16 +92,44 @@ describe("shared keep Undo notice banner", () => {
     const container = await mount(
       React.createElement(KeptUndoNoticeBanner, {
         message: null,
-        tone: "accent",
-        liveDataAttribute: "data-test-live",
-        bannerDataAttribute: "data-test-banner",
-        linkDataAttribute: "data-test-link",
-        dismissLabel: "Dismiss test notice",
+        kind: "pending",
         onDismiss: () => {},
       }),
     );
-    expect(container.querySelector("[data-test-live]")?.textContent).toBe("");
-    expect(container.querySelector("[data-test-banner]")).toBeNull();
+    expect(container.querySelector("[data-kept-undo-pending-live]")?.textContent).toBe("");
+    expect(container.querySelector("[data-kept-undo-pending-notice]")).toBeNull();
+    expect(container.querySelector("[data-kept-undo-recovery-notice-live]")).toBeNull();
+  });
+
+  it("picks the pending tone, data hooks, and dismiss label from the kind", async () => {
+    const onDismiss = vi.fn();
+    const container = await mount(
+      React.createElement(KeptUndoNoticeBanner, {
+        message: "Continue is ready for 1 copy: Deleted Pantry item. Open Recovery to finish.",
+        kind: "pending",
+        onDismiss,
+      }),
+    );
+    const live = container.querySelector("[data-kept-undo-pending-live]")!;
+    expect(live.getAttribute("role")).toBe("status");
+    expect(live.textContent).toBe(
+      "Continue is ready for 1 copy: Deleted Pantry item. Open Recovery to finish.",
+    );
+    const banner = container.querySelector("[data-kept-undo-pending-notice]")!;
+    expect(banner.className).toContain("border-accent/30");
+    const link = container.querySelector("[data-kept-undo-pending-notice-link]")!;
+    expect(link.textContent).toBe("Open Recovery");
+    expect(link.getAttribute("href")).toBe("/settings#settings-recovery");
+    expect(
+      container.querySelector('button[aria-label="Dismiss Continue notice"]'),
+    ).not.toBeNull();
+    expect(container.querySelector("[data-kept-undo-recovery-notice]")).toBeNull();
+    await React.act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="Dismiss Continue notice"]')!
+        .click();
+    });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the Recovery notice message and dismiss behavior", async () => {
