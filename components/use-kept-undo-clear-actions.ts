@@ -3,6 +3,7 @@
 import * as React from "react";
 import {
   clearBrowserStorageValue,
+  getBrowserSessionStorage,
   getBrowserUndoStorage,
   notifyBrowserStorageKey,
 } from "@/lib/browser-storage";
@@ -27,6 +28,11 @@ import {
   type SkippedUndoAllCopy,
 } from "@/lib/kept-undo-skipped";
 import type { PreviewDroppedCopy } from "@/lib/kept-undo-batch";
+import { KEPT_UNDO_KEYS } from "@/lib/kept-undo-keys";
+import {
+  clearOldKeptUndoCopies,
+  clearedOldCopiesMessage,
+} from "@/lib/kept-undo-old-copies";
 import { KEPT_UNDO_STORAGE_FULL_MESSAGE } from "@/lib/kept-undo-storage";
 
 export interface UseKeptUndoClearActionsOptions {
@@ -48,7 +54,10 @@ export interface KeptUndoClearActions {
   /** Clears one row and returns false when storage kept it on screen. */
   handleClear: (id: KeptUndoRecoveryId) => boolean;
   handleClearAll: () => void;
-  handleUndoClear: () => void;
+  /** Restores cleared copies and returns false when storage rolled it back. */
+  handleUndoClear: () => boolean;
+  /** Frees space by removing all stored kept Undo copies and their state. */
+  handleClearOldCopies: () => void;
 }
 
 /**
@@ -161,13 +170,13 @@ export function useKeptUndoClearActions({
     if (!snapshot) {
       setClearedSnapshot(null);
       setUndoAllMessage("No cleared copies are left to restore.");
-      return;
+      return true;
     }
     const result = restoreClearedUndoSnapshot(storage, snapshot);
     if (result.storageFailed) {
       // Keep the safety copy and every visible copy when storage is full.
       failStorageFull();
-      return;
+      return false;
     }
     persistClearedUndoSnapshot(storage, null);
     setClearedSnapshot(null);
@@ -182,6 +191,7 @@ export function useKeptUndoClearActions({
     const activeKeys = new Set(entriesRef.current.map((entry) => keptUndoStorageKey(entry.id)));
     const visibleRestored = result.restoredKeys.filter((key) => activeKeys.has(key)).length;
     setUndoAllMessage(restoreClearedUndoResultMessage(visibleRestored, result.keptKeys.length));
+    return true;
   }, [
     clearRemoteNotice,
     entriesRef,
@@ -192,5 +202,30 @@ export function useKeptUndoClearActions({
     updateSkipped,
   ]);
 
-  return { handleClear, handleClearAll, handleUndoClear };
+  const handleClearOldCopies = React.useCallback(() => {
+    const summary = clearOldKeptUndoCopies(
+      getBrowserUndoStorage(),
+      getBrowserSessionStorage(),
+    );
+    for (const key of Object.values(KEPT_UNDO_KEYS)) {
+      notifyBrowserStorageKey(key, null);
+    }
+    clearRemoteNotice();
+    setClearedSnapshot(null);
+    updateSkipped([]);
+    endPendingRun();
+    setBatchDropped([]);
+    setUndoAllMessage(clearedOldCopiesMessage(summary));
+    refresh();
+  }, [
+    clearRemoteNotice,
+    endPendingRun,
+    refresh,
+    setBatchDropped,
+    setClearedSnapshot,
+    setUndoAllMessage,
+    updateSkipped,
+  ]);
+
+  return { handleClear, handleClearAll, handleUndoClear, handleClearOldCopies };
 }

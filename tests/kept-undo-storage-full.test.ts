@@ -5,6 +5,7 @@ import * as React from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider, useApp } from "../components/app-provider";
+import { getBrowserUndoStorage } from "../lib/browser-storage";
 import { KeptUndoRecoveryCard } from "../components/kept-undo-recovery-card";
 import { usePantryShopping, type PantryShoppingState } from "../components/use-pantry-shopping";
 import { ToastProvider } from "../components/ui/toast";
@@ -16,6 +17,12 @@ import {
 import { KEPT_UNDO_KEYS } from "../lib/kept-undo-keys";
 import { PENDING_UNDO_ALL_STORAGE_KEY } from "../lib/kept-undo-pending";
 import { SKIPPED_UNDO_ALL_STORAGE_KEY } from "../lib/kept-undo-skipped";
+import {
+  clearedOldCopiesMessage,
+  clearOldCopiesDialogDescription,
+  measureOldKeptUndoCopies,
+  oldCopiesButtonText,
+} from "../lib/kept-undo-old-copies";
 import {
   KEPT_UNDO_STORAGE_FULL_MESSAGE,
   KEPT_UNDO_STORAGE_FULL_TITLE,
@@ -270,8 +277,10 @@ describe("kept Undo when browser storage is full", () => {
     expect(byData("data-kept-undo-undo-clear", container)).not.toBeNull();
 
     failAllStorageWrites();
+    const undoClear = byData<HTMLButtonElement>("data-kept-undo-undo-clear", container)!;
+    undoClear.focus();
     await React.act(async () => {
-      byData<HTMLButtonElement>("data-kept-undo-undo-clear", container)!.click();
+      undoClear.click();
     });
     expect(byData("data-kept-undo-all-message", container)?.textContent).toBe(
       KEPT_UNDO_STORAGE_FULL_MESSAGE,
@@ -280,11 +289,12 @@ describe("kept Undo when browser storage is full", () => {
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBeNull();
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBe(oldDeletedRaw);
     expect(window.localStorage.getItem(CLEARED_UNDO_ALL_STORAGE_KEY)).not.toBeNull();
-    expect(byData("data-kept-undo-undo-clear", container)).not.toBeNull();
+    expect(byData("data-kept-undo-undo-clear", container)).toBe(undoClear);
+    expect(document.activeElement).toBe(undoClear);
 
     allowStorageWrites();
     await React.act(async () => {
-      byData<HTMLButtonElement>("data-kept-undo-undo-clear", container)!.click();
+      undoClear.click();
     });
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.reviewLog)).toBe(rawReview);
     expect(container.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(2);
@@ -293,6 +303,9 @@ describe("kept Undo when browser storage is full", () => {
     );
     expect(window.localStorage.getItem(CLEARED_UNDO_ALL_STORAGE_KEY)).toBeNull();
     expect(byData("data-kept-undo-undo-clear", container)).toBeNull();
+    expect(document.activeElement).toBe(
+      byData("data-kept-undo-all-message", container),
+    );
   });
 
   it("shows one message and keeps the earlier summary when a shopping trip save fails", async () => {
@@ -486,5 +499,50 @@ describe("kept Undo when browser storage is full", () => {
     expect(window.localStorage.getItem(KEPT_UNDO_KEYS.deletedItem)).toBe(oldDeletedRaw);
     expect(window.sessionStorage.getItem(PENDING_UNDO_ALL_STORAGE_KEY)).toBeNull();
     expect(buttonByText("Continue", container)).not.toBeNull();
+  });
+
+  it("shows Clear old copies with count and size, frees space when full, and keeps focus", async () => {
+    const now = new Date();
+    seedStorage(combinedStorage(now));
+    const container = await mountCard();
+    const summary = measureOldKeptUndoCopies(getBrowserUndoStorage());
+    expect(summary.copies).toBe(2);
+    const clearOld = byData<HTMLButtonElement>("data-kept-undo-clear-old-copies", container)!;
+    expect(clearOld.textContent).toContain(oldCopiesButtonText(summary));
+
+    clearOld.focus();
+    await React.act(async () => {
+      clearOld.click();
+    });
+    let dialog = document.querySelector("dialog[open]")!;
+    expect(dialog.textContent).toContain(clearOldCopiesDialogDescription(summary));
+    await React.act(async () => {
+      buttonByText("Cancel", dialog).click();
+    });
+    expect(document.activeElement).toBe(clearOld);
+    expect(container.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(2);
+
+    failAllStorageWrites();
+    await React.act(async () => {
+      clearOld.click();
+    });
+    dialog = document.querySelector("dialog[open]")!;
+    await React.act(async () => {
+      buttonByText("Clear old copies", dialog).click();
+    });
+    expect(container.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(0);
+    expect(byData("data-kept-undo-all-message", container)?.textContent).toBe(
+      clearedOldCopiesMessage(summary),
+    );
+    expect(byData("data-kept-undo-clear-old-copies", container)).toBeNull();
+    for (const key of Object.values(KEPT_UNDO_KEYS)) {
+      expect(window.localStorage.getItem(key)).toBeNull();
+    }
+    expect(window.localStorage.getItem(CLEARED_UNDO_ALL_STORAGE_KEY)).toBeNull();
+    expect(window.localStorage.getItem(SKIPPED_UNDO_ALL_STORAGE_KEY)).toBeNull();
+    expect(document.activeElement).toBe(
+      byData("data-kept-undo-all-message", container),
+    );
+    allowStorageWrites();
   });
 });

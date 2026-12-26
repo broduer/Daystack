@@ -15,6 +15,10 @@ import {
 import { useKeptUndoRecoveryFocus } from "@/components/use-kept-undo-recovery-focus";
 import { skippedUndoAllCopyKey } from "@/lib/kept-undo-skipped";
 import { clearAllDialogDescription } from "@/lib/kept-undo-clear-all";
+import {
+  clearOldCopiesDialogDescription,
+  oldCopiesButtonText,
+} from "@/lib/kept-undo-old-copies";
 import { keptUndoOutcomeToast } from "@/lib/kept-undo";
 import {
   formatKeptUndoMadeAt,
@@ -368,12 +372,14 @@ export function KeptUndoRecoveryCard() {
     batchDropped,
     clearBatchDropped,
     canUndoClear,
+    oldCopies,
     handleToggleSkip,
     handleSkipAll,
     handleUnskipAll,
     handleClear,
     handleClearAll,
     handleUndoClear,
+    handleClearOldCopies,
     handleUndoDone,
     handleUndoAll,
     handleContinue,
@@ -383,22 +389,36 @@ export function KeptUndoRecoveryCard() {
   const autoPreviewHandledRef = React.useRef(false);
   const firstBatchRowRef = React.useRef<HTMLButtonElement>(null);
   const [clearAllOpen, setClearAllOpen] = React.useState(false);
+  const [clearOldOpen, setClearOldOpen] = React.useState(false);
   const [batchLive, setBatchLive] = React.useState("");
   const [skipLive, setSkipLive] = React.useState("");
   const {
     sectionRef,
     headingRef: recoveryHeadingRef,
     clearAllButtonRef,
+    clearOldButtonRef,
     messageRef,
     scheduleRowFocus,
+    scheduleMessageFocus,
     markClearAllCancelled,
     markClearAllConfirmed,
-  } = useKeptUndoRecoveryFocus({ entries, clearAllOpen });
+    markClearOldCancelled,
+    markClearOldConfirmed,
+  } = useKeptUndoRecoveryFocus({
+    entries,
+    clearAllOpen,
+    clearOldOpen,
+    message: undoAllMessage,
+  });
 
   const closeClearAll = React.useCallback(() => {
     markClearAllCancelled();
     setClearAllOpen(false);
   }, [markClearAllCancelled]);
+  const closeClearOld = React.useCallback(() => {
+    markClearOldCancelled();
+    setClearOldOpen(false);
+  }, [markClearOldCancelled]);
   const skippedSignature = batchSkippedLabels.join("\u0000");
   const previousSkippedRef = React.useRef<string | null>(null);
   const skipBaselineReadyRef = React.useRef(false);
@@ -558,6 +578,21 @@ export function KeptUndoRecoveryCard() {
                   Undo all
                 </Button>
               ) : null
+            ) : null}
+            {oldCopies.copies > 0 ? (
+              <Button
+                ref={clearOldButtonRef}
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={!app}
+                onClick={() => setClearOldOpen(true)}
+                data-kept-undo-clear-old-copies
+                className="h-11 shrink-0 px-3 text-xs text-danger hover:bg-danger/10 hover:text-danger"
+              >
+                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.9} aria-hidden="true" />
+                {oldCopiesButtonText(oldCopies)}
+              </Button>
             ) : null}
             <Button
               ref={clearAllButtonRef}
@@ -761,7 +796,9 @@ export function KeptUndoRecoveryCard() {
               type="button"
               variant="secondary"
               size="sm"
-              onClick={handleUndoClear}
+              onClick={() => {
+                if (handleUndoClear()) scheduleMessageFocus();
+              }}
               data-kept-undo-undo-clear
               className="h-11 shrink-0 px-3 text-xs"
             >
@@ -793,6 +830,18 @@ export function KeptUndoRecoveryCard() {
           setClearAllOpen(false);
           markClearAllConfirmed();
           handleClearAll();
+        }}
+      />
+      <ConfirmDialog
+        open={clearOldOpen}
+        onClose={closeClearOld}
+        title="Clear old copies?"
+        description={clearOldCopiesDialogDescription(oldCopies)}
+        confirmLabel="Clear old copies"
+        onConfirm={() => {
+          setClearOldOpen(false);
+          markClearOldConfirmed();
+          handleClearOldCopies();
         }}
       />
     </section>

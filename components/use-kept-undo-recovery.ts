@@ -10,6 +10,7 @@ import {
   type KeptUndoRecoveryEntry,
   type KeptUndoRecoveryId,
 } from "@/lib/kept-undo-catalog";
+import { measureOldKeptUndoCopies } from "@/lib/kept-undo-old-copies";
 import { skippedUndoAllCopyKey } from "@/lib/kept-undo-skipped";
 import { KEPT_UNDO_STORAGE_FULL_MESSAGE } from "@/lib/kept-undo-storage";
 import {
@@ -221,19 +222,25 @@ export function useKeptUndoRecovery({
   const { batchEntries, batchSkippedLabels, batchSkippedCopyKeys, announceBatchBusy, handleUndoAll, handleContinue } =
     useKeptUndoBatch(batchController);
 
-  const { handleClear, handleClearAll, handleUndoClear } = useKeptUndoClearActions({
-    entriesRef,
-    batchSkippedCopyKeys,
-    batchOwner,
-    setClearedSnapshot,
-    setUndoAllMessage,
-    setBatchDropped,
-    updateSkipped,
-    refresh,
-    clearRemoteNotice,
-    endPendingRun,
-    reportClearAllBusy: announceBatchBusy,
-  });
+  const oldCopies = React.useMemo(
+    () => measureOldKeptUndoCopies(getBrowserUndoStorage()),
+    [entries, skippedCopies, clearedSnapshot],
+  );
+
+  const { handleClear, handleClearAll, handleUndoClear, handleClearOldCopies } =
+    useKeptUndoClearActions({
+      entriesRef,
+      batchSkippedCopyKeys,
+      batchOwner,
+      setClearedSnapshot,
+      setUndoAllMessage,
+      setBatchDropped,
+      updateSkipped,
+      refresh,
+      clearRemoteNotice,
+      endPendingRun,
+      reportClearAllBusy: announceBatchBusy,
+    });
 
   const handleUndoDone = React.useCallback(
     (undoneId?: KeptUndoRecoveryId) => {
@@ -277,12 +284,14 @@ export function useKeptUndoRecovery({
     batchDropped,
     clearBatchDropped,
     canUndoClear: clearedSnapshot !== null,
+    oldCopies,
     handleToggleSkip,
     handleSkipAll,
     handleUnskipAll,
     handleClear,
     handleClearAll,
     handleUndoClear,
+    handleClearOldCopies,
     handleUndoDone,
     handleUndoAll,
     handleContinue,
