@@ -113,14 +113,13 @@ export function DueReminderRunner() {
     items,
     hydrated,
     completeItem,
-    undoKeptAction,
     snoozeDueReminder,
     reminderHistory,
     recordReminderEvents,
   } = useApp();
   const { notify, hydrated: focusHydrated } = useFocus();
   const { toast } = useToast();
-  const { runUndo, runWithKeptCopy, keptCopyActions } = useKeptActionToast();
+  const { runKeptAction } = useKeptActionToast();
   const toastRef = React.useRef(toast);
   toastRef.current = toast;
   const historyRef = React.useRef(reminderHistory);
@@ -138,7 +137,7 @@ export function DueReminderRunner() {
       const target = items.find((item) => item.id === itemId) ?? null;
       const now = new Date();
       if (action === DUE_REMINDER_ACTION_DONE) {
-        const { result, keptToken } = runWithKeptCopy("cardComplete", () =>
+        const { result, keptActions } = runKeptAction("cardComplete", () =>
           completeItem(itemId),
         );
         if (!result) return;
@@ -162,20 +161,7 @@ export function DueReminderRunner() {
                 ? `Next one is scheduled for ${formatShortDate(result.nextDate)}.`
                 : `“${result.title}” marked done.`,
             tone: "success",
-            ...keptCopyActions("cardComplete", keptToken, (token) =>
-              runUndo(() => undoKeptAction("cardComplete", token), {
-                success: {
-                  title: "Complete undone",
-                  description: `“${result.title}” is back on your stack.`,
-                  tone: "success",
-                },
-                failure: {
-                  title: "Could not undo complete",
-                  description:
-                    "The 24-hour Undo copy has expired, a newer complete replaced it, or the card or its repeat changed.",
-                },
-              }),
-            ),
+            ...keptActions,
           });
         }
         return;
@@ -211,10 +197,7 @@ export function DueReminderRunner() {
     },
     [
       completeItem,
-      undoKeptAction,
-      runUndo,
-      runWithKeptCopy,
-      keptCopyActions,
+      runKeptAction,
       snoozeDueReminder,
       items,
       recordReminderEvents,

@@ -86,11 +86,10 @@ export function PantryView() {
     laterRestock,
     editRestockPurchase,
     completeRestockPurchase,
-    undoKeptAction,
   } = useApp();
   const complete = useCompletion();
   const { toast } = useToast();
-  const { runUndo, runWithKeptCopy, keptCopyActions } = useKeptActionToast();
+  const { runKeptAction } = useKeptActionToast();
   const now = useNow();
   const [addOpen, setAddOpen] = React.useState(false);
   const [deletingItem, setDeletingItem] = React.useState<Item | null>(null);
@@ -128,40 +127,10 @@ export function PantryView() {
     toast({ title: "Demo mode loaded", description: `${count} cards are ready, including a stocked pantry.`, tone: "success" });
   };
 
-  const handleUndoDelete = (expectedSavedAt?: string) => {
-    runUndo(() => undoKeptAction("deletedItem", expectedSavedAt), {
-      success: {
-        title: "Item restored",
-        description: "The deleted item is back in Pantry.",
-        tone: "success",
-      },
-      failure: {
-        title: "Could not undo delete",
-        description:
-          "The 24-hour Undo copy has expired, a newer delete replaced it, or the item is already back.",
-      },
-    });
-  };
-
-  const handleUndoRestock = (expectedSavedAt?: string) => {
-    runUndo(() => undoKeptAction("restock", expectedSavedAt), {
-      success: {
-        title: "Restock change undone",
-        description: "The restock row or stock is back as it was.",
-        tone: "success",
-      },
-      failure: {
-        title: "Could not undo restock",
-        description:
-          "The 24-hour Undo copy has expired, a newer restock change replaced it, or the item changed.",
-      },
-    });
-  };
-
   const handleDeleteConfirm = () => {
     if (!deletingItem) return;
     const title = deletingItem.title;
-    const { result: deleted, keptToken } = runWithKeptCopy("deletedItem", () =>
+    const { result: deleted, keptToken, keptActions } = runKeptAction("deletedItem", () =>
       deleteItem(deletingItem.id),
     );
     setDeletingItem(null);
@@ -175,12 +144,12 @@ export function PantryView() {
         ? "Removed from Pantry. Its item history is kept. Undo is kept for 24 hours."
         : "Removed from Pantry. Its item history is kept.",
       tone: "default",
-      ...keptCopyActions("deletedItem", keptToken, (token) => handleUndoDelete(token)),
+      ...keptActions,
     });
   };
 
   const handleRestockBuy = (card: RestockCardModel, newExpiry: string) => {
-    const { result: purchase, keptToken } = runWithKeptCopy("restock", () =>
+    const { result: purchase, keptActions } = runKeptAction("restock", () =>
       buyRestock(card.itemId, newExpiry),
     );
     if (!purchase) return;
@@ -191,13 +160,13 @@ export function PantryView() {
         expiry ? ` New expiry ${formatShortDate(expiry)}.` : ""
       }`,
       tone: "success",
-      ...keptCopyActions("restock", keptToken, (token) => handleUndoRestock(token)),
+      ...keptActions,
     });
   };
 
   const handleRestockComplete = (entry: ShoppingItem) => {
     if (!entry.purchaseId) return;
-    const { result: completed, keptToken } = runWithKeptCopy("restock", () =>
+    const { result: completed, keptActions } = runKeptAction("restock", () =>
       completeRestockPurchase(entry.purchaseId!),
     );
     if (!completed) {
@@ -217,7 +186,7 @@ export function PantryView() {
         expiry ? ` New expiry ${formatShortDate(expiry)}.` : ""
       }`,
       tone: "success",
-      ...keptCopyActions("restock", keptToken, (token) => handleUndoRestock(token)),
+      ...keptActions,
     });
   };
 

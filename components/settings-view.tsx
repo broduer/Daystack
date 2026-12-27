@@ -11,7 +11,11 @@ import { useApp } from "@/components/app-provider";
 import { useFocus } from "@/components/focus-provider";
 import { ReminderHistoryList } from "@/components/reminder-history-list";
 import { KeptUndoRecoveryCard } from "@/components/kept-undo-recovery-card";
-import { clearKeptUndoOutcomeToast } from "@/lib/kept-undo-catalog";
+import {
+  clearKeptUndoOutcomeToast,
+  restoreKeptUndoCopyMeta,
+} from "@/lib/kept-undo-catalog";
+import { keptUndoOutcomeToast } from "@/lib/kept-undo";
 import type { FocusNotificationPermission } from "@/lib/focus";
 import {
   getNativeReminderPermission,
@@ -27,7 +31,6 @@ export function SettingsView() {
     clearReminderHistory,
     undoKeptCopy,
     restoreUndo,
-    undoRestore,
   } = useApp();
   const { notify, toggleNotify } = useFocus();
   const { toast } = useToast();
@@ -84,21 +87,8 @@ export function SettingsView() {
   };
 
   const handleUndoRestore = () => {
-    const undone = undoRestore();
-    toast(
-      undone
-        ? {
-            title: "Restore undone",
-            description:
-              "Your cards, checklist, and saved sections are back as they were before the restore.",
-            tone: "success",
-          }
-        : {
-            title: "Could not undo restore",
-            description: "The 24-hour Undo copy has expired or is no longer available.",
-            tone: "danger",
-          },
-    );
+    if (!restoreUndo) return;
+    toast(keptUndoOutcomeToast(undoKeptCopy("restore"), restoreKeptUndoCopyMeta(restoreUndo)));
   };
 
   const handleConfirm = () => {

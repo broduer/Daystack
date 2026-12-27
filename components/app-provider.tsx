@@ -17,6 +17,7 @@ import {
   type KeptUndoActiveCopy,
   type KeptUndoAllCommand,
   type KeptUndoAllResult,
+  type KeptUndoCopyMeta,
   type KeptUndoOutcome,
 } from "@/lib/kept-undo";
 import type {
@@ -152,7 +153,10 @@ interface AppContextValue {
   bulkCloseItems: (ids: string[]) => BulkCardsUndoPayload | null;
   /** Snoozes several cards with one multi-card kept Undo copy. */
   bulkSnoozeItems: (ids: string[]) => BulkCardsUndoPayload | null;
-  wakeItem: (id: string) => void;
+  /** Deletes several cards with one multi-card kept Undo copy. */
+  bulkDeleteItems: (ids: string[]) => BulkCardsUndoPayload | null;
+  /** Wakes one snoozed card and keeps an Undo copy; false when it is not snoozed. */
+  wakeItem: (id: string) => boolean;
   splitItem: (id: string) => SplitResult | null;
   undoSplit: (originalId: string, firstStepId: string, previousEffort: number, historyEntryId?: string | null) => void;
   updateItem: (id: string, input: CardEditInput) => CardEditOutcome | null;
@@ -169,6 +173,8 @@ interface AppContextValue {
   keptUndoActiveCopies: KeptUndoActiveCopy[];
   /** Token for one Recovery row, so a stale click refuses. */
   getKeptUndoCopyToken: (id: KeptUndoRecoveryId) => string | null;
+  /** Wording for the copy currently kept in one slot, captured by its toast. */
+  getKeptUndoCopyMeta: (id: KeptUndoRecoveryId) => KeptUndoCopyMeta | null;
   /** Undoes one kept copy by id with token safety and a reason on refusal. */
   undoKeptCopy: (id: KeptUndoRecoveryId, expectedToken?: string) => KeptUndoOutcome;
   /** Undoes the newest active kept copy, refusing a stale command token. */
@@ -477,6 +483,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return keptUndoSlots.token(id);
     },
     [getRestoreUndoToken, getShoppingTripUndoToken, keptUndoSlots.token],
+  );
+
+  const getKeptUndoCopyMeta = React.useCallback(
+    (id: KeptUndoRecoveryId): KeptUndoCopyMeta | null => {
+      if (id === "restore") {
+        try {
+          const stored = loadStoredRestoreUndo(getBrowserUndoStorage(), new Date());
+          return stored ? restoreKeptUndoCopyMeta(restoreUndoSummary(stored)) : null;
+        } catch {
+          return null;
+        }
+      }
+      if (id === "shoppingTrip") {
+        try {
+          const stored = loadStoredShoppingTripSummary(getBrowserUndoStorage(), new Date());
+          return stored ? shoppingTripKeptUndoCopyMeta(stored) : null;
+        } catch {
+          return null;
+        }
+      }
+      return keptUndoSlots.copyMeta(id);
+    },
+    [keptUndoSlots.copyMeta],
   );
 
   const keptUndoActiveCopies = React.useMemo<KeptUndoActiveCopy[]>(() => {
@@ -849,6 +878,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       getKeptActionToken,
       keptUndoActiveCopies,
       getKeptUndoCopyToken,
+      getKeptUndoCopyMeta,
       undoKeptCopy,
       undoNewestKeptCopy,
       undoAllKeptCopies,
@@ -888,6 +918,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       getKeptActionToken,
       keptUndoActiveCopies,
       getKeptUndoCopyToken,
+      getKeptUndoCopyMeta,
       undoKeptCopy,
       undoNewestKeptCopy,
       undoAllKeptCopies,

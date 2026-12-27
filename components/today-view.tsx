@@ -21,6 +21,7 @@ import { CategoryIcon } from "@/components/category-icon";
 import { FocusPlanner } from "@/components/focus-planner";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
+import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { useApp } from "@/components/app-provider";
 import { useFocus } from "@/components/focus-provider";
 import { useNow } from "@/components/hooks";
@@ -41,6 +42,7 @@ export function TodayView() {
   const { items, hydrated, loadDemo, wakeItem } = useApp();
   const { history } = useFocus();
   const { toast } = useToast();
+  const { runKeptAction } = useKeptActionToast();
   const router = useRouter();
   const now = useNow();
   const stack = React.useMemo(() => buildStack(items, now), [items, now]);
@@ -66,8 +68,16 @@ export function TodayView() {
   };
 
   const handleWake = (item: Item) => {
-    wakeItem(item.id);
-    toast({ title: `Back on the stack · ${item.title}`, description: "It is open again and sorted by urgency." });
+    const { result: woke, keptActions } = runKeptAction("cardSnooze", () => wakeItem(item.id));
+    if (!woke) {
+      toast({ title: "Card is already awake", description: `“${item.title}” is back on your stack.` });
+      return;
+    }
+    toast({
+      title: `Back on the stack · ${item.title}`,
+      description: "It is open again and sorted by urgency.",
+      ...keptActions,
+    });
   };
 
   if (!hydrated) return null;

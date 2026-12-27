@@ -5,6 +5,11 @@ import { useOptionalApp } from "@/components/app-provider";
 import { useOptionalKeptUndoPreviewDialog } from "@/components/kept-undo-preview-context";
 import { useToast, type ToastAction, type ToastOptions, type ToastTone } from "@/components/ui/toast";
 import { getBrowserUndoStorage } from "@/lib/browser-storage";
+import type { PantryKeptActionId } from "@/lib/kept-action-undo";
+import {
+  keptUndoOutcomeToast,
+  type KeptUndoCopyMeta,
+} from "@/lib/kept-undo";
 import {
   loadKeptUndoRecoveryEntries,
   type KeptUndoRecoveryId,
@@ -130,11 +135,65 @@ export function useKeptActionToast() {
     [previewAction],
   );
 
+  /**
+   * Undoes one captured copy and shows the exact outcome: the slot's success
+   * words or the reason why the copy could not restore.
+   */
+  const runCapturedUndo = React.useCallback(
+    (
+      id: KeptUndoRecoveryId,
+      keptToken: string,
+      keptCopy: KeptUndoCopyMeta,
+      successDescription?: string,
+    ): boolean => {
+      const outcome = app
+        ? app.undoKeptCopy(id, keptToken)
+        : { undone: false, reason: "unavailable" as const };
+      if (outcome.undone) {
+        toast({
+          title: keptCopy.success.title,
+          description: successDescription ?? keptCopy.success.description,
+          tone: keptCopy.success.tone ?? "default",
+        });
+        return true;
+      }
+      toast(keptUndoOutcomeToast(outcome, keptCopy));
+      return false;
+    },
+    [app, toast],
+  );
+
+  /**
+   * Runs one action slot action and returns toast actions whose Undo uses the
+   * copy wording captured at save time. A refused Undo says why it refused.
+   */
+  const runKeptAction = React.useCallback(
+    <T,>(
+      id: PantryKeptActionId,
+      action: () => T,
+      options?: { successDescription?: string },
+    ): KeptCopyRunResult<T> & { keptActions: Pick<ToastOptions, "preview" | "action"> } => {
+      const run = runWithKeptCopy(id, action);
+      if (!run.keptToken) return { ...run, keptActions: {} };
+      const keptCopy = app?.getKeptUndoCopyMeta(id) ?? null;
+      if (!keptCopy) return { ...run, keptActions: {} };
+      const keptToken = run.keptToken;
+      return {
+        ...run,
+        keptActions: keptCopyActions(id, keptToken, (token) => {
+          runCapturedUndo(id, token, keptCopy, options?.successDescription);
+        }),
+      };
+    },
+    [app, runWithKeptCopy, keptCopyActions, runCapturedUndo],
+  );
+
   return {
     runUndo,
     undoAction,
     previewAction,
     runWithKeptCopy,
     keptCopyActions,
+    runKeptAction,
   };
 }

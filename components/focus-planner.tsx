@@ -9,6 +9,7 @@ import { useApp } from "@/components/app-provider";
 import { useFocus } from "@/components/focus-provider";
 import { useCompletion } from "@/components/use-completion";
 import { useToast } from "@/components/ui/toast";
+import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import {
   FOCUS_CHOICES,
   MAX_CUSTOM_FOCUS_MINS,
@@ -81,7 +82,7 @@ function NotifyToggle({
 }
 
 export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
-  const { snoozeItem, wakeItem } = useApp();
+  const { snoozeItem } = useApp();
   const {
     minutes,
     notify,
@@ -98,6 +99,7 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
   } = useFocus();
   const complete = useCompletion();
   const { toast } = useToast();
+  const { runKeptAction } = useKeptActionToast();
   const [customDraft, setCustomDraft] = React.useState(() => (isFocusChoice(minutes) ? "" : String(minutes)));
   const editingCustomRef = React.useRef(false);
   const [nativeReminders, setNativeReminders] = React.useState(false);
@@ -163,12 +165,14 @@ export function FocusPlanner({ items, now }: { items: Item[]; now: Date }) {
     if (!focused) return;
     const current = focused.item;
     const next = nextFocusEntry(plan, current.id);
-    const until = snoozeItem(current.id);
+    const { result: until, keptActions } = runKeptAction("cardSnooze", () =>
+      snoozeItem(current.id),
+    );
     if (!until) return;
     toast({
       title: `Snoozed · ${current.title}`,
       description: `It comes back tomorrow at ${formatTime(new Date(until))}.`,
-      action: { label: "Undo", onClick: () => wakeItem(current.id) },
+      ...keptActions,
     });
     advanceFocus(next?.item.id ?? null);
   };

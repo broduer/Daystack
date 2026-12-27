@@ -119,14 +119,13 @@ export function usePantryShopping(now: Date) {
     markShoppingNotFound,
     clearShoppingNotFound,
     moveShoppingToNextWeek,
-    undoKeptAction,
     addShoppingItemToPantry,
     dismissShoppingOffer,
     completeShoppingTrip,
     undoShoppingTripSummary,
   } = useApp();
   const { toast } = useToast();
-  const { runUndo, runWithKeptCopy, keptCopyActions } = useKeptActionToast();
+  const { runKeptAction } = useKeptActionToast();
   const [copied, setCopied] = React.useState(false);
   const [tripDraft, setTripDraft] = React.useState<ShoppingTripDraft>(emptyShoppingTripDraft);
   const [tripDraftLoaded, setTripDraftLoaded] = React.useState(false);
@@ -263,23 +262,8 @@ export function usePantryShopping(now: Date) {
     }
   };
 
-  const handleUndoShoppingRow = (title: string, expectedSavedAt?: string) => {
-    runUndo(() => undoKeptAction("shoppingRow", expectedSavedAt), {
-      success: {
-        title: "Shopping row restored",
-        description: `“${title}” is back as it was.`,
-        tone: "default",
-      },
-      failure: {
-        title: "Could not undo shopping change",
-        description:
-          "The 24-hour Undo copy has expired, a newer change replaced it, or the row or item changed.",
-      },
-    });
-  };
-
   const handleGotShopping = (entry: ShoppingItem) => {
-    const { result: undo, keptToken } = runWithKeptCopy("shoppingRow", () =>
+    const { result: undo, keptActions } = runKeptAction("shoppingRow", () =>
       gotShoppingItem(entry),
     );
     if (!undo) return;
@@ -290,29 +274,12 @@ export function usePantryShopping(now: Date) {
         ? "Removed from the shopping list. Add it to Pantry below if you bought it."
         : "Removed from the shopping list.",
       tone: "success",
-      ...keptCopyActions("shoppingRow", keptToken, (token) =>
-        handleUndoShoppingRow(entry.title, token),
-      ),
-    });
-  };
-
-  const handleUndoPantryAdd = (title: string, expectedToken?: string) => {
-    runUndo(() => undoKeptAction("pantryAdd", expectedToken), {
-      success: {
-        title: "Pantry add undone",
-        description: `“${title}” stock is back to before.`,
-        tone: "default",
-      },
-      failure: {
-        title: "Could not undo Pantry add",
-        description:
-          "The 24-hour Undo copy has expired, a newer Pantry add replaced it, or the item or shopping row changed.",
-      },
+      ...keptActions,
     });
   };
 
   const handlePantryAdd = (entry: ShoppingItem) => {
-    const { result: added, keptToken } = runWithKeptCopy("pantryAdd", () =>
+    const { result: added, keptActions } = runKeptAction("pantryAdd", () =>
       addShoppingItemToPantry(entry),
     );
     if (!added) {
@@ -329,9 +296,7 @@ export function usePantryShopping(now: Date) {
       title: `Added to Pantry · ${added.title}`,
       description: `+${amount} added (now ${after}).`,
       tone: "success",
-      ...keptCopyActions("pantryAdd", keptToken, (token) =>
-        handleUndoPantryAdd(added.title, token),
-      ),
+      ...keptActions,
     });
   };
 
@@ -341,7 +306,7 @@ export function usePantryShopping(now: Date) {
 
   const handleShoppingNotFound = (entry: ShoppingItem) => {
     if (entry.notFound) {
-      const { result: undo, keptToken } = runWithKeptCopy("shoppingRow", () =>
+      const { result: undo, keptActions } = runKeptAction("shoppingRow", () =>
         clearShoppingNotFound(entry),
       );
       if (!undo) return;
@@ -349,13 +314,11 @@ export function usePantryShopping(now: Date) {
         title: `Mark cleared · ${entry.title}`,
         description: "The shopping row is active again.",
         tone: "default",
-        ...keptCopyActions("shoppingRow", keptToken, (token) =>
-          handleUndoShoppingRow(entry.title, token),
-        ),
+        ...keptActions,
       });
       return;
     }
-    const { result: undo, keptToken } = runWithKeptCopy("shoppingRow", () =>
+    const { result: undo, keptActions } = runKeptAction("shoppingRow", () =>
       markShoppingNotFound(entry),
     );
     if (!undo) return;
@@ -363,14 +326,12 @@ export function usePantryShopping(now: Date) {
       title: `Not found · ${entry.title}`,
       description: "Kept on the list and marked Not found. Move it to next week when you are ready.",
       tone: "default",
-      ...keptCopyActions("shoppingRow", keptToken, (token) =>
-        handleUndoShoppingRow(entry.title, token),
-      ),
+      ...keptActions,
     });
   };
 
   const handleMoveShoppingNextWeek = (entry: ShoppingItem) => {
-    const { result: moved, keptToken } = runWithKeptCopy("shoppingRow", () =>
+    const { result: moved, keptActions } = runKeptAction("shoppingRow", () =>
       moveShoppingToNextWeek(entry),
     );
     if (!moved) return;
@@ -379,9 +340,7 @@ export function usePantryShopping(now: Date) {
       title: `Moved to next week · ${entry.title}`,
       description: until ? `Comes back ${formatShortDate(until)}.` : "Comes back next week.",
       tone: "default",
-      ...keptCopyActions("shoppingRow", keptToken, (token) =>
-        handleUndoShoppingRow(entry.title, token),
-      ),
+      ...keptActions,
     });
   };
 

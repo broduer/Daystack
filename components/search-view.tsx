@@ -18,6 +18,7 @@ import {
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FieldLabel, Input, Select } from "@/components/ui/input";
 import { CategoryIcon } from "@/components/category-icon";
 import { CalendarExportButton } from "@/components/calendar-export-button";
@@ -53,11 +54,6 @@ import {
   type SavedSearch,
 } from "@/lib/saved-searches";
 import { planBulkAction } from "@/lib/bulk";
-import {
-  BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
-  BULK_CARDS_UNDO_SUCCESS,
-  bulkCardsUndoFailureTitle,
-} from "@/lib/kept-action-undo";
 import { dueLabel, expiryLabel, formatDueTime, formatMoney, formatShortDate, parseIso } from "@/lib/dates";
 import { CATEGORIES, type Category, type Item } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -87,10 +83,10 @@ export function SearchView() {
     hydrated,
     bulkCloseItems,
     bulkSnoozeItems,
-    undoKeptAction,
+    bulkDeleteItems,
   } = useApp();
   const { toast } = useToast();
-  const { runUndo, runWithKeptCopy, keptCopyActions } = useKeptActionToast();
+  const { runKeptAction } = useKeptActionToast();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -111,6 +107,7 @@ export function SearchView() {
   const [saveName, setSaveName] = React.useState("");
   const [selecting, setSelecting] = React.useState(false);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set());
+  const [deleteOpen, setDeleteOpen] = React.useState(false);
 
   const counts = React.useMemo(() => searchStatusCounts(items, now), [items, now]);
   const filters = React.useMemo<SearchFilters>(
@@ -217,6 +214,7 @@ export function SearchView() {
   const toggleSelecting = () => {
     setSelecting((value) => !value);
     setSelectedIds(new Set());
+    setDeleteOpen(false);
   };
 
   const toggleSelected = (id: string) => {
@@ -239,7 +237,7 @@ export function SearchView() {
       return;
     }
     if (action === "close") {
-      const { result: payload, keptToken } = runWithKeptCopy("bulkCards", () =>
+      const { result: payload, keptActions } = runKeptAction("bulkCards", () =>
         bulkCloseItems(plan.itemIds),
       );
       if (!payload) return;
@@ -249,19 +247,11 @@ export function SearchView() {
         title: `Closed ${count} ${count === 1 ? "card" : "cards"}`,
         description: "They moved to Done and left the active stack.",
         tone: "success",
-        ...keptCopyActions("bulkCards", keptToken, (token) =>
-          runUndo(() => undoKeptAction("bulkCards", token), {
-            success: BULK_CARDS_UNDO_SUCCESS,
-            failure: {
-              title: bulkCardsUndoFailureTitle("close"),
-              description: BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
-            },
-          }),
-        ),
+        ...keptActions,
       });
       return;
     }
-    const { result: payload, keptToken } = runWithKeptCopy("bulkCards", () =>
+    const { result: payload, keptActions } = runKeptAction("bulkCards", () =>
       bulkSnoozeItems(plan.itemIds),
     );
     if (!payload) return;
@@ -271,15 +261,33 @@ export function SearchView() {
       title: `Snoozed ${count} ${count === 1 ? "card" : "cards"}`,
       description: "They come back tomorrow at 8:00 AM.",
       tone: "default",
-      ...keptCopyActions("bulkCards", keptToken, (token) =>
-        runUndo(() => undoKeptAction("bulkCards", token), {
-          success: BULK_CARDS_UNDO_SUCCESS,
-          failure: {
-            title: bulkCardsUndoFailureTitle("snooze"),
-            description: BULK_CARDS_UNDO_FAILURE_DESCRIPTION,
-          },
-        }),
-      ),
+      ...keptActions,
+    });
+  };
+
+  const handleBulkDeleteConfirm = () => {
+    const ids = selectedResults.map((item) => item.id);
+    setDeleteOpen(false);
+    if (ids.length === 0) {
+      toast({ title: "Nothing to delete", description: "Pick at least one card first.", tone: "default" });
+      return;
+    }
+    const { result: payload, keptToken, keptActions } = runKeptAction("bulkCards", () =>
+      bulkDeleteItems(ids),
+    );
+    if (!payload) {
+      toast({ title: "Nothing to delete", description: "Those cards are already gone.", tone: "default" });
+      return;
+    }
+    const count = payload.entries.length;
+    setSelectedIds(new Set());
+    toast({
+      title: `Deleted ${count} ${count === 1 ? "card" : "cards"}`,
+      description: keptToken
+        ? "Removed from this device. Undo is kept for 24 hours."
+        : "Removed from this device.",
+      tone: "default",
+      ...keptActions,
     });
   };
 
@@ -541,6 +549,15 @@ export function SearchView() {
             >
               Snooze
             </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={selectedCount === 0}
+              onClick={() => setDeleteOpen(true)}
+              className="h-10 border-danger/30 px-3.5 text-xs text-danger hover:border-danger/50 hover:bg-danger/10"
+            >
+              Delete
+            </Button>
             <CalendarExportButton
               items={[]}
               scope={{ kind: "cards", items: exportSelection }}
@@ -603,6 +620,15 @@ export function SearchView() {
           </ul>
         )}
       </section>
+
+      <ConfirmDialog
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        title={`Delete ${selectedCount} ${selectedCount === 1 ? "card" : "cards"}?`}
+        description="This removes the picked cards from this device. You can undo this for 24 hours."
+        confirmLabel={`Delete ${selectedCount === 1 ? "card" : "cards"}`}
+        onConfirm={handleBulkDeleteConfirm}
+      />
     </div>
   );
 }

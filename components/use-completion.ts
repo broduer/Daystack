@@ -17,13 +17,13 @@ interface CompleteToastOptions {
  * any exit animation.
  */
 export function useCompletion() {
-  const { completeItem, undoKeptAction } = useApp();
+  const { completeItem } = useApp();
   const { toast } = useToast();
-  const { runUndo, runWithKeptCopy, keptCopyActions } = useKeptActionToast();
+  const { runKeptAction } = useKeptActionToast();
 
   return React.useCallback(
     (item: Item, options: CompleteToastOptions): CompleteResult | null => {
-      const { result, keptToken } = runWithKeptCopy("cardComplete", () =>
+      const { result, keptActions } = runKeptAction("cardComplete", () =>
         completeItem(item.id),
       );
       if (!result) return null;
@@ -31,23 +31,10 @@ export function useCompletion() {
         title: `${options.title} · ${result.title}`,
         description: options.describe(result),
         tone: "success",
-        ...keptCopyActions("cardComplete", keptToken, (token) =>
-          runUndo(() => undoKeptAction("cardComplete", token), {
-            success: {
-              title: "Complete undone",
-              description: `“${result.title}” is back on your stack.`,
-              tone: "success",
-            },
-            failure: {
-              title: "Could not undo complete",
-              description:
-                "The 24-hour Undo copy has expired, a newer complete replaced it, or the card or its repeat changed.",
-            },
-          }),
-        ),
+        ...keptActions,
       });
       return result;
     },
-    [completeItem, undoKeptAction, toast, runUndo, runWithKeptCopy, keptCopyActions],
+    [completeItem, toast, runKeptAction],
   );
 }

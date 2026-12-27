@@ -25,7 +25,7 @@ import {
 import { isKeptActionPayloadUsable } from "@/lib/kept-action-validity";
 import type { KeptClearUndoRecord } from "@/lib/kept-clear-undo";
 import { keptUndoContentFingerprint } from "@/lib/kept-undo-fingerprint";
-import type { KeptUndoActiveCopy, KeptUndoOutcome } from "@/lib/kept-undo";
+import type { KeptUndoActiveCopy, KeptUndoCopyMeta, KeptUndoOutcome } from "@/lib/kept-undo";
 import type { PantryDataState } from "@/lib/pantry-actions";
 
 type RecordsMap = Partial<Record<KeptSlotId, KeptSlotRecord | null>>;
@@ -45,6 +45,8 @@ export interface KeptUndoSlotsApi {
   liveCopies: (now?: Date) => KeptUndoActiveCopy[];
   /** Token for the current copy; each save gets a new token. */
   token: (id: KeptSlotId) => string | null;
+  /** Words for the current copy from live refs; null when the slot has no copy. */
+  copyMeta: (id: KeptSlotId) => KeptUndoCopyMeta | null;
   clear: (id: KeptSlotId) => void;
   /** Writes one Pantry/card slot from its payload. */
   record: <K extends PantryKeptActionId>(
@@ -215,6 +217,12 @@ export function useKeptUndoSlots({
     if (!current) return null;
     const slot = keptUndoSlot(id);
     return `${slot.store.savedAt(current)}#${versionRef.current[id] ?? 0}`;
+  }, []);
+
+  const copyMeta = React.useCallback((id: KeptSlotId): KeptUndoCopyMeta | null => {
+    const current = recordsRef.current[id];
+    if (!current) return null;
+    return keptUndoSlot(id).copy(current);
   }, []);
 
   const persistAndSet = React.useCallback(
@@ -422,6 +430,7 @@ export function useKeptUndoSlots({
       copies,
       liveCopies,
       token,
+      copyMeta,
       clear,
       record,
       saveRecord,
@@ -435,6 +444,7 @@ export function useKeptUndoSlots({
       copies,
       liveCopies,
       token,
+      copyMeta,
       clear,
       record,
       saveRecord,

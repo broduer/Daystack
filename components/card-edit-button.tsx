@@ -1,12 +1,14 @@
 "use client";
 
 import * as React from "react";
-import { Pencil } from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
 import { useApp } from "@/components/app-provider";
 import { useToast } from "@/components/ui/toast";
 import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Modal } from "@/components/ui/modal";
+import { quantityLabel } from "@/lib/pantry";
 import { FieldLabel, Input, Select } from "@/components/ui/input";
 import {
   MAX_EDIT_EFFORT_MINS,
@@ -66,11 +68,12 @@ export function CardEditButton({ item, className }: { item: Item; className?: st
 
 /** Edit sheet shared by card surfaces and by deep links that open one card. */
 export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => void }) {
-  const { updateItem, undoKeptAction } = useApp();
+  const { updateItem, deleteItem } = useApp();
   const { toast } = useToast();
-  const { runUndo, runWithKeptCopy, keptCopyActions } = useKeptActionToast();
+  const { runKeptAction } = useKeptActionToast();
   const [input, setInput] = React.useState<CardEditInput>(() => cardEditInputFromItem(item));
   const [errors, setErrors] = React.useState<CardEditErrors>({});
+  const [deleteOpen, setDeleteOpen] = React.useState(false);
   const idPrefix = `card-edit-${React.useId().replace(/:/g, "")}`;
   const formId = `${idPrefix}-form`;
   const now = new Date();
@@ -138,7 +141,7 @@ export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => v
       setErrors({ ...validateCardEditInput(input, new Date()), ...dateErrors });
       return;
     }
-    const { result, keptToken } = runWithKeptCopy("cardEdit", () => updateItem(item.id, input));
+    const { result, keptActions } = runKeptAction("cardEdit", () => updateItem(item.id, input));
     if (!result) {
       setErrors({ title: "This card is no longer on your stack." });
       return;
@@ -153,27 +156,41 @@ export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => v
       title: "Card saved",
       description: `“${saved.title}” is updated.`,
       tone: "success",
-      ...keptCopyActions("cardEdit", keptToken, (token) =>
-        runUndo(() => undoKeptAction("cardEdit", token), {
-          success: {
-            title: "Edit undone",
-            description: `“${saved.title}” is back as it was.`,
-            tone: "default",
-          },
-          failure: {
-            title: "Could not undo edit",
-            description:
-              "The 24-hour Undo copy has expired, a newer edit replaced it, or the card changed.",
-          },
-        }),
-      ),
+      ...keptActions,
     });
   };
 
+  const handleDeleteConfirm = () => {
+    setDeleteOpen(false);
+    const { result: deleted, keptToken, keptActions } = runKeptAction("deletedItem", () =>
+      deleteItem(item.id),
+    );
+    onClose();
+    if (!deleted) {
+      toast({
+        title: "Card is already gone",
+        description: `“${item.title}” is no longer saved.`,
+        tone: "default",
+      });
+      return;
+    }
+    const food = item.category === "Food";
+    const base = food ? "Removed from Pantry. Its item history is kept." : "Removed from this device.";
+    toast({
+      title: `Deleted · ${item.title}`,
+      description: keptToken ? `${base} Undo is kept for 24 hours.` : base,
+      tone: "default",
+      ...keptActions,
+    });
+  };
+
+  const food = item.category === "Food";
+
   return (
-    <Modal
-      open
-      onClose={closeSheet}
+    <>
+      <Modal
+        open
+        onClose={closeSheet}
           title="Edit card"
           description="Change the details on this card. The stack updates right away."
           footer={
@@ -412,7 +429,38 @@ export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => v
               Amount and expiry are optional. Leave the due date blank to clear it. Changing repeat moves an overdue
               due date, or fills a missing due date, with the next repeat date.
             </p>
+            <div className="mt-2 rounded-2xl border border-danger/25 bg-danger/[0.04] p-3">
+              <p className="text-xs font-bold text-ink">Delete this card</p>
+              <p className="mt-1 text-[11px] leading-relaxed text-muted">
+                {food
+                  ? "Removes this item and its stock from Pantry. Its item history stays. You can undo this for 24 hours."
+                  : "Removes this card from this device. You can undo this for 24 hours."}
+              </p>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setDeleteOpen(true)}
+                className="mt-2.5 h-11 px-3.5 text-xs text-danger hover:bg-danger/10"
+              >
+                <Trash2 className="h-4 w-4" strokeWidth={1.9} />
+                Delete card
+              </Button>
+            </div>
       </form>
-    </Modal>
+      </Modal>
+      <ConfirmDialog
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        title={`Delete ${item.title}?`}
+        description={
+          food
+            ? `This removes “${item.title}” and its stock (${quantityLabel(item)}) from Pantry. Its item history stays. You can undo this for 24 hours.`
+            : `This removes “${item.title}” from this device. You can undo this for 24 hours.`
+        }
+        confirmLabel={food ? "Delete item" : "Delete card"}
+        onConfirm={handleDeleteConfirm}
+      />
+    </>
   );
 }

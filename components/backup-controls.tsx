@@ -21,6 +21,7 @@ import {
   setBackupRestoreChoice,
   type BackupRestoreSession,
 } from "@/lib/backup-restore-session";
+import { keptUndoFailureDescription, keptUndoOutcomeToast, type KeptUndoCopyMeta } from "@/lib/kept-undo";
 import { cn } from "@/lib/utils";
 
 interface PendingRestore {
@@ -79,7 +80,8 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     exportBackup,
     createRestoreSession,
     applyRestore,
-    undoRestore,
+    undoKeptCopy,
+    getKeptUndoCopyMeta,
   } = useApp();
   const { toast } = useToast();
   const { runWithKeptCopy, keptCopyActions } = useKeptActionToast();
@@ -163,23 +165,28 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     });
   };
 
-  const handleUndoRestore = (expectedSavedAt?: string) => {
-    const undone = undoRestore(expectedSavedAt);
-    toast(
-      undone
-        ? {
-            title: "Restore undone",
-            description:
-              "Your cards, checklist, and saved sections are back as they were before the restore.",
-            tone: "success",
-          }
-        : {
-            title: "Could not undo restore",
-            description:
-              "The 24-hour Undo copy has expired, a newer restore replaced it, or it is no longer available.",
-            tone: "danger",
-          },
-    );
+  const handleUndoRestore = (expectedSavedAt: string | undefined, copy: KeptUndoCopyMeta | null) => {
+    const outcome = undoKeptCopy("restore", expectedSavedAt);
+    if (!copy) {
+      toast(
+        outcome.undone
+          ? {
+              title: "Restore undone",
+              description:
+                "Your cards, checklist, and saved sections are back as they were before the restore.",
+              tone: "success",
+            }
+          : {
+              title: "Could not undo restore",
+              description: keptUndoFailureDescription(outcome.reason, {
+                failureChanged: "The saved restore snapshot can no longer be applied.",
+              }),
+              tone: "danger",
+            },
+      );
+      return;
+    }
+    toast(keptUndoOutcomeToast(outcome, copy));
   };
 
   const confirmRestore = () => {
@@ -188,6 +195,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     const { result: count, keptToken } = runWithKeptCopy("restore", () =>
       applyRestore(restoring.session),
     );
+    const restoreCopy = keptToken ? getKeptUndoCopyMeta("restore") : null;
     setPending(null);
     if (count === null) {
       toast({
@@ -211,7 +219,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       }`,
       tone: "success",
       duration: 9000,
-      ...keptCopyActions("restore", keptToken, (token) => handleUndoRestore(token)),
+      ...keptCopyActions("restore", keptToken, (token) => handleUndoRestore(token, restoreCopy)),
     });
   };
 
