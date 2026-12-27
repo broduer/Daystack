@@ -13,10 +13,12 @@ import {
   bulkCardsUndoStore,
   cardCompleteUndoStore,
   cardEditUndoStore,
+  cardSnoozeUndoStore,
   cardSplitUndoStore,
   createBulkCardsUndoRecord,
   createCardCompleteUndoRecord,
   createCardEditUndoRecord,
+  createCardSnoozeUndoRecord,
   createCardSplitUndoRecord,
   createDeletedItemUndoRecord,
   createPantryAddUndoRecord,
@@ -89,6 +91,7 @@ export const ALL_KEPT_UNDO_KINDS: readonly KeptUndoKind[] = [
   "repeat",
   "cardComplete",
   "cardSplit",
+  "cardSnooze",
   "pantryAdd",
   "bulkCards",
   "reviewBulkMove",
@@ -442,6 +445,30 @@ export function buildKeptUndoScenario(
           exactItemIds: ["milk"],
           items: [{ id: "milk", effortMins: 5 }],
         },
+      };
+    }
+
+    case "cardSnooze": {
+      const snoozedUntil = new Date(now.getTime() + 12 * HOUR).toISOString();
+      const after = { ...milk, status: "snoozed" as const, snoozedUntil };
+      return {
+        id,
+        storage: {
+          ...buildKeptUndoBaseStorage(now, [after]),
+          [copyKey]: cardSnoozeUndoStore.serialize(
+            createCardSnoozeUndoRecord(
+              { kind: "snooze", itemId: milk.id, previous: milk, after },
+              after.title,
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Snoozed “Milk” is kept for Undo for 24 hours.",
+        noticeAction: "Undo snooze",
+        recoveryLabel: "Snoozed card",
+        recoveryRestores: "Card “Milk” and its old stack place",
+        restoreExpectation: { items: [{ id: "milk", status: "open" }] },
       };
     }
 

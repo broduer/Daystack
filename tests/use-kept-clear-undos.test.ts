@@ -203,6 +203,7 @@ describe("useRestoreUndo hook", () => {
       repeat: null,
       cardComplete: null,
       cardSplit: null,
+      cardSnooze: null,
       pantryAdd: null,
       bulkCards: null,
       reviewBulkMove: null,

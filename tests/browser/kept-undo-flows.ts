@@ -475,4 +475,102 @@ export const KEPT_UNDO_REAL_FLOWS: readonly KeptUndoRealFlow[] = [
       await expect(page.getByRole("button", { name: "Add Milk to Pantry" })).toBeVisible();
     },
   },
+  {
+    id: "cardSnooze",
+    kind: "cardSnooze",
+    label: "snooze a card on Today",
+    noticeMessage: "Snoozed “Milk” is kept for Undo for 24 hours.",
+    noticeAction: "Undo snooze",
+    recoveryLabel: "Snoozed card",
+    recoveryRestores: "Card “Milk” and its old stack place",
+    restore: () => ({ items: [{ id: "milk", status: "open" }] }),
+    otherRoute: "/week",
+    prepare: async (page, now) => {
+      await openWith(page, now, "/", [makeScenarioItem(new Date(now))]);
+      await expect(page.getByRole("heading", { name: "Milk", exact: true })).toBeVisible();
+    },
+    act: async (page) => {
+      await page.getByRole("button", { name: "Snooze Milk until tomorrow morning" }).click();
+    },
+  },
+  {
+    id: "cardDelete",
+    kind: "deletedItem",
+    label: "delete a non-Food card from its edit sheet",
+    noticeMessage: "Deleted “Water bill” is kept for Undo for 24 hours.",
+    noticeAction: "Undo delete",
+    recoveryLabel: "Deleted card",
+    recoveryRestores: "Deleted card “Water bill”",
+    restore: () => ({
+      exactItemIds: ["bill"],
+      items: [{ id: "bill", title: "Water bill" }],
+    }),
+    otherRoute: "/week",
+    prepare: async (page, now) => {
+      await openWith(page, now, "/search", [
+        makeScenarioItem(new Date(now), {
+          id: "bill",
+          title: "Water bill",
+          category: "Money",
+          unit: null,
+          quantity: 1,
+          lowStockThreshold: null,
+          dueAt: new Date(now + DAY).toISOString(),
+        }),
+      ]);
+      await expect(page.getByRole("heading", { name: "Water bill", exact: true })).toBeVisible();
+    },
+    act: async (page) => {
+      await page.getByRole("button", { name: "Edit Water bill" }).click();
+      await page
+        .locator("dialog[open]")
+        .last()
+        .getByRole("button", { name: "Delete card", exact: true })
+        .click();
+      await page
+        .locator("dialog[open]")
+        .last()
+        .getByRole("button", { name: "Delete card", exact: true })
+        .click();
+    },
+  },
+  {
+    id: "bulkDelete",
+    kind: "bulkCards",
+    label: "bulk delete two cards in Search",
+    noticeMessage: "Bulk delete (2 deleted cards) is kept for Undo for 24 hours.",
+    noticeAction: "Undo delete",
+    recoveryLabel: "Bulk delete (2 cards)",
+    recoveryRestores: "2 deleted cards back in their old places",
+    restore: () => ({
+      exactItemIds: ["milk", "eggs"],
+      items: [
+        { id: "milk", status: "open" },
+        { id: "eggs", status: "open" },
+      ],
+    }),
+    otherRoute: "/week",
+    prepare: async (page, now) => {
+      await openWith(page, now, "/search", [
+        makeScenarioItem(new Date(now)),
+        makeScenarioItem(new Date(now), { id: "eggs", title: "Eggs", unit: null, quantity: 6 }),
+      ]);
+      await expect(page.getByRole("heading", { name: "Milk", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Eggs", exact: true })).toBeVisible();
+    },
+    act: async (page) => {
+      const select = page.getByRole("button", { name: "Select cards" });
+      if (await select.isVisible().catch(() => false)) await select.click();
+      await page.getByRole("checkbox", { name: "Select Milk" }).click();
+      await page.getByRole("checkbox", { name: "Select Eggs" }).click();
+      await page
+        .getByRole("toolbar", { name: "Bulk actions" })
+        .getByRole("button", { name: "Delete", exact: true })
+        .click();
+      await page
+        .locator("dialog[open]")
+        .getByRole("button", { name: "Delete cards", exact: true })
+        .click();
+    },
+  },
 ];

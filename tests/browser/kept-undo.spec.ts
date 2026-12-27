@@ -8,6 +8,7 @@ const KEPT_KEYS = {
   repeat: "daystack:repeat-undo:v1",
   cardComplete: "daystack:card-complete-undo:v1",
   cardSplit: "daystack:card-split-undo:v1",
+  cardSnooze: "daystack:card-snooze-undo:v1",
   pantryAdd: "daystack:pantry-add-undo:v1",
   restock: "daystack:restock-undo:v1",
   bulkCards: "daystack:bulk-card-undo:v1",
@@ -225,6 +226,7 @@ test("split and complete kept Undo survives reload; an older toast refuses and l
   await expect(splitToasts).toHaveCount(2);
   await splitToasts.first().getByRole("button", { name: "Undo" }).click();
   await expect(page.getByText("Could not undo split")).toBeVisible();
+  await expect(page.getByText("A newer change replaced this copy. Nothing changed.")).toBeVisible();
   // The newer Split two copy is still in place and still visible in its notice.
   expect(await storedTitle(page, KEPT_KEYS.cardSplit)).toBe("Split two");
   await expect(page.getByText("Split “Split two” is kept for Undo for 24 hours.")).toBeVisible();

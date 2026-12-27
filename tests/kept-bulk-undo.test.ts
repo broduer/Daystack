@@ -183,6 +183,7 @@ describe("kept Undo for bulk card changes", () => {
       "repeat",
       "cardComplete",
       "cardSplit",
+      "cardSnooze",
       "pantryAdd",
       "bulkCards",
       "reviewBulkMove",

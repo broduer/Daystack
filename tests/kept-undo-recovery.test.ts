@@ -7,10 +7,12 @@ import {
   bulkCardsUndoStore,
   cardCompleteUndoStore,
   cardEditUndoStore,
+  cardSnoozeUndoStore,
   cardSplitUndoStore,
   createBulkCardsUndoRecord,
   createCardCompleteUndoRecord,
   createCardEditUndoRecord,
+  createCardSnoozeUndoRecord,
   createCardSplitUndoRecord,
   createDeletedItemUndoRecord,
   createPantryAddUndoRecord,
@@ -323,6 +325,20 @@ function seedAll(storage: ReturnType<typeof fakeStorage>) {
       NOW,
     ),
   );
+  const snoozedUntil = new Date(NOW.getTime() + 12 * HOUR).toISOString();
+  cardSnoozeUndoStore.persist(
+    storage,
+    createCardSnoozeUndoRecord(
+      {
+        kind: "snooze",
+        itemId: "milk",
+        previous: item(),
+        after: { ...item(), status: "snoozed", snoozedUntil },
+      },
+      "Milk",
+      NOW,
+    ),
+  );
   reviewBulkMoveUndoStore.persist(
     storage,
     createReviewBulkMoveUndoRecord(
@@ -393,6 +409,7 @@ describe("kept Undo recovery catalog", () => {
         "repeat",
         "cardComplete",
         "cardSplit",
+        "cardSnooze",
         "pantryAdd",
         "bulkCards",
         "reviewBulkMove",
@@ -412,6 +429,7 @@ describe("kept Undo recovery catalog", () => {
     );
     expect(byId.get("cardComplete")?.restores).toBe("Completed card “Milk”");
     expect(byId.get("cardSplit")?.restores).toBe("Card “Milk” and its 2-minute first step");
+    expect(byId.get("cardSnooze")?.restores).toBe("Card “Milk” and its old stack place");
     expect(byId.get("pantryAdd")?.restores).toBe(
       "Pantry stock and shopping row for “Milk” from before Add to Pantry",
     );
@@ -450,7 +468,7 @@ describe("kept Undo recovery catalog", () => {
     expect(byId.get("cardEdit")?.copy.notice.message).toBe(
       "Card edit to “Oat milk” is kept for Undo for 24 hours.",
     );
-    expect(byId.get("bulkCards")?.copy.failureTitle).toBe("Could not undo bulk change");
+    expect(byId.get("bulkCards")?.copy.failureTitle).toBe("Could not undo close");
     expect(byId.get("reviewBulkMove")?.copy.failureTitle).toBe("Could not undo move");
   });
 
@@ -536,6 +554,7 @@ describe("kept Undo recovery catalog", () => {
         KEPT_UNDO_KEYS.repeat,
         KEPT_UNDO_KEYS.cardComplete,
         KEPT_UNDO_KEYS.cardSplit,
+        KEPT_UNDO_KEYS.cardSnooze,
         KEPT_UNDO_KEYS.pantryAdd,
         KEPT_UNDO_KEYS.bulkCards,
         KEPT_UNDO_KEYS.reviewBulkMove,
