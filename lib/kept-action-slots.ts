@@ -1,12 +1,15 @@
 import {
+  bulkCardsUndoFailureTitle,
   bulkCardsUndoStore,
   bulkCardsUndoTitle,
   cardCompleteUndoStore,
   cardEditUndoStore,
+  cardSnoozeUndoStore,
   cardSplitUndoStore,
   createBulkCardsUndoRecord,
   createCardCompleteUndoRecord,
   createCardEditUndoRecord,
+  createCardSnoozeUndoRecord,
   createCardSplitUndoRecord,
   createDeletedItemUndoRecord,
   createPantryAddUndoRecord,
@@ -25,6 +28,8 @@ import {
   type BulkCardsUndoPayload,
   type CardCompleteUndoPayload,
   type CardEditUndoPayload,
+  type CardSnoozeUndoKind,
+  type CardSnoozeUndoPayload,
   type CardSplitUndoPayload,
   type DeletedItemUndoPayload,
   type KeptActionRecord,
@@ -43,6 +48,7 @@ import type { KeptUndoCopyMeta } from "./kept-undo";
 import {
   isKeptActionPayloadUsable,
   usableBulkCloseEntries,
+  usableBulkDeleteEntries,
   usableBulkSnoozeEntries,
   usableReviewBulkMoveEntries,
 } from "./kept-action-validity";
@@ -293,6 +299,55 @@ function repeatKindLabel(kind: RepeatUndoPayload["kind"]): string {
   }
 }
 
+/** Wording for a single-card snooze or wake copy, shared by Recovery and notices. */
+export function cardSnoozeCopyMeta(kind: CardSnoozeUndoKind, title: string): KeptUndoCopyMeta {
+  if (kind === "snooze") {
+    return {
+      command: `Snooze “${title}”`,
+      notice: {
+        message: `Snoozed “${title}” is kept for Undo for 24 hours.`,
+        actionLabel: "Undo snooze",
+      },
+      success: {
+        title: "Snooze undone",
+        description: `“${title}” is back on your stack.`,
+        tone: "success",
+      },
+      failureTitle: "Could not undo snooze",
+      failureChanged: "The card changed after it was snoozed.",
+    };
+  }
+  return {
+    command: `Wake “${title}”`,
+    notice: {
+      message: `Waking “${title}” is kept for Undo for 24 hours.`,
+      actionLabel: "Undo wake",
+    },
+    success: {
+      title: "Wake undone",
+      description: `“${title}” is back on the snoozed list.`,
+      tone: "default",
+    },
+    failureTitle: "Could not undo wake",
+    failureChanged: "The card changed after it was woken.",
+  };
+}
+
+function cardSnoozeRecovery(
+  record: KeptActionRecord<CardSnoozeUndoPayload>,
+): { label: string; restores: string } {
+  if (record.payload.kind === "snooze") {
+    return {
+      label: "Snoozed card",
+      restores: `Card “${record.title}” and its old stack place`,
+    };
+  }
+  return {
+    label: "Woken card",
+    restores: `Snoozed card “${record.title}” and its wake time`,
+  };
+}
+
 function bulkCardsRecovery(payload: BulkCardsUndoPayload): { label: string; restores: string } {
   const count = payload.entries.length;
   const cards = count === 1 ? "card" : "cards";
@@ -300,6 +355,12 @@ function bulkCardsRecovery(payload: BulkCardsUndoPayload): { label: string; rest
     return {
       label: `Bulk close (${count} ${cards})`,
       restores: `${count} closed ${cards} and ${count === 1 ? "its repeat copy" : "their repeat copies"}`,
+    };
+  }
+  if (payload.kind === "delete") {
+    return {
+      label: `Bulk delete (${count} ${cards})`,
+      restores: `${count} deleted ${cards} back in ${count === 1 ? "its" : "their"} old ${count === 1 ? "place" : "places"}`,
     };
   }
   return {
@@ -438,24 +499,43 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
       const outcome = undoDeletePantryItem(data, payload, now);
       return outcome.restored ? outcome.data : null;
     },
-    recovery: (record) => ({
-      label: "Deleted Pantry item",
-      restores: `Deleted Pantry item “${record.title}” and its stock`,
-    }),
-    copy: (record) => ({
-      command: `Delete “${record.title}”`,
-      notice: {
-        message: `Deleted “${record.title}” is kept for Undo for 24 hours.`,
-        actionLabel: "Undo delete",
-      },
-      success: {
-        title: "Item restored",
-        description: "The deleted item is back in Pantry.",
-        tone: "success",
-      },
-      failureTitle: "Could not undo delete",
-      failureChanged: "The Pantry item is already back in Pantry.",
-    }),
+    recovery: (record) => {
+      if (record.payload.item.category !== "Food") {
+        return {
+          label: "Deleted card",
+          restores: `Deleted card “${record.title}”`,
+        };
+      }
+      return {
+        label: "Deleted Pantry item",
+        restores: `Deleted Pantry item “${record.title}” and its stock`,
+      };
+    },
+    copy: (record) => {
+      const food = record.payload.item.category === "Food";
+      return {
+        command: `Delete “${record.title}”`,
+        notice: {
+          message: `Deleted “${record.title}” is kept for Undo for 24 hours.`,
+          actionLabel: "Undo delete",
+        },
+        success: food
+          ? {
+              title: "Item restored",
+              description: "The deleted item is back in Pantry.",
+              tone: "success",
+            }
+          : {
+              title: "Card restored",
+              description: `“${record.title}” is back in its old place.`,
+              tone: "success",
+            },
+        failureTitle: "Could not undo delete",
+        failureChanged: food
+          ? "The Pantry item is already back in Pantry."
+          : "The card is already back.",
+      };
+    },
     afterRecord: (payload, getRecord, clearSlot) => {
       // Deleting an item prunes its restock purchases and removes its shopping row.
       const restock = getRecord("restock");
@@ -540,7 +620,7 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
       },
       success: {
         title: "Shopping row restored",
-        description: "The shopping row is back as it was.",
+        description: `“${record.title}” is back as it was.`,
         tone: "success",
       },
       failureTitle: "Could not undo shopping change",
@@ -671,6 +751,28 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
       failureChanged: "The card or its first step changed after the split.",
     }),
   }),
+  defineActionSlot<CardSnoozeUndoPayload>({
+    id: "cardSnooze",
+    store: cardSnoozeUndoStore,
+    buildRecord: (payload, title, now) =>
+      createCardSnoozeUndoRecord(payload, title ?? payload.after.title, now),
+    apply: (data, payload, now) => {
+      if (!isKeptActionPayloadUsable("cardSnooze", payload, data, now)) return null;
+      const current = data.items.find((item) => item.id === payload.itemId);
+      if (!current) return null;
+      const restored = {
+        ...current,
+        status: payload.previous.status,
+        snoozedUntil: payload.previous.snoozedUntil,
+      };
+      return {
+        ...data,
+        items: data.items.map((item) => (item.id === payload.itemId ? restored : item)),
+      };
+    },
+    recovery: cardSnoozeRecovery,
+    copy: (record) => cardSnoozeCopyMeta(record.payload.kind, record.title),
+  }),
   defineActionSlot<PantryAddUndoPayload>({
     id: "pantryAdd",
     store: pantryAddUndoStore,
@@ -721,6 +823,17 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
         }
         return next;
       }
+      if (payload.kind === "delete") {
+        const entries = usableBulkDeleteEntries(data, payload);
+        if (entries.length === 0) return null;
+        let next = data;
+        const ordered = [...entries].sort((a, b) => a.index - b.index);
+        for (const entry of ordered) {
+          const outcome = undoDeletePantryItem(next, entry, now);
+          if (outcome.restored) next = outcome.data;
+        }
+        return next;
+      }
       const entries = usableBulkSnoozeEntries(data, payload);
       if (entries.length === 0) return null;
       const beforeById = new Map(entries.map((entry) => [entry.after.id, entry.before]));
@@ -730,26 +843,51 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
       };
     },
     recovery: (record) => bulkCardsRecovery(record.payload),
-    copy: (record) => ({
-      command: `Bulk change (${record.title})`,
-      notice: {
-        message: `Bulk change (${record.title}) is kept for Undo for 24 hours.`,
-        actionLabel: "Undo bulk change",
-      },
-      success: {
-        title: "Bulk change undone",
-        description: "The changed cards are back as they were.",
-        tone: "default",
-      },
-      failureTitle: "Could not undo bulk change",
-      failureChanged: "A card in the bulk change changed after the copy was made.",
-    }),
+    copy: (record) => {
+      const payload = record.payload;
+      if (payload.kind === "delete") {
+        return {
+          command: `Bulk delete (${record.title})`,
+          notice: {
+            message: `Bulk delete (${record.title}) is kept for Undo for 24 hours.`,
+            actionLabel: "Undo delete",
+          },
+          success: {
+            title: "Delete undone",
+            description: "The deleted cards are back as they were.",
+            tone: "success",
+          },
+          failureTitle: "Could not undo delete",
+          failureChanged: "A deleted card is already back or changed.",
+        };
+      }
+      return {
+        command: `Bulk change (${record.title})`,
+        notice: {
+          message: `Bulk change (${record.title}) is kept for Undo for 24 hours.`,
+          actionLabel: "Undo bulk change",
+        },
+        success: {
+          title: "Bulk change undone",
+          description: "The changed cards are back as they were.",
+          tone: "default",
+        },
+        failureTitle: bulkCardsUndoFailureTitle(payload.kind),
+        failureChanged: "A card in the bulk change changed after the copy was made.",
+      };
+    },
     pruneRecord: (record, data) => {
       const payload = record.payload;
       if (payload.kind === "close") {
         const entries = usableBulkCloseEntries(data, payload);
         if (entries.length === payload.entries.length) return record;
         const next: BulkCardsUndoPayload = { kind: "close", entries };
+        return { ...record, title: bulkCardsUndoTitle(next), payload: next };
+      }
+      if (payload.kind === "delete") {
+        const entries = usableBulkDeleteEntries(data, payload);
+        if (entries.length === payload.entries.length) return record;
+        const next: BulkCardsUndoPayload = { kind: "delete", entries };
         return { ...record, title: bulkCardsUndoTitle(next), payload: next };
       }
       const entries = usableBulkSnoozeEntries(data, payload);

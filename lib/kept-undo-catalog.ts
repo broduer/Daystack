@@ -119,6 +119,7 @@ export function emptyKeptUndos(): RestoreUndoKeptUndos {
     repeat: null,
     cardComplete: null,
     cardSplit: null,
+    cardSnooze: null,
     pantryAdd: null,
     bulkCards: null,
     reviewBulkMove: null,

@@ -1,9 +1,11 @@
 import type {
   BulkCardsUndoPayload,
   BulkCloseUndoEntry,
+  BulkDeleteUndoEntry,
   BulkSnoozeUndoEntry,
   CardCompleteUndoPayload,
   CardEditUndoPayload,
+  CardSnoozeUndoPayload,
   CardSplitUndoPayload,
   DeletedItemUndoPayload,
   PantryAddUndoPayload,
@@ -26,6 +28,7 @@ export type KeptActionRecoveryId =
   | "repeat"
   | "cardComplete"
   | "cardSplit"
+  | "cardSnooze"
   | "pantryAdd"
   | "bulkCards"
   | "reviewBulkMove";
@@ -146,6 +149,14 @@ export function isCardSplitUndoUsable(
   return Boolean(firstStep && itemSnapshotsEqual(firstStep, payload.firstStep));
 }
 
+export function isCardSnoozeUndoUsable(
+  data: PantryDataState,
+  payload: CardSnoozeUndoPayload,
+): boolean {
+  const current = data.items.find((item) => item.id === payload.itemId);
+  return Boolean(current && itemSnapshotsEqual(current, payload.after));
+}
+
 export function isPantryAddUndoUsable(
   data: PantryDataState,
   payload: PantryAddUndoPayload,
@@ -188,12 +199,29 @@ export function usableBulkSnoozeEntries(
   return payload.entries.filter((entry) => isBulkSnoozeEntryUsable(data, entry));
 }
 
+export function isBulkDeleteEntryUsable(
+  data: PantryDataState,
+  entry: BulkDeleteUndoEntry,
+): boolean {
+  return !data.items.some((item) => item.id === entry.item.id);
+}
+
+export function usableBulkDeleteEntries(
+  data: PantryDataState,
+  payload: Extract<BulkCardsUndoPayload, { kind: "delete" }>,
+): BulkDeleteUndoEntry[] {
+  return payload.entries.filter((entry) => isBulkDeleteEntryUsable(data, entry));
+}
+
 export function isBulkCardsUndoUsable(
   data: PantryDataState,
   payload: BulkCardsUndoPayload,
 ): boolean {
   if (payload.kind === "close") {
     return payload.entries.some((entry) => isBulkCloseEntryUsable(data, entry));
+  }
+  if (payload.kind === "delete") {
+    return payload.entries.some((entry) => isBulkDeleteEntryUsable(data, entry));
   }
   return payload.entries.some((entry) => isBulkSnoozeEntryUsable(data, entry));
 }
@@ -242,6 +270,8 @@ export function isKeptActionPayloadUsable(
       return isCardCompleteUndoUsable(data, payload as CardCompleteUndoPayload);
     case "cardSplit":
       return isCardSplitUndoUsable(data, payload as CardSplitUndoPayload);
+    case "cardSnooze":
+      return isCardSnoozeUndoUsable(data, payload as CardSnoozeUndoPayload);
     case "pantryAdd":
       return isPantryAddUndoUsable(data, payload as PantryAddUndoPayload, now);
     case "bulkCards":

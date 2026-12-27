@@ -408,6 +408,52 @@ export function createCardSplitUndoRecord(
   return { savedAt: now.toISOString(), title: payload.originalAfter.title, payload };
 }
 
+/* ---------- Card snooze or wake ---------- */
+
+export const CARD_SNOOZE_UNDO_STORAGE_KEY = KEPT_UNDO_KEYS.cardSnooze;
+
+export type CardSnoozeUndoKind = "snooze" | "wake";
+
+export interface CardSnoozeUndoPayload {
+  kind: CardSnoozeUndoKind;
+  itemId: string;
+  /** The card before the change, including its status and snooze time. */
+  previous: Item;
+  /** Snapshot right after the change, so Undo refuses after any newer change. */
+  after: Item;
+}
+
+const cardSnoozePayloadSchema = z.object({
+  kind: z.enum(["snooze", "wake"]),
+  itemId: z.string().min(1),
+  previous: itemSchema,
+  after: itemSchema,
+});
+
+export const cardSnoozeUndoStore = createActionUndoStore<CardSnoozeUndoPayload>(
+  CARD_SNOOZE_UNDO_STORAGE_KEY,
+  (value) => {
+    const parsed = cardSnoozePayloadSchema.safeParse(value);
+    if (!parsed.success) return null;
+    if (parsed.data.previous.id !== parsed.data.itemId) return null;
+    if (parsed.data.after.id !== parsed.data.itemId) return null;
+    return {
+      kind: parsed.data.kind,
+      itemId: parsed.data.itemId,
+      previous: parsed.data.previous as Item,
+      after: parsed.data.after as Item,
+    };
+  },
+);
+
+export function createCardSnoozeUndoRecord(
+  payload: CardSnoozeUndoPayload,
+  title: string,
+  now: Date = new Date(),
+): KeptActionRecord<CardSnoozeUndoPayload> {
+  return { savedAt: now.toISOString(), title, payload };
+}
+
 /* ---------- Add to Pantry ---------- */
 
 export const PANTRY_ADD_UNDO_STORAGE_KEY = KEPT_UNDO_KEYS.pantryAdd;
@@ -540,9 +586,17 @@ export interface BulkSnoozeUndoEntry {
   after: Item;
 }
 
+export interface BulkDeleteUndoEntry {
+  item: Item;
+  index: number;
+  historyEntryId: string | null;
+  restockPurchases: RestockPurchase[];
+}
+
 export type BulkCardsUndoPayload =
   | { kind: "close"; entries: BulkCloseUndoEntry[] }
-  | { kind: "snooze"; entries: BulkSnoozeUndoEntry[] };
+  | { kind: "snooze"; entries: BulkSnoozeUndoEntry[] }
+  | { kind: "delete"; entries: BulkDeleteUndoEntry[] };
 
 const bulkCloseEntrySchema = z.object({
   completedItem: itemSchema,
@@ -556,6 +610,13 @@ const bulkSnoozeEntrySchema = z.object({
   after: itemSchema,
 });
 
+const bulkDeleteEntrySchema = z.object({
+  item: itemSchema,
+  index: z.number().int().min(0),
+  historyEntryId: z.string().min(1).nullable(),
+  restockPurchases: z.array(restockPurchaseSchema).max(100).default([]),
+});
+
 const bulkCardsPayloadSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("close"),
@@ -564,6 +625,10 @@ const bulkCardsPayloadSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("snooze"),
     entries: z.array(bulkSnoozeEntrySchema).min(1).max(100),
+  }),
+  z.object({
+    kind: z.literal("delete"),
+    entries: z.array(bulkDeleteEntrySchema).min(1).max(100),
   }),
 ]);
 
@@ -589,6 +654,22 @@ export const bulkCardsUndoStore = createActionUndoStore<BulkCardsUndoPayload>(
         })),
       };
     }
+    if (parsed.data.kind === "delete") {
+      const seen = new Set<string>();
+      for (const entry of parsed.data.entries) {
+        if (seen.has(entry.item.id)) return null;
+        seen.add(entry.item.id);
+      }
+      return {
+        kind: "delete",
+        entries: parsed.data.entries.map((entry) => ({
+          item: entry.item as Item,
+          index: entry.index,
+          historyEntryId: entry.historyEntryId,
+          restockPurchases: entry.restockPurchases as RestockPurchase[],
+        })),
+      };
+    }
     const seen = new Set<string>();
     for (const entry of parsed.data.entries) {
       if (entry.before.id !== entry.after.id) return null;
@@ -611,6 +692,9 @@ export function bulkCardsUndoTitle(payload: BulkCardsUndoPayload): string {
   if (payload.kind === "close") {
     return `${count} closed ${count === 1 ? "card" : "cards"}`;
   }
+  if (payload.kind === "delete") {
+    return `${count} deleted ${count === 1 ? "card" : "cards"}`;
+  }
   return `${count} snoozed ${count === 1 ? "card" : "cards"}`;
 }
 
@@ -622,15 +706,7 @@ export function createBulkCardsUndoRecord(
 }
 
 /** Shared toast copy for undo and refusal of one bulk kept copy. */
-export const BULK_CARDS_UNDO_SUCCESS = {
-  title: "Bulk change undone",
-  description: "The changed cards are back as they were.",
-  tone: "default" as const,
-};
-export const BULK_CARDS_UNDO_FAILURE_DESCRIPTION =
-  "The 24-hour Undo copy has expired, a newer bulk change replaced it, or a card changed.";
-
-export function bulkCardsUndoFailureTitle(kind?: "close" | "snooze" | "move"): string {
+export function bulkCardsUndoFailureTitle(kind?: "close" | "snooze" | "move" | "delete"): string {
   return kind ? `Could not undo ${kind}` : "Could not undo bulk change";
 }
 
@@ -643,6 +719,7 @@ export interface PantryKeptActionPayloadMap {
   repeat: RepeatUndoPayload;
   cardComplete: CardCompleteUndoPayload;
   cardSplit: CardSplitUndoPayload;
+  cardSnooze: CardSnoozeUndoPayload;
   pantryAdd: PantryAddUndoPayload;
   bulkCards: BulkCardsUndoPayload;
   reviewBulkMove: ReviewBulkMoveUndoPayload;

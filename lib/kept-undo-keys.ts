@@ -10,6 +10,7 @@ export const KEPT_UNDO_KEYS = {
   repeat: "daystack:repeat-undo:v1",
   cardComplete: "daystack:card-complete-undo:v1",
   cardSplit: "daystack:card-split-undo:v1",
+  cardSnooze: "daystack:card-snooze-undo:v1",
   pantryAdd: "daystack:pantry-add-undo:v1",
   bulkCards: "daystack:bulk-card-undo:v1",
   reviewBulkMove: "daystack:review-bulk-move-undo:v1",

@@ -41,6 +41,7 @@ export interface RestoreUndoKeptUndos {
   repeat: string | null;
   cardComplete: string | null;
   cardSplit: string | null;
+  cardSnooze: string | null;
   pantryAdd: string | null;
   bulkCards: string | null;
   reviewBulkMove: string | null;
@@ -79,6 +80,7 @@ export const EMPTY_RESTORE_KEPT_UNDOS: RestoreUndoKeptUndos = {
   repeat: null,
   cardComplete: null,
   cardSplit: null,
+  cardSnooze: null,
   pantryAdd: null,
   bulkCards: null,
   reviewBulkMove: null,
@@ -102,6 +104,7 @@ const keptUndosFileSchema = z.object({
   repeat: keptUndoRawSchema.optional(),
   cardComplete: keptUndoRawSchema.optional(),
   cardSplit: keptUndoRawSchema.optional(),
+  cardSnooze: keptUndoRawSchema.optional(),
   pantryAdd: keptUndoRawSchema.optional(),
   bulkCards: keptUndoRawSchema.optional(),
   reviewBulkMove: keptUndoRawSchema.optional(),
@@ -129,6 +132,7 @@ function normalizeKeptUndos(
     repeat: value?.repeat ?? null,
     cardComplete: value?.cardComplete ?? null,
     cardSplit: value?.cardSplit ?? null,
+    cardSnooze: value?.cardSnooze ?? null,
     pantryAdd: value?.pantryAdd ?? null,
     bulkCards: value?.bulkCards ?? null,
     reviewBulkMove: value?.reviewBulkMove ?? null,
