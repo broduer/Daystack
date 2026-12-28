@@ -6,6 +6,9 @@ import {
 /** Title for a normal save that browser storage refused. */
 export const STORAGE_SAVE_FAILED_TITLE = "Could not save changes";
 
+/** Tab-scoped key that keeps Recovery's full-storage note across a reload. */
+export const STORAGE_FULL_SESSION_KEY = "daystack:storage-full:v1";
+
 export interface StorageFullNotice {
   title: string;
   description: string;
@@ -34,13 +37,39 @@ function setStorageFull(next: boolean): void {
   for (const notify of [...storageFullListeners]) notify();
 }
 
-/** True after a write failed until a write works or the app mounts again. */
+function readStoredStorageFull(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.sessionStorage.getItem(STORAGE_FULL_SESSION_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeStoredStorageFull(next: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (next) window.sessionStorage.setItem(STORAGE_FULL_SESSION_KEY, "1");
+    else window.sessionStorage.removeItem(STORAGE_FULL_SESSION_KEY);
+  } catch {
+    // Session storage may be blocked; the note still works on this page.
+  }
+}
+
+function loadStoredStorageFull(): void {
+  if (storageFull || !readStoredStorageFull()) return;
+  storageFull = true;
+  for (const notify of [...storageFullListeners]) notify();
+}
+
+/** True after a write failed until a write works; the saved note survives a reload. */
 export function getStorageFullSnapshot(): boolean {
   return storageFull;
 }
 
 /** Subscribes to storage-full changes for inline Recovery guidance. */
 export function subscribeStorageFull(onChange: () => void): () => void {
+  loadStoredStorageFull();
   storageFullListeners.add(onChange);
   return () => {
     storageFullListeners.delete(onChange);
@@ -63,17 +92,20 @@ export function setStorageFullListener(next: StorageFullListener | null): void {
   listener = next;
   lastNoticeAt = 0;
   pendingNotice = null;
-  setStorageFull(false);
+  if (next) loadStoredStorageFull();
+  else setStorageFull(false);
 }
 
 /** Marks storage full without a toast, for Recovery's own inline messages. */
 export function markStorageFull(): void {
+  writeStoredStorageFull(true);
   setStorageFull(true);
 }
 
-/** Clears duplicate suppression and inline guidance after a write works again. */
+/** Clears duplicate suppression, the saved note, and guidance after a write works again. */
 export function resetStorageFullNotice(): void {
   lastNoticeAt = 0;
+  writeStoredStorageFull(false);
   setStorageFull(false);
 }
 
@@ -83,6 +115,7 @@ export function resetStorageFullNotice(): void {
  * over the plain state save failure that happened beside it.
  */
 export function notifyStorageFull(title: string = STORAGE_SAVE_FAILED_TITLE): void {
+  writeStoredStorageFull(true);
   setStorageFull(true);
   if (Date.now() - lastNoticeAt < NOTICE_DEDUPE_MS) return;
   const notice = { title, description: KEPT_UNDO_STORAGE_FULL_MESSAGE };

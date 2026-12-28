@@ -34,6 +34,7 @@ import {
   clearStoredShoppingTripSummary,
 } from "@/lib/shopping-trip";
 import type { PersistedState } from "@/lib/storage";
+import { resetStorageFullNotice } from "@/lib/storage-write";
 
 interface UseRestoreUndoOptions {
   stateRef: { current: PersistedState };
@@ -128,6 +129,7 @@ export function useRestoreUndo({
       if (!storage) throw new Error("Browser storage is not available.");
       persistStoredRestoreUndo(storage, next);
       notifyBrowserStorageKey(RESTORE_UNDO_STORAGE_KEY, serializeRestoreUndo(next));
+      resetStorageFullNotice();
       updateRecord(next);
       return true;
     } catch (error) {

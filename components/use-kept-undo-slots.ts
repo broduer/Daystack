@@ -27,6 +27,7 @@ import type { KeptClearUndoRecord } from "@/lib/kept-clear-undo";
 import { keptUndoContentFingerprint } from "@/lib/kept-undo-fingerprint";
 import type { KeptUndoActiveCopy, KeptUndoCopyMeta, KeptUndoOutcome } from "@/lib/kept-undo";
 import type { PantryDataState } from "@/lib/pantry-actions";
+import { resetStorageFullNotice } from "@/lib/storage-write";
 
 type RecordsMap = Partial<Record<KeptSlotId, KeptSlotRecord | null>>;
 
@@ -234,6 +235,7 @@ export function useKeptUndoSlots({
           const raw = slot.store.serialize(next);
           serializedRef.current[slot.id] = raw;
           notifyBrowserStorageKey(slot.key, raw);
+          resetStorageFullNotice();
         } catch (error) {
           // Keep the existing stored and on-screen copy unchanged, then tell
           // the user once that storage refused the new save.
