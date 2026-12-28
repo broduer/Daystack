@@ -1,6 +1,6 @@
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useKeptClearUndoApi } from "../components/use-kept-clear-undos";
 import { useKeptUndoSlots } from "../components/use-kept-undo-slots";
 import { useRestoreUndo } from "../components/use-restore-undo";
@@ -140,7 +140,13 @@ describe("useKeptClearUndoApi hook", () => {
 });
 
 describe("useRestoreUndo hook", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("captures the full pre-restore snapshot and exposes its actions", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
     const captured = { api: null as ReturnType<typeof useRestoreUndo> | null };
     const state: PersistedState = {
       items: [],

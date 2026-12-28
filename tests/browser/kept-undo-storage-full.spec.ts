@@ -13,6 +13,7 @@ import {
   keptUndoStorageFullGuidance,
 } from "../../lib/kept-undo-storage";
 import { SKIPPED_UNDO_ALL_STORAGE_KEY } from "../../lib/kept-undo-skipped";
+import { STORAGE_FULL_SESSION_KEY } from "../../lib/storage-write";
 import {
   buildKeptUndoBaseStorage,
   buildKeptUndoScenario,
@@ -239,6 +240,77 @@ test("Clear all failure keeps every copy, focuses the message, then clears after
   expect(await storedKey(page, KEPT_UNDO_KEYS.deletedItem)).toBeNull();
   expect(await storedKey(page, CLEARED_UNDO_ALL_STORAGE_KEY)).not.toBeNull();
   await expect(guidance).toHaveCount(0);
+});
+
+test("storage full note stays after reload while storage is still full, then clears after a save works", async ({
+  page,
+}) => {
+  const now = Date.now();
+  const { storage } = twoCopiesStorage(now);
+  await seedStorage(page, storage);
+  await page.addInitScript(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (this: Storage, key: string, value: string) {
+      if (
+        this === window.localStorage &&
+        window.sessionStorage.getItem("__daystack_test_fail_writes") === "1"
+      ) {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
+      return original.call(this, key, value);
+    };
+  });
+  await page.goto("/settings");
+  const rows = page.locator("[data-kept-undo-history-row]");
+  const guidance = page.locator("[data-kept-undo-storage-full-guidance]");
+  const message = page.locator("[data-kept-undo-all-message]");
+  await expect(rows).toHaveCount(2);
+  await expect(guidance).toHaveCount(0);
+
+  await page.evaluate(() => {
+    window.sessionStorage.setItem("__daystack_test_fail_writes", "1");
+  });
+  await page.getByRole("button", { name: "Clear all active copies", exact: true }).click();
+  await page
+    .locator("dialog[open]")
+    .getByRole("button", { name: "Clear all copies", exact: true })
+    .click();
+  await expect(message).toHaveText(KEPT_UNDO_STORAGE_FULL_MESSAGE);
+  await expect(guidance).toHaveText(keptUndoStorageFullGuidance(true));
+  expect(
+    await page.evaluate(
+      (key) => window.sessionStorage.getItem(key),
+      STORAGE_FULL_SESSION_KEY,
+    ),
+  ).toBe("1");
+
+  await page.reload();
+  await expect(rows).toHaveCount(2);
+  await expect(guidance).toHaveText(keptUndoStorageFullGuidance(true));
+  expect(
+    await page.evaluate(
+      (key) => window.sessionStorage.getItem(key),
+      STORAGE_FULL_SESSION_KEY,
+    ),
+  ).toBe("1");
+
+  await page.evaluate(() => {
+    window.sessionStorage.removeItem("__daystack_test_fail_writes");
+  });
+  await page.getByRole("button", { name: "Clear all active copies", exact: true }).click();
+  await page
+    .locator("dialog[open]")
+    .getByRole("button", { name: "Clear all copies", exact: true })
+    .click();
+  await expect(rows).toHaveCount(0);
+  await expect(message).toHaveText("Cleared 2 active copies.");
+  await expect(guidance).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      (key) => window.sessionStorage.getItem(key),
+      STORAGE_FULL_SESSION_KEY,
+    ),
+  ).toBeNull();
 });
 
 test("Undo clear rollback keeps the safety copy and visible row, keeps focus, then restores after storage frees", async ({

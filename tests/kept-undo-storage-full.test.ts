@@ -30,7 +30,11 @@ import {
   KEPT_UNDO_STORAGE_FULL_TITLE,
   keptUndoStorageFullGuidance,
 } from "../lib/kept-undo-storage";
-import { writeLocalStorageValue } from "../lib/storage-write";
+import {
+  STORAGE_FULL_SESSION_KEY,
+  resetStorageFullNotice,
+  writeLocalStorageValue,
+} from "../lib/storage-write";
 import type { FocusLogEntry } from "../lib/focus-log";
 import { emptyReset, serializePersisted, STORAGE_KEY } from "../lib/storage";
 import {
@@ -84,6 +88,7 @@ afterEach(async () => {
       active.unmount();
     });
   }
+  resetStorageFullNotice();
   warnSpy?.mockRestore();
   warnSpy = null;
   document.body.innerHTML = "";
@@ -115,6 +120,15 @@ async function mount(element: React.ReactElement): Promise<HTMLDivElement> {
     root.render(element);
   });
   return container;
+}
+
+async function unmountLastRoot(): Promise<void> {
+  const active = roots.pop();
+  if (!active) throw new Error("No mounted root to unmount.");
+  await React.act(async () => {
+    active.unmount();
+  });
+  document.body.innerHTML = "";
 }
 
 function mountCard(): Promise<HTMLDivElement> {
@@ -155,6 +169,15 @@ function failAllStorageWrites(): void {
 
 function allowStorageWrites(): void {
   Storage.prototype.setItem = originalSetItem;
+}
+
+function failLocalStorageWrites(): void {
+  Storage.prototype.setItem = function setItem(this: Storage, key: string, value: string): void {
+    if (this === window.localStorage) {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    }
+    return originalSetItem.call(this, key, value);
+  };
 }
 
 describe("kept Undo when browser storage is full", () => {
@@ -292,6 +315,130 @@ describe("kept Undo when browser storage is full", () => {
     });
     expect(guidance()).toBeNull();
     expect(window.localStorage.getItem("probe-storage-key")).toBe("two");
+  });
+
+  it("keeps the free-space guidance after a reload while storage is still full", async () => {
+    seedStorage(buildKeptUndoBaseStorage(new Date(), []));
+    const first = await mountCard();
+    const guidance = (scope: ParentNode) =>
+      byData("data-kept-undo-storage-full-guidance", scope);
+    expect(guidance(first)).toBeNull();
+
+    failLocalStorageWrites();
+    await React.act(async () => {
+      writeLocalStorageValue("probe-storage-key", "one");
+    });
+    expect(guidance(first)?.textContent).toBe(keptUndoStorageFullGuidance(false));
+    expect(window.sessionStorage.getItem(STORAGE_FULL_SESSION_KEY)).toBe("1");
+    expect(window.localStorage.getItem("probe-storage-key")).toBeNull();
+
+    await unmountLastRoot();
+    const reloaded = await mount(React.createElement(KeptUndoRecoveryCard));
+    expect(guidance(reloaded)?.textContent).toBe(keptUndoStorageFullGuidance(false));
+    expect(window.localStorage.getItem("probe-storage-key")).toBeNull();
+
+    allowStorageWrites();
+  });
+
+  it("clears the free-space guidance after a shared save works following a reload", async () => {
+    seedStorage(buildKeptUndoBaseStorage(new Date(), []));
+    const first = await mountCard();
+    const guidance = (scope: ParentNode) =>
+      byData("data-kept-undo-storage-full-guidance", scope);
+    failLocalStorageWrites();
+    await React.act(async () => {
+      writeLocalStorageValue("probe-storage-key", "one");
+    });
+    expect(guidance(first)?.textContent).toBe(keptUndoStorageFullGuidance(false));
+
+    await unmountLastRoot();
+    const reloaded = await mount(React.createElement(KeptUndoRecoveryCard));
+    expect(guidance(reloaded)?.textContent).toBe(keptUndoStorageFullGuidance(false));
+
+    allowStorageWrites();
+    await React.act(async () => {
+      writeLocalStorageValue("probe-storage-key", "two");
+    });
+    expect(guidance(reloaded)).toBeNull();
+    expect(window.localStorage.getItem("probe-storage-key")).toBe("two");
+    expect(window.sessionStorage.getItem(STORAGE_FULL_SESSION_KEY)).toBeNull();
+  });
+
+  it("clears the free-space guidance after a successful kept Undo save following a reload", async () => {
+    const now = new Date();
+    const deleted = buildKeptUndoScenario("deletedItem", new Date(now.getTime() - 60 * 60 * 1000));
+    const focus = buildKeptUndoScenario("focusHistory", new Date(now.getTime() - 90 * 60 * 1000));
+    seedStorage(deleted.storage);
+    window.localStorage.setItem(KEPT_UNDO_KEYS.focusHistory, focus.storage[focus.copyKey]!);
+    const oldFocusRaw = window.localStorage.getItem(KEPT_UNDO_KEYS.focusHistory);
+    let saved = false;
+    const newFocus: FocusLogEntry = {
+      id: "f-new",
+      itemId: "milk",
+      itemTitle: "Milk",
+      minutes: 15,
+      finishedAt: new Date(now.getTime() - 10 * 60 * 1000).toISOString(),
+    };
+    function SaveAction() {
+      const app = useApp();
+      return React.createElement(
+        "button",
+        {
+          type: "button",
+          onClick: () => {
+            saved = app.recordFocusHistoryClear([newFocus]);
+          },
+        },
+        "Save focus clear",
+      );
+    }
+    const tree = () =>
+      React.createElement(
+        ToastProvider,
+        null,
+        React.createElement(
+          AppProvider,
+          null,
+          React.createElement(
+            React.Fragment,
+            null,
+            React.createElement(SaveAction),
+            React.createElement(KeptUndoRecoveryCard),
+          ),
+        ),
+      );
+    const first = await mount(tree());
+    expect(first.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(2);
+    expect(byData("data-kept-undo-storage-full-guidance", first)).toBeNull();
+
+    failLocalStorageWrites();
+    await React.act(async () => {
+      buttonByText("Save focus clear", first).click();
+    });
+    expect(saved).toBe(false);
+    expect(byData("data-kept-undo-storage-full-guidance", first)?.textContent).toBe(
+      keptUndoStorageFullGuidance(true),
+    );
+    expect(window.sessionStorage.getItem(STORAGE_FULL_SESSION_KEY)).toBe("1");
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.focusHistory)).toBe(oldFocusRaw);
+
+    await unmountLastRoot();
+    const reloaded = await mount(tree());
+    expect(byData("data-kept-undo-storage-full-guidance", reloaded)?.textContent).toBe(
+      keptUndoStorageFullGuidance(true),
+    );
+    expect(reloaded.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(2);
+
+    allowStorageWrites();
+    await React.act(async () => {
+      buttonByText("Save focus clear", reloaded).click();
+    });
+    expect(saved).toBe(true);
+    expect(byData("data-kept-undo-storage-full-guidance", reloaded)).toBeNull();
+    expect(window.sessionStorage.getItem(STORAGE_FULL_SESSION_KEY)).toBeNull();
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.focusHistory)).not.toBe(oldFocusRaw);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.focusHistory)).toContain("f-new");
+    expect(reloaded.querySelectorAll("[data-kept-undo-history-row]")).toHaveLength(2);
   });
 
   it("keeps the safety copy and visible copies when Undo clear cannot write, then restores after storage frees", async () => {
@@ -581,6 +728,23 @@ describe("kept Undo when browser storage is full", () => {
     expect(window.localStorage.getItem(SKIPPED_UNDO_ALL_STORAGE_KEY)).toBeNull();
     expect(window.sessionStorage.getItem(PENDING_UNDO_ALL_STORAGE_KEY)).not.toBeNull();
     expect(buttonByText("Continue", container)).not.toBeNull();
+    expect(byData("data-kept-undo-storage-full-guidance", container)?.textContent).toBe(
+      keptUndoStorageFullGuidance(true),
+    );
+    expect(window.sessionStorage.getItem(STORAGE_FULL_SESSION_KEY)).toBe("1");
+
+    // A reload restores the pending run from sessionStorage and keeps the note
+    // while localStorage still refuses writes.
+    await unmountLastRoot();
+    failLocalStorageWrites();
+    const reloaded = await mountCard();
+    expect(byData("data-kept-undo-storage-full-guidance", reloaded)?.textContent).toBe(
+      keptUndoStorageFullGuidance(true),
+    );
+    expect(window.sessionStorage.getItem(STORAGE_FULL_SESSION_KEY)).toBe("1");
+    expect(window.sessionStorage.getItem(PENDING_UNDO_ALL_STORAGE_KEY)).not.toBeNull();
+    expect(buttonByText("Continue", reloaded)).not.toBeNull();
+    allowStorageWrites();
   });
 
   it("keeps Clear old copies visible with only a safety copy and blocks it under another tab's claim", async () => {
