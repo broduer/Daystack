@@ -27,6 +27,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FieldLabel, Input, Select } from "@/components/ui/input";
 import { CategoryIcon } from "@/components/category-icon";
+import { QuickDateChips } from "@/components/quick-date-chips";
 import { cn } from "@/lib/utils";
 
 interface DraftCardProps {
@@ -192,6 +193,7 @@ function DraftEditor({
   const [quantity, setQuantity] = React.useState(String(initial.quantity));
   const [unit, setUnit] = React.useState(initial.unit ?? "");
   const [error, setError] = React.useState<string | null>(null);
+  const now = new Date();
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -333,6 +335,12 @@ function DraftEditor({
             />
           </div>
         </div>
+        <QuickDateChips
+          value={dueDate}
+          onChange={setDueDate}
+          now={now}
+          label={`Quick due dates for draft ${index + 1}`}
+        />
 
         <div className="grid grid-cols-2 gap-3">
           <div className="min-w-0">

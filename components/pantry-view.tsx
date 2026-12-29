@@ -8,6 +8,7 @@ import {
   Info,
   Minus,
   Plus,
+  Search,
   ShoppingCart,
   Sparkles,
   Trash2,
@@ -35,6 +36,13 @@ import { useCompletion } from "@/components/use-completion";
 import { useToast } from "@/components/ui/toast";
 import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { useNow } from "@/components/hooks";
+import { Input } from "@/components/ui/input";
+import {
+  PANTRY_FILTERS,
+  filterPantryItems,
+  pantryFilterCounts,
+  type PantryFilter,
+} from "@/lib/pantry-filter";
 import {
   RESTOCK_LATER_DAYS,
   buildRestockCards,
@@ -94,6 +102,8 @@ export function PantryView() {
   const [addOpen, setAddOpen] = React.useState(false);
   const [deletingItem, setDeletingItem] = React.useState<Item | null>(null);
   const [editingRestock, setEditingRestock] = React.useState<RestockPurchase | null>(null);
+  const [pantryQuery, setPantryQuery] = React.useState("");
+  const [pantryFilter, setPantryFilter] = React.useState<PantryFilter>("all");
   const history = usePantryHistory(itemHistory);
   const shoppingPanel = usePantryShopping(now);
 
@@ -102,6 +112,21 @@ export function PantryView() {
   const soon = React.useMemo(() => useSoonItems(items, now), [items, now]);
   const expired = React.useMemo(() => expiredItems(items, now), [items, now]);
   const low = React.useMemo(() => lowStockItems(items, now), [items, now]);
+  const filterCounts = React.useMemo(() => pantryFilterCounts(food, now), [food, now]);
+  const visibleFood = React.useMemo(
+    () => filterPantryItems(food, now, pantryQuery, pantryFilter),
+    [food, now, pantryQuery, pantryFilter],
+  );
+  const pantryFiltersActive = pantryFilter !== "all" || pantryQuery.trim().length > 0;
+  const clearPantryFilters = () => {
+    setPantryQuery("");
+    setPantryFilter("all");
+  };
+  React.useEffect(() => {
+    if (food.length > 0 || (!pantryQuery && pantryFilter === "all")) return;
+    setPantryQuery("");
+    setPantryFilter("all");
+  }, [food.length, pantryFilter, pantryQuery]);
   const restockCards = React.useMemo(
     () => buildRestockCards(items, now, restockState),
     [items, now, restockState],
@@ -347,19 +372,108 @@ export function PantryView() {
                     </span>
                   </div>
                 ) : null}
-                <div className="overflow-hidden rounded-3xl border border-line bg-surface/80 shadow-card">
-                  {food.map((item) => (
-                    <PantryRow
-                      key={item.id}
-                      item={item}
-                      now={now}
-                      history={history.forItem(item.id)}
-                      onAdjust={(delta) => adjustQuantity(item.id, delta)}
-                      onDone={() => handleDone(item)}
-                      onDelete={() => setDeletingItem(item)}
-                    />
-                  ))}
+                <div className="mb-3.5 rounded-2xl border border-line bg-surface/70 p-3">
+                  <label htmlFor="pantry-search" className="sr-only">
+                    Search the pantry
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <div className="relative min-w-0 flex-1">
+                      <Search
+                        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint"
+                        strokeWidth={1.9}
+                        aria-hidden="true"
+                      />
+                      <Input
+                        id="pantry-search"
+                        type="search"
+                        value={pantryQuery}
+                        onChange={(event) => setPantryQuery(event.target.value)}
+                        placeholder="Search by name, place, or unit"
+                        className="h-11 rounded-2xl py-0 pl-9 text-sm"
+                      />
+                    </div>
+                    {pantryFiltersActive ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={clearPantryFilters}
+                        className="h-11 shrink-0 px-3 text-xs"
+                      >
+                        Reset
+                      </Button>
+                    ) : null}
+                  </div>
+                  <div
+                    role="group"
+                    aria-label="Filter pantry items"
+                    className="mt-2.5 flex flex-wrap gap-2"
+                  >
+                    {PANTRY_FILTERS.map((filter) => {
+                      const selected = pantryFilter === filter.id;
+                      const count = filterCounts[filter.id];
+                      return (
+                        <button
+                          key={filter.id}
+                          type="button"
+                          aria-pressed={selected}
+                          aria-label={`${filter.label}: ${count} ${count === 1 ? "item" : "items"}`}
+                          onClick={() => setPantryFilter(filter.id)}
+                          className={cn(
+                            "inline-flex h-11 items-center gap-1.5 rounded-full border px-3.5 text-xs font-bold transition",
+                            selected
+                              ? "border-accent/50 bg-accent text-accent-ink"
+                              : "border-line bg-canvas/45 text-muted hover:border-line-strong hover:text-ink",
+                          )}
+                        >
+                          {filter.label}
+                          <span
+                            className={cn(
+                              "text-[10.5px] font-bold tabular-nums",
+                              selected ? "text-accent-ink/75" : "text-faint",
+                            )}
+                          >
+                            {count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {pantryFiltersActive ? (
+                    <p role="status" className="mt-2.5 text-[11px] text-muted">
+                      Showing {visibleFood.length} of {food.length} {food.length === 1 ? "item" : "items"}.
+                    </p>
+                  ) : null}
                 </div>
+                {visibleFood.length === 0 ? (
+                  <div className="rounded-3xl border border-dashed border-line-strong bg-surface/40 px-4 py-8 text-center">
+                    <p className="text-sm font-semibold text-ink">No pantry items match.</p>
+                    <p className="mt-1 text-xs text-muted">Try another name or clear the filters.</p>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={clearPantryFilters}
+                      className="mt-3 h-11 px-3.5 text-xs"
+                    >
+                      Clear search and filters
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="overflow-hidden rounded-3xl border border-line bg-surface/80 shadow-card">
+                    {visibleFood.map((item) => (
+                      <PantryRow
+                        key={item.id}
+                        item={item}
+                        now={now}
+                        history={history.forItem(item.id)}
+                        onAdjust={(delta) => adjustQuantity(item.id, delta)}
+                        onDone={() => handleDone(item)}
+                        onDelete={() => setDeletingItem(item)}
+                      />
+                    ))}
+                  </div>
+                )}
               </section>
             </div>
 

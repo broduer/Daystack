@@ -135,19 +135,27 @@ export function stockedPantryItems(items: Item[], now: Date): Item[] {
   return pantryItems(items, now).filter((item) => !isOutOfStock(item));
 }
 
+/** True for a stocked item that should be used in the next three days and is not already expired. */
+export function isUseSoonItem(item: Item, now: Date): boolean {
+  if (isOutOfStock(item)) return false;
+  const days = daysUntilExpiry(item, now);
+  return days !== null && days >= 0 && days <= 3;
+}
+
+/** True for a stocked item that is past its expiry date. */
+export function isExpiredItem(item: Item, now: Date): boolean {
+  if (isOutOfStock(item)) return false;
+  const days = daysUntilExpiry(item, now);
+  return days !== null && days < 0;
+}
+
 /** Items you still have that should be used in the next three days and are not already expired. */
 export function useSoonItems(items: Item[], now: Date): Item[] {
-  return stockedPantryItems(items, now).filter((item) => {
-    const days = daysUntilExpiry(item, now);
-    return days !== null && days >= 0 && days <= 3;
-  });
+  return pantryItems(items, now).filter((item) => isUseSoonItem(item, now));
 }
 
 export function expiredItems(items: Item[], now: Date): Item[] {
-  return stockedPantryItems(items, now).filter((item) => {
-    const days = daysUntilExpiry(item, now);
-    return days !== null && days < 0;
-  });
+  return pantryItems(items, now).filter((item) => isExpiredItem(item, now));
 }
 
 export function lowStockItems(items: Item[], now: Date): Item[] {

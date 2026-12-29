@@ -45,11 +45,13 @@ import {
   type FocusLogEntry,
 } from "@/lib/focus-log";
 import {
+  clearBrowserStorageValue,
   getBrowserSessionStorage,
   getBrowserUndoStorage,
   readBrowserStorageValue,
   restoreBrowserStorageValue,
 } from "@/lib/browser-storage";
+import { BACKUP_HEALTH_STORAGE_KEY } from "@/lib/backup-health";
 import { persistClearedUndoSnapshot } from "@/lib/kept-undo-cleared";
 import { persistStoredPendingUndoAll } from "@/lib/kept-undo-pending";
 import { persistStoredSkippedUndoAllCopies } from "@/lib/kept-undo-skipped";
@@ -873,6 +875,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearPantryLocal(options);
     clearStoredShoppingTripDraft();
     clearStoredShoppingTripSummary();
+    clearBrowserStorageValue(BACKUP_HEALTH_STORAGE_KEY);
   }, [clearKeptUndos, clearRestoreUndo, clearReviewLogLocal, clearReminderLocal, clearPantryLocal]);
 
   const { toggleResetStep, loadDemo, resetAll } = useResetAndDemo({

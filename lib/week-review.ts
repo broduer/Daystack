@@ -1,16 +1,15 @@
 import {
-  addDays,
   dueLabel,
   endOfDay,
   endOfWeek,
   expiryLabel,
   fromDateInputValue,
-  nextWeekday,
   parseIso,
   startOfDay,
   startOfWeek,
   toDateInputValue,
 } from "./dates";
+import { quickDateShortcutDate } from "./quick-dates";
 import { isItemActive, isOverdue } from "./stack";
 import type { ReviewBulkMoveUndoPayload } from "./kept-action-undo";
 import type { Item } from "./types";
@@ -116,10 +115,7 @@ export type ReviewDateShortcut = (typeof REVIEW_DATE_SHORTCUTS)[number]["id"];
 
 /** Local date for a Week review shortcut: tomorrow, the next Monday, or one week from today. */
 export function reviewShortcutDate(shortcut: ReviewDateShortcut, now: Date): Date {
-  const today = startOfDay(now);
-  if (shortcut === "tomorrow") return addDays(today, 1);
-  if (shortcut === "next-monday") return nextWeekday(today, 1, false);
-  return addDays(today, 7);
+  return quickDateShortcutDate(shortcut, now);
 }
 
 /** The yyyy-mm-dd date key for a Week review shortcut. */

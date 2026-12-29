@@ -7,6 +7,7 @@ import { useToast } from "@/components/ui/toast";
 import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { QuickDateChips } from "@/components/quick-date-chips";
 import { Modal } from "@/components/ui/modal";
 import { quantityLabel } from "@/lib/pantry";
 import { FieldLabel, Input, Select } from "@/components/ui/input";
@@ -277,6 +278,11 @@ export function CardEditDialog({ item, onClose }: { item: Item; onClose: () => v
                 <FieldError id={`${idPrefix}-time-error`} message={errors.dueTime} />
               </div>
             </div>
+            <QuickDateChips
+              value={input.dueDate}
+              onChange={(dateKey) => setField("dueDate", dateKey)}
+              now={now}
+            />
             <div className="grid grid-cols-2 gap-3">
               <div className="min-w-0">
                 <FieldLabel htmlFor={`${idPrefix}-amount`}>Amount ($)</FieldLabel>

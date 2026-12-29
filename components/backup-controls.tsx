@@ -8,7 +8,17 @@ import { useToast } from "@/components/ui/toast";
 import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
+import {
+  BACKUP_HEALTH_STORAGE_KEY,
+  backupHealthRecord,
+  backupHealthStatus,
+  parseBackupHealth,
+  serializeBackupHealth,
+  type BackupHealthRecord,
+} from "@/lib/backup-health";
+import { notifyBrowserStorageKey, readBrowserStorageValue } from "@/lib/browser-storage";
 import { BACKUP_MAX_BYTES, backupFilename, parseBackup, type ParsedBackup } from "@/lib/storage";
+import { writeLocalStorageValue } from "@/lib/storage-write";
 import {
   backupSectionSummaries,
   type BackupSectionId,
@@ -87,6 +97,22 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
   const { runWithKeptCopy, keptCopyActions } = useKeptActionToast();
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [pending, setPending] = React.useState<PendingRestore | null>(null);
+  const [backupHealth, setBackupHealth] = React.useState<BackupHealthRecord | null>(null);
+  const [backupHealthLoaded, setBackupHealthLoaded] = React.useState(false);
+
+  React.useEffect(() => {
+    const sync = () => {
+      setBackupHealth(parseBackupHealth(readBrowserStorageValue(BACKUP_HEALTH_STORAGE_KEY)));
+      setBackupHealthLoaded(true);
+    };
+    sync();
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== BACKUP_HEALTH_STORAGE_KEY) return;
+      sync();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   const handleExport = () => {
     if (!hydrated) return;
@@ -100,6 +126,17 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const record = backupHealthRecord(new Date());
+    const saved = serializeBackupHealth(record);
+    if (
+      writeLocalStorageValue(BACKUP_HEALTH_STORAGE_KEY, saved, {
+        warnLabel: "[daystack] Could not save backup status.",
+      })
+    ) {
+      setBackupHealth(record);
+      setBackupHealthLoaded(true);
+      notifyBrowserStorageKey(BACKUP_HEALTH_STORAGE_KEY, saved);
+    }
     toast({
       title: "Backup downloaded",
       description: `${cardCount(items.length)} saved to ${filename}.`,
@@ -235,6 +272,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     />
   );
 
+  const healthStatus = backupHealthLoaded ? backupHealthStatus(backupHealth, new Date()) : null;
   const pendingSummaries = pending ? backupSectionSummaries(pending.session.parsed) : [];
   // Preview is read-only: it uses the session snapshot and chosen sections, and
   // writes nothing until confirmRestore runs.
@@ -366,6 +404,23 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
           goal, heatmap range, and calendar reminder. Download a JSON copy to keep your stack safe or move it
           later.
         </p>
+        {healthStatus ? (
+          <div
+            role="status"
+            aria-label="Backup status"
+            className={cn(
+              "mt-3.5 rounded-2xl border px-3.5 py-3",
+              healthStatus.state === "due"
+                ? "border-warn/30 bg-warn/[0.07]"
+                : "border-line/70 bg-canvas/30",
+            )}
+          >
+            <p className={cn("text-xs font-bold", healthStatus.state === "due" ? "text-warn" : "text-ink")}>
+              {healthStatus.title}
+            </p>
+            <p className="mt-1 text-[11px] leading-relaxed text-muted">{healthStatus.detail}</p>
+          </div>
+        ) : null}
         <div className="mt-3.5 grid grid-cols-2 gap-2">
           <Button
             variant="secondary"
