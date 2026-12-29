@@ -4,6 +4,7 @@ import * as React from "react";
 import {
   clearBrowserStorageValue,
   getBrowserUndoStorage,
+  isLocalStorageNotification,
   notifyBrowserStorageKey,
 } from "@/lib/browser-storage";
 import {
@@ -25,11 +26,17 @@ import {
 import { isKeptActionPayloadUsable } from "@/lib/kept-action-validity";
 import type { KeptClearUndoRecord } from "@/lib/kept-clear-undo";
 import { keptUndoContentFingerprint } from "@/lib/kept-undo-fingerprint";
-import type { KeptUndoActiveCopy, KeptUndoCopyMeta, KeptUndoOutcome } from "@/lib/kept-undo";
+import type {
+  KeptUndoActiveCopy,
+  KeptUndoCopyMeta,
+  KeptUndoFailureReason,
+  KeptUndoOutcome,
+} from "@/lib/kept-undo";
 import type { PantryDataState } from "@/lib/pantry-actions";
 import { resetStorageFullNotice } from "@/lib/storage-write";
 
 type RecordsMap = Partial<Record<KeptSlotId, KeptSlotRecord | null>>;
+const MAX_CLEARED_TOKEN_REASONS = 8;
 
 export interface KeptUndoSlotsApi {
   /** Action info for Pantry/card slots, or null when none is active. */
@@ -46,6 +53,8 @@ export interface KeptUndoSlotsApi {
   liveCopies: (now?: Date) => KeptUndoActiveCopy[];
   /** Token for the current copy; each save gets a new token. */
   token: (id: KeptSlotId) => string | null;
+  /** Real reason for a token this tab cleared or saw replaced, or null. */
+  clearedReasonForToken: (id: string, token: string) => KeptUndoFailureReason | null;
   /** Words for the current copy from live refs; null when the slot has no copy. */
   copyMeta: (id: KeptSlotId) => KeptUndoCopyMeta | null;
   clear: (id: KeptSlotId) => void;
@@ -84,6 +93,12 @@ export function useKeptUndoSlots({
   // another tab replaced before this tab received its storage event.
   const serializedRef = React.useRef<Partial<Record<KeptSlotId, string | null>>>({});
   const versionRef = React.useRef<Partial<Record<KeptSlotId, number>>>({});
+  // Token and real reason for the last few copies this tab cleared or saw
+  // replaced, so a stale toast that still holds a token reports why that copy
+  // left the slot even after a newer copy is also gone.
+  const clearedReasonsRef = React.useRef<
+    Partial<Record<KeptSlotId, Array<{ token: string; reason: KeptUndoFailureReason }>>>
+  >({});
   const clearAccessRef = React.useRef(clearAccess);
   clearAccessRef.current = clearAccess;
   const onSaveFailedRef = React.useRef(onSaveFailed);
@@ -93,6 +108,54 @@ export function useKeptUndoSlots({
     versionRef.current[id] = (versionRef.current[id] ?? 0) + 1;
   }, []);
 
+  const readToken = React.useCallback(
+    (id: KeptSlotId, record: KeptSlotRecord | null): string | null => {
+      if (!record) return null;
+      const slot = keptUndoSlot(id);
+      return `${slot.store.savedAt(record)}#${versionRef.current[id] ?? 0}`;
+    },
+    [],
+  );
+
+  const rememberCleared = React.useCallback(
+    (id: KeptSlotId, clearedToken: string | null, reason: KeptUndoFailureReason) => {
+      if (!clearedToken) return;
+      const existing = clearedReasonsRef.current[id] ?? [];
+      clearedReasonsRef.current[id] = [
+        { token: clearedToken, reason },
+        ...existing.filter((entry) => entry.token !== clearedToken),
+      ].slice(0, MAX_CLEARED_TOKEN_REASONS);
+    },
+    [],
+  );
+
+  const rememberClearedRecord = React.useCallback(
+    (id: KeptSlotId, record: KeptSlotRecord | null, reason: KeptUndoFailureReason) => {
+      rememberCleared(id, readToken(id, record), reason);
+    },
+    [readToken, rememberCleared],
+  );
+
+  const forgetClearedToken = React.useCallback((id: KeptSlotId, clearedToken: string | null) => {
+    if (!clearedToken) return;
+    const existing = clearedReasonsRef.current[id];
+    if (!existing) return;
+    const next = existing.filter((entry) => entry.token !== clearedToken);
+    if (next.length === 0) delete clearedReasonsRef.current[id];
+    else clearedReasonsRef.current[id] = next;
+  }, []);
+
+  const forgetCleared = React.useCallback((id: KeptSlotId) => {
+    delete clearedReasonsRef.current[id];
+  }, []);
+
+  const clearedReasonForToken = React.useCallback(
+    (id: string, clearedToken: string): KeptUndoFailureReason | null =>
+      clearedReasonsRef.current[id as KeptSlotId]?.find((entry) => entry.token === clearedToken)
+        ?.reason ?? null,
+    [],
+  );
+
   const buildCopies = React.useCallback(
     (source: RecordsMap, now: Date): KeptUndoActiveCopy[] => {
       const list: KeptUndoActiveCopy[] = [];
@@ -100,9 +163,11 @@ export function useKeptUndoSlots({
         const record = source[slot.id];
         if (!record || !slot.store.isActive(record, now)) continue;
         const savedAt = slot.store.savedAt(record);
+        const copyToken = readToken(slot.id, record);
+        if (!copyToken) continue;
         list.push({
           id: slot.id,
-          token: `${savedAt}#${versionRef.current[slot.id] ?? 0}`,
+          token: copyToken,
           savedAt,
           expiresAt: slot.store.expiresAt(record),
           fingerprint: keptUndoContentFingerprint(slot.id, record),
@@ -111,7 +176,7 @@ export function useKeptUndoSlots({
       }
       return list;
     },
-    [],
+    [readToken],
   );
 
   const setSlotRecord = React.useCallback(
@@ -149,8 +214,13 @@ export function useKeptUndoSlots({
       if (!event.key) return;
       const slot = KEPT_UNDO_SLOTS.find((entry) => entry.key === event.key);
       if (!slot) return;
+      // This tab already saved the reason for its own clears and saves. Another
+      // tab's event records the replaced token or drops a cleared one.
+      const local = isLocalStorageNotification(event);
+      const previousToken = readToken(slot.id, recordsRef.current[slot.id] ?? null);
       serializedRef.current[slot.id] = event.newValue;
       if (!event.newValue) {
+        if (!local) forgetClearedToken(slot.id, previousToken);
         setSlotRecord(slot.id, null);
         return;
       }
@@ -160,11 +230,15 @@ export function useKeptUndoSlots({
       } catch {
         parsed = null;
       }
+      if (!local) {
+        if (parsed) rememberCleared(slot.id, previousToken, "replaced");
+        else forgetClearedToken(slot.id, previousToken);
+      }
       setSlotRecord(slot.id, parsed);
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [setSlotRecord, bumpVersion]);
+  }, [setSlotRecord, bumpVersion, readToken, rememberCleared, forgetClearedToken]);
 
   // Clear each kept copy at its exact 24-hour end.
   React.useEffect(() => {
@@ -182,6 +256,7 @@ export function useKeptUndoSlots({
       for (const slot of KEPT_UNDO_SLOTS) {
         const current = recordsRef.current[slot.id];
         if (!current || slot.store.isActive(current, now)) continue;
+        rememberClearedRecord(slot.id, current, "expired");
         clearBrowserStorageValue(slot.key);
         serializedRef.current[slot.id] = null;
         recordsRef.current = { ...recordsRef.current, [slot.id]: null };
@@ -191,16 +266,17 @@ export function useKeptUndoSlots({
       if (changed) setRecords(recordsRef.current);
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [records, bumpVersion]);
+  }, [records, bumpVersion, rememberClearedRecord]);
 
   const clear = React.useCallback(
     (id: KeptSlotId) => {
       const slot = keptUndoSlot(id);
+      forgetCleared(id);
       clearBrowserStorageValue(slot.key);
       serializedRef.current[id] = null;
       setSlotRecord(id, null);
     },
-    [setSlotRecord],
+    [setSlotRecord, forgetCleared],
   );
 
   const getActionRecord = React.useCallback(
@@ -213,12 +289,10 @@ export function useKeptUndoSlots({
     [],
   );
 
-  const token = React.useCallback((id: KeptSlotId): string | null => {
-    const current = recordsRef.current[id];
-    if (!current) return null;
-    const slot = keptUndoSlot(id);
-    return `${slot.store.savedAt(current)}#${versionRef.current[id] ?? 0}`;
-  }, []);
+  const token = React.useCallback(
+    (id: KeptSlotId): string | null => readToken(id, recordsRef.current[id] ?? null),
+    [readToken],
+  );
 
   const copyMeta = React.useCallback((id: KeptSlotId): KeptUndoCopyMeta | null => {
     const current = recordsRef.current[id];
@@ -228,6 +302,7 @@ export function useKeptUndoSlots({
 
   const persistAndSet = React.useCallback(
     (slot: KeptUndoSlotSpec, next: KeptSlotRecord): boolean => {
+      const previousToken = readToken(slot.id, recordsRef.current[slot.id] ?? null);
       const storage = getBrowserUndoStorage();
       if (storage) {
         try {
@@ -245,10 +320,11 @@ export function useKeptUndoSlots({
         }
       }
       if (!storage) serializedRef.current[slot.id] = null;
+      if (previousToken) rememberCleared(slot.id, previousToken, "replaced");
       setSlotRecord(slot.id, next);
       return true;
     },
-    [setSlotRecord],
+    [setSlotRecord, readToken, rememberCleared],
   );
 
   const record = React.useCallback(
@@ -314,6 +390,11 @@ export function useKeptUndoSlots({
           }
           continue;
         }
+        rememberClearedRecord(
+          slot.id,
+          current,
+          slot.store.isActive(current, now) ? "changed" : "expired",
+        );
         clearBrowserStorageValue(slot.key);
         serializedRef.current[slot.id] = null;
         recordsRef.current = { ...recordsRef.current, [slot.id]: null };
@@ -322,14 +403,21 @@ export function useKeptUndoSlots({
       }
       if (changed) setRecords(recordsRef.current);
     },
-    [bumpVersion],
+    [bumpVersion, rememberClearedRecord],
   );
 
   const undoWithReason = React.useCallback(
     (id: KeptSlotId, expectedToken?: string): KeptUndoOutcome => {
       const current = recordsRef.current[id];
-      if (!current) return { undone: false, reason: "missing" };
+      if (!current) {
+        if (expectedToken !== undefined) {
+          const clearedReason = clearedReasonForToken(id, expectedToken);
+          if (clearedReason) return { undone: false, reason: clearedReason };
+        }
+        return { undone: false, reason: "missing" };
+      }
       if (expectedToken !== undefined && token(id) !== expectedToken) {
+        rememberCleared(id, expectedToken, "replaced");
         return { undone: false, reason: "replaced" };
       }
       const slot = keptUndoSlot(id);
@@ -345,16 +433,20 @@ export function useKeptUndoSlots({
           return { undone: false, reason: "unavailable" };
         }
         if (raw === null) {
+          // The catalog refresh can remove an expired key mid-batch; report expiry, not missing.
+          const reason = slot.store.isActive(current, now) ? "missing" : "expired";
+          rememberClearedRecord(id, current, reason);
           serializedRef.current[id] = null;
           setSlotRecord(id, null);
-          // The catalog refresh can remove an expired key mid-batch; report expiry, not missing.
-          return { undone: false, reason: slot.store.isActive(current, now) ? "missing" : "expired" };
+          return { undone: false, reason };
         }
         if (raw !== serializedRef.current[id]) {
+          rememberClearedRecord(id, current, "replaced");
           return { undone: false, reason: "replaced" };
         }
       }
       if (!slot.store.isActive(current, now)) {
+        rememberClearedRecord(id, current, "expired");
         clearBrowserStorageValue(slot.key);
         serializedRef.current[id] = null;
         setSlotRecord(id, null);
@@ -384,12 +476,24 @@ export function useKeptUndoSlots({
         console.warn("[daystack] Could not undo the kept change.", error);
         applied = false;
       }
+      if (applied) forgetClearedToken(id, readToken(id, current));
+      else rememberClearedRecord(id, current, "changed");
       clearBrowserStorageValue(slot.key);
       serializedRef.current[id] = null;
       setSlotRecord(id, null);
       return applied ? { undone: true } : { undone: false, reason: "changed" };
     },
-    [token, setSlotRecord, readPantryData, applyPantryData],
+    [
+      token,
+      setSlotRecord,
+      readToken,
+      rememberCleared,
+      rememberClearedRecord,
+      forgetClearedToken,
+      clearedReasonForToken,
+      readPantryData,
+      applyPantryData,
+    ],
   );
 
   const undo = React.useCallback(
@@ -432,6 +536,7 @@ export function useKeptUndoSlots({
       copies,
       liveCopies,
       token,
+      clearedReasonForToken,
       copyMeta,
       clear,
       record,
@@ -446,6 +551,7 @@ export function useKeptUndoSlots({
       copies,
       liveCopies,
       token,
+      clearedReasonForToken,
       copyMeta,
       clear,
       record,

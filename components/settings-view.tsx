@@ -31,6 +31,7 @@ export function SettingsView() {
     clearReminderHistory,
     undoKeptCopy,
     restoreUndo,
+    getKeptUndoCopyToken,
   } = useApp();
   const { notify, toggleNotify } = useFocus();
   const { toast } = useToast();
@@ -88,7 +89,13 @@ export function SettingsView() {
 
   const handleUndoRestore = () => {
     if (!restoreUndo) return;
-    toast(keptUndoOutcomeToast(undoKeptCopy("restore"), restoreKeptUndoCopyMeta(restoreUndo)));
+    const token = getKeptUndoCopyToken("restore") ?? undefined;
+    toast(
+      keptUndoOutcomeToast(
+        undoKeptCopy("restore", token),
+        restoreKeptUndoCopyMeta(restoreUndo),
+      ),
+    );
   };
 
   const handleConfirm = () => {

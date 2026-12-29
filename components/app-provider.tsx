@@ -586,13 +586,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const undoNewestKeptCopy = React.useCallback(
     (expectedToken?: string): KeptUndoOutcome => {
       const newest = liveKeptCopies(new Date())[0] ?? null;
-      if (!newest) return { undone: false, reason: "missing" };
+      if (!newest) {
+        if (expectedToken !== undefined) {
+          // The newest copy may have been cleared by a data change or expiry;
+          // report that slot's saved reason instead of generic missing.
+          const separator = expectedToken.indexOf(":");
+          if (separator > 0) {
+            const clearedReason = keptUndoSlots.clearedReasonForToken(
+              expectedToken.slice(0, separator),
+              expectedToken.slice(separator + 1),
+            );
+            if (clearedReason) return { undone: false, reason: clearedReason };
+          }
+        }
+        return { undone: false, reason: "missing" };
+      }
       if (expectedToken !== undefined && keptUndoCopyToken(newest) !== expectedToken) {
         return { undone: false, reason: "replaced" };
       }
       return undoKeptCopy(newest.id, newest.token);
     },
-    [liveKeptCopies, undoKeptCopy],
+    [liveKeptCopies, undoKeptCopy, keptUndoSlots.clearedReasonForToken],
   );
 
   const undoAllKeptCopies = React.useCallback(
