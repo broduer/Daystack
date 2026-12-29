@@ -214,7 +214,7 @@ function openDialog(): HTMLDialogElement {
 
 function KeptToastProbe({ id }: { id: KeptUndoRecoveryId }) {
   const { toast } = useToast();
-  const { undoAction, previewAction } = useKeptActionToast();
+  const { previewAction } = useKeptActionToast();
   return React.createElement(
     "button",
     {
@@ -224,13 +224,7 @@ function KeptToastProbe({ id }: { id: KeptUndoRecoveryId }) {
           title: "Kept copy made",
           description: "Stored for 24 hours.",
           preview: previewAction(id),
-          action: undoAction(
-            () => false,
-            {
-              success: { title: "Undone", description: "Back as it was." },
-              failure: { title: "Could not undo", description: "Nothing changed." },
-            },
-          ),
+          action: { label: "Undo", onClick: () => undefined },
         }),
     },
     "Show kept toast",

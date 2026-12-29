@@ -1268,6 +1268,293 @@ test("Review move log toast Undo says why when its copy was replaced", async ({ 
   expect(await storedKey(page, KEPT_UNDO_KEYS.reviewLog)).toBe(tampered);
 });
 
+async function patchStoredItems(
+  page: Page,
+  ids: string[],
+  fields: Record<string, unknown>,
+): Promise<void> {
+  await page.evaluate(
+    ({ key, itemIds, patch }) => {
+      const raw = window.localStorage.getItem(key);
+      if (!raw) throw new Error("missing stored items");
+      const parsed = JSON.parse(raw) as { items?: Array<Record<string, unknown>> };
+      const items = (parsed.items ?? []).map((item) =>
+        itemIds.includes(String(item.id)) ? { ...item, ...patch } : item,
+      );
+      const next = JSON.stringify({ ...parsed, items });
+      window.localStorage.setItem(key, next);
+      window.dispatchEvent(new StorageEvent("storage", { key, newValue: next }));
+    },
+    { key: STORAGE_KEY, itemIds: ids, patch: fields },
+  );
+}
+
+async function restoreStoredState(page: Page, raw: string): Promise<void> {
+  await page.evaluate(
+    ({ key, value }) => {
+      window.localStorage.setItem(key, value);
+      window.dispatchEvent(new StorageEvent("storage", { key, newValue: value }));
+    },
+    { key: STORAGE_KEY, value: raw },
+  );
+}
+
+test("single-card snooze toast Undo says the card changed after it was snoozed", async ({
+  page,
+}) => {
+  const now = Date.now();
+  await seedRawStorage(
+    page,
+    buildKeptUndoBaseStorage(new Date(now), [makeScenarioItem(new Date(now))]),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Snooze Milk until tomorrow morning" }).click();
+  const toast = page.getByRole("status").filter({ hasText: "Snoozed · Milk" });
+  await expect(toast).toBeVisible();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.cardSnooze)).not.toBeNull();
+
+  await patchStoredItems(page, ["milk"], { title: "Oat milk" });
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.cardSnooze)).toBeNull();
+  await toast.getByRole("button", { name: "Undo", exact: true }).click();
+
+  await expect(page.getByText("Could not undo snooze", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("The card changed after it was snoozed. Nothing changed."),
+  ).toBeVisible();
+  expect(await storedKey(page, KEPT_UNDO_KEYS.cardSnooze)).toBeNull();
+  const stored = JSON.parse((await storedKey(page, STORAGE_KEY)) ?? "{}") as {
+    items?: Array<{ id: string; title: string; status: string }>;
+  };
+  const milk = stored.items?.find((item) => item.id === "milk");
+  expect(milk?.title).toBe("Oat milk");
+  expect(milk?.status).toBe("snoozed");
+});
+
+test("single-card snooze toast Undo says why when its copy expired", async ({ page }) => {
+  const now = Date.now();
+  await seedRawStorage(
+    page,
+    buildKeptUndoBaseStorage(new Date(now), [makeScenarioItem(new Date(now))]),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Snooze Milk until tomorrow morning" }).click();
+  const toast = page.getByRole("status").filter({ hasText: "Snoozed · Milk" });
+  await expect(toast).toBeVisible();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.cardSnooze)).not.toBeNull();
+
+  await page.clock.setFixedTime(new Date(Date.now() + 25 * HOUR));
+  await toast.getByRole("button", { name: "Undo", exact: true }).click();
+
+  await expect(page.getByText("Could not undo snooze", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("The 24-hour Undo copy has expired. Nothing changed."),
+  ).toBeVisible();
+  expect(await storedKey(page, KEPT_UNDO_KEYS.cardSnooze)).toBeNull();
+});
+
+test("bulk Search close toast Undo says a card in the bulk change changed", async ({
+  page,
+}) => {
+  const now = Date.now();
+  const base = buildKeptUndoBaseStorage(new Date(now), [
+    makeScenarioItem(new Date(now)),
+    makeScenarioItem(new Date(now), { id: "eggs", title: "Eggs", unit: null, quantity: 6 }),
+  ]);
+  await seedRawStorage(page, base);
+  await page.goto("/search");
+  await page.getByRole("button", { name: "Select cards" }).click();
+  await page.getByRole("checkbox", { name: "Select Milk" }).click();
+  await page.getByRole("checkbox", { name: "Select Eggs" }).click();
+  await page.getByRole("toolbar", { name: "Bulk actions" }).getByRole("button", { name: "Close", exact: true }).click();
+  const toast = page.getByRole("status").filter({ hasText: "Closed 2 cards" });
+  await expect(toast).toBeVisible();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.bulkCards)).not.toBeNull();
+
+  await patchStoredItems(page, ["milk", "eggs"], { title: "Changed by hand" });
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.bulkCards)).toBeNull();
+  await toast.getByRole("button", { name: "Undo", exact: true }).click();
+
+  await expect(page.getByText("Could not undo close", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(
+      "A card in the bulk change changed after the copy was made. Nothing changed.",
+    ),
+  ).toBeVisible();
+  expect(await storedKey(page, KEPT_UNDO_KEYS.bulkCards)).toBeNull();
+  const stored = JSON.parse((await storedKey(page, STORAGE_KEY)) ?? "{}") as {
+    items?: Array<{ id: string; status: string }>;
+  };
+  expect(stored.items?.every((item) => item.status === "done")).toBe(true);
+});
+
+test("bulk Search snooze toast Undo says a card in the bulk change changed", async ({
+  page,
+}) => {
+  const now = Date.now();
+  const base = buildKeptUndoBaseStorage(new Date(now), [
+    makeScenarioItem(new Date(now)),
+    makeScenarioItem(new Date(now), { id: "eggs", title: "Eggs", unit: null, quantity: 6 }),
+  ]);
+  await seedRawStorage(page, base);
+  await page.goto("/search");
+  await page.getByRole("button", { name: "Select cards" }).click();
+  await page.getByRole("checkbox", { name: "Select Milk" }).click();
+  await page.getByRole("checkbox", { name: "Select Eggs" }).click();
+  await page.getByRole("toolbar", { name: "Bulk actions" }).getByRole("button", { name: "Snooze", exact: true }).click();
+  const toast = page.getByRole("status").filter({ hasText: "Snoozed 2 cards" });
+  await expect(toast).toBeVisible();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.bulkCards)).not.toBeNull();
+
+  await patchStoredItems(page, ["milk", "eggs"], { title: "Changed by hand" });
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.bulkCards)).toBeNull();
+  await toast.getByRole("button", { name: "Undo", exact: true }).click();
+
+  await expect(page.getByText("Could not undo snooze", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(
+      "A card in the bulk change changed after the copy was made. Nothing changed.",
+    ),
+  ).toBeVisible();
+  expect(await storedKey(page, KEPT_UNDO_KEYS.bulkCards)).toBeNull();
+  const stored = JSON.parse((await storedKey(page, STORAGE_KEY)) ?? "{}") as {
+    items?: Array<{ id: string; status: string }>;
+  };
+  expect(stored.items?.every((item) => item.status === "snoozed")).toBe(true);
+});
+
+test("bulk Search delete toast Undo says deleted cards are already back", async ({
+  page,
+}) => {
+  const now = Date.now();
+  const base = buildKeptUndoBaseStorage(new Date(now), [
+    makeScenarioItem(new Date(now)),
+    makeScenarioItem(new Date(now), { id: "eggs", title: "Eggs", unit: null, quantity: 6 }),
+  ]);
+  await seedRawStorage(page, base);
+  await page.goto("/search");
+  await page.getByRole("button", { name: "Select cards" }).click();
+  await page.getByRole("checkbox", { name: "Select Milk" }).click();
+  await page.getByRole("checkbox", { name: "Select Eggs" }).click();
+  await page.getByRole("toolbar", { name: "Bulk actions" }).getByRole("button", { name: "Delete", exact: true }).click();
+  await page.locator("dialog[open]").getByRole("button", { name: "Delete cards", exact: true }).click();
+  const toast = page.getByRole("status").filter({ hasText: "Deleted 2 cards" });
+  await expect(toast).toBeVisible();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.bulkCards)).not.toBeNull();
+
+  await restoreStoredState(page, base[STORAGE_KEY]!);
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.bulkCards)).toBeNull();
+  await toast.getByRole("button", { name: "Undo", exact: true }).click();
+
+  await expect(page.getByText("Could not undo delete", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("A deleted card is already back or changed. Nothing changed."),
+  ).toBeVisible();
+  expect(await storedKey(page, KEPT_UNDO_KEYS.bulkCards)).toBeNull();
+  const stored = JSON.parse((await storedKey(page, STORAGE_KEY)) ?? "{}") as {
+    items?: Array<{ id: string }>;
+  };
+  expect(stored.items?.map((item) => item.id).sort()).toEqual(["eggs", "milk"]);
+});
+
+test("single-card Week review move toast Undo says the moved card changed", async ({
+  page,
+}) => {
+  const now = Date.now();
+  const oldDue = new Date(now - 2 * DAY).toISOString();
+  await seedRawStorage(
+    page,
+    buildKeptUndoBaseStorage(new Date(now), [
+      makeScenarioItem(new Date(now), { dueAt: oldDue, expiresAt: null }),
+    ]),
+  );
+  await page.goto("/week");
+  await page.getByRole("button", { name: "Move Milk to today" }).click();
+  const toast = page.getByRole("status").filter({ hasText: "Moved to today" });
+  await expect(toast).toBeVisible();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.reviewBulkMove)).not.toBeNull();
+
+  await patchStoredItems(page, ["milk"], { title: "Oat milk" });
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.reviewBulkMove)).toBeNull();
+  await toast.getByRole("button", { name: "Undo", exact: true }).click();
+
+  await expect(page.getByText("Could not undo move", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("A moved card changed after the copy was made. Nothing changed."),
+  ).toBeVisible();
+  expect(await storedKey(page, KEPT_UNDO_KEYS.reviewBulkMove)).toBeNull();
+  const stored = JSON.parse((await storedKey(page, STORAGE_KEY)) ?? "{}") as {
+    items?: Array<{ id: string; title: string }>;
+  };
+  expect(stored.items?.find((item) => item.id === "milk")?.title).toBe("Oat milk");
+});
+
+test("bulk Week review move toast Undo says a moved card changed", async ({ page }) => {
+  const now = Date.now();
+  const oldDue = new Date(now - 2 * DAY).toISOString();
+  await seedRawStorage(
+    page,
+    buildKeptUndoBaseStorage(new Date(now), [
+      makeScenarioItem(new Date(now), { dueAt: oldDue, expiresAt: null }),
+      makeScenarioItem(new Date(now), {
+        id: "eggs",
+        title: "Eggs",
+        unit: null,
+        quantity: 6,
+        dueAt: oldDue,
+        expiresAt: null,
+      }),
+    ]),
+  );
+  await page.goto("/week");
+  await page.getByRole("checkbox", { name: "Select Milk" }).click();
+  await page.getByRole("checkbox", { name: "Select Eggs" }).click();
+  await page.getByRole("button", { name: "Move selected to today" }).click();
+  const toast = page.getByRole("status").filter({ hasText: "2 cards moved to today" });
+  await expect(toast).toBeVisible();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.reviewBulkMove)).not.toBeNull();
+
+  await patchStoredItems(page, ["milk", "eggs"], { title: "Changed by hand" });
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.reviewBulkMove)).toBeNull();
+  await toast.getByRole("button", { name: "Undo", exact: true }).click();
+
+  await expect(page.getByText("Could not undo move", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("A moved card changed after the copy was made. Nothing changed."),
+  ).toBeVisible();
+  expect(await storedKey(page, KEPT_UNDO_KEYS.reviewBulkMove)).toBeNull();
+});
+
+test("shopping trip summary Undo says when Pantry stock changed", async ({ page }) => {
+  const now = Date.now();
+  await seedRawStorage(
+    page,
+    buildKeptUndoBaseStorage(new Date(now), [
+      makeScenarioItem(new Date(now), {
+        id: "pasta",
+        title: "Pasta",
+        quantity: 0,
+        lowStockThreshold: 2,
+        unit: "box",
+        locationHint: "Cupboard",
+      }),
+    ]),
+  );
+  await page.goto("/pantry");
+  await page.getByRole("button", { name: "Start shopping trip" }).click();
+  await page.getByRole("checkbox", { name: "Tick Pasta as bought" }).click();
+  await page.getByRole("button", { name: "Add 1 ticked shopping row to Pantry" }).click();
+  await expect.poll(() => storedKey(page, KEPT_UNDO_KEYS.shoppingTrip)).not.toBeNull();
+
+  await patchStoredItems(page, ["pasta"], { quantity: 5 });
+  await page.getByRole("button", { name: "Undo shopping trip" }).click();
+
+  await expect(page.getByText("Could not undo shopping trip", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Pantry stock changed after this trip. Nothing changed."),
+  ).toBeVisible();
+  expect(await storedKey(page, KEPT_UNDO_KEYS.shoppingTrip)).not.toBeNull();
+});
+
 function combinedBatchStorage(now: number): Record<string, string> {
   const deleted = buildKeptUndoScenario("deletedItem", new Date(now));
   const review = buildKeptUndoScenario("reviewLog", new Date(now));

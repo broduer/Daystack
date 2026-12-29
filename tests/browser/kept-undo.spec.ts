@@ -800,6 +800,7 @@ test("Week review bulk move keeps one Undo copy for the toast, reload, Recovery,
     { key: KEPT_KEYS.reviewBulkMove, hours: 25 },
   );
   await page.reload();
+  await expect(page.getByRole("checkbox", { name: "Select Overdue C" })).toBeVisible();
   await expect(page.getByText("Bulk change (2 moved cards)")).toHaveCount(0);
   expect(await storedKey(page, KEPT_KEYS.reviewBulkMove)).toBeNull();
   await expect.poll(async () => {
