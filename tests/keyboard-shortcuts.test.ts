@@ -6,6 +6,7 @@ import {
   filterPaletteCommands,
   isTypingTarget,
   navigationShortcutHref,
+  palettePantryAction,
 } from "../lib/keyboard-shortcuts";
 
 describe("keyboard shortcuts and command palette", () => {
@@ -18,13 +19,41 @@ describe("keyboard shortcuts and command palette", () => {
       "/week",
       "/search",
       "/settings",
+      "/pantry?action=add-item",
+      "/pantry?action=start-trip",
+      "/pantry?action=share",
+      "/pantry?action=merge",
     ]);
     expect(PALETTE_COMMANDS.every((command) => command.label.length > 0 && command.hint.length > 0)).toBe(true);
+    expect(PALETTE_COMMANDS.filter((command) => command.kind === "action").map((command) => command.label)).toEqual([
+      "Add Pantry item",
+      "Start shopping trip",
+      "Share or print shopping list",
+      "Merge duplicate Pantry items",
+    ]);
     expect(filterPaletteCommands("")).toEqual([...PALETTE_COMMANDS]);
-    expect(filterPaletteCommands("pantry").map((command) => command.id)).toEqual(["pantry", "search"]);
-    expect(filterPaletteCommands("  FOOD ").map((command) => command.id)).toEqual(["pantry"]);
+    expect(filterPaletteCommands("pantry").map((command) => command.id)).toEqual([
+      "pantry",
+      "search",
+      "add-pantry-item",
+      "start-shopping-trip",
+      "merge-pantry-items",
+    ]);
+    expect(filterPaletteCommands("  FOOD ").map((command) => command.id)).toEqual([
+      "pantry",
+      "add-pantry-item",
+      "merge-pantry-items",
+    ]);
+    expect(filterPaletteCommands("trip").map((command) => command.id)).toEqual(["start-shopping-trip"]);
+    expect(filterPaletteCommands("print").map((command) => command.id)).toEqual(["share-shopping-list"]);
     expect(filterPaletteCommands("backup").map((command) => command.id)).toEqual(["settings"]);
     expect(filterPaletteCommands("nothing matches")).toEqual([]);
+    expect(palettePantryAction("add-item")).toBe("add-item");
+    expect(palettePantryAction("start-trip")).toBe("start-trip");
+    expect(palettePantryAction("share")).toBe("share");
+    expect(palettePantryAction("merge")).toBe("merge");
+    expect(palettePantryAction("delete-everything")).toBeNull();
+    expect(palettePantryAction(null)).toBeNull();
   });
 
   it("maps g-then-key navigation and ignores keys typed into fields", () => {

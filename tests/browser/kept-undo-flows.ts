@@ -573,4 +573,51 @@ export const KEPT_UNDO_REAL_FLOWS: readonly KeptUndoRealFlow[] = [
         .click();
     },
   },
+  {
+    id: "pantryMerge",
+    kind: "pantryMerge",
+    label: "merge two Milk rows in Pantry",
+    noticeMessage: "Pantry merge (2 items) is kept for Undo for 24 hours.",
+    noticeAction: "Undo merge",
+    recoveryLabel: "Pantry merge (2 items)",
+    recoveryRestores: "2 Pantry items split back into separate rows",
+    restore: () => ({
+      exactItemIds: ["milk", "milk-2"],
+      items: [
+        { id: "milk", quantity: 1 },
+        { id: "milk-2", quantity: 2 },
+      ],
+    }),
+    otherRoute: "/week",
+    prepare: async (page, now) => {
+      const earliest = new Date(now + 2 * DAY).toISOString();
+      const later = new Date(now + 7 * DAY).toISOString();
+      await openWith(page, now, "/pantry", [
+        makeScenarioItem(new Date(now), {
+          id: "milk",
+          title: "Milk",
+          unit: "L",
+          quantity: 1,
+          expiresAt: earliest,
+        }),
+        makeScenarioItem(new Date(now), {
+          id: "milk-2",
+          title: "Milk",
+          unit: "L",
+          quantity: 2,
+          expiresAt: later,
+        }),
+      ]);
+      await expect(
+        page.getByRole("button", { name: "Preview merge for Milk" }),
+      ).toBeVisible();
+    },
+    act: async (page) => {
+      await page.getByRole("button", { name: "Preview merge for Milk" }).click();
+      const dialog = page.locator("dialog[open]");
+      await expect(dialog.getByRole("heading", { name: "Preview Pantry merge" })).toBeVisible();
+      await dialog.getByRole("button", { name: "Merge 2 items" }).click();
+      await expect(page.getByRole("button", { name: "Undo merge" })).toBeVisible();
+    },
+  },
 ];

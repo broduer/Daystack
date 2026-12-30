@@ -75,7 +75,7 @@ describe("Pantry domain hooks and kept action Undo", () => {
     }
 
     const html = renderToStaticMarkup(React.createElement(Probe));
-    expect(html).toContain("36:function");
+    expect(html).toContain("37:function");
     const kept = captured.kept;
     const actions = captured.actions;
     if (!kept || !actions) throw new Error("hooks did not render");

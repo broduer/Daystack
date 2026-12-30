@@ -24,6 +24,7 @@ import {
   createCardSplitUndoRecord,
   createDeletedItemUndoRecord,
   createPantryAddUndoRecord,
+  createPantryMergeUndoRecord,
   createRepeatUndoRecord,
   createRestockUndoRecord,
   createReviewBulkMoveUndoRecord,
@@ -31,6 +32,7 @@ import {
   createShoppingRowUndoRecord,
   deletedItemUndoStore,
   pantryAddUndoStore,
+  pantryMergeUndoStore,
   repeatUndoStore,
   restockUndoStore,
   reviewBulkMoveUndoStore,
@@ -102,6 +104,7 @@ export const ALL_KEPT_UNDO_KINDS: readonly KeptUndoKind[] = [
   "reviewBulkMove",
   "shoppingExtra",
   "bulkPantry",
+  "pantryMerge",
   "reviewLog",
   "reminderHistory",
   "focusHistory",
@@ -790,6 +793,93 @@ export function buildKeptUndoScenario(
         recoveryLabel: "Bulk Pantry edit (1 item)",
         recoveryRestores: "1 Pantry item stock and expiry",
         restoreExpectation: { items: [{ id: "milk", quantity: 1 }] },
+      };
+    }
+
+    case "pantryMerge": {
+      const earliestExpiry = new Date(now.getTime() + 2 * DAY).toISOString();
+      const laterExpiry = new Date(now.getTime() + 7 * DAY).toISOString();
+      const first = makeScenarioItem(now, {
+        id: "milk",
+        title: "Milk",
+        quantity: 1,
+        unit: "L",
+        expiresAt: earliestExpiry,
+      });
+      const duplicate = makeScenarioItem(now, {
+        id: "milk-2",
+        title: "Milk",
+        quantity: 2,
+        unit: "L",
+        expiresAt: laterExpiry,
+        createdAt: new Date(now.getTime() - 30 * 60 * 1000).toISOString(),
+      });
+      const merged = { ...first, quantity: 3 };
+      const foldedBefore = {
+        id: "history-folded",
+        itemId: "milk-2",
+        itemTitle: "Milk",
+        changedAt: new Date(now.getTime() - 45 * 60 * 1000).toISOString(),
+        kind: "added" as const,
+        quantityAdded: 2,
+        quantityBefore: 0,
+        quantityAfter: 2,
+        unit: "L",
+        expiryBefore: null,
+        expiryAfter: laterExpiry,
+      };
+      const foldedAfter = { ...foldedBefore, itemId: "milk" };
+      const mergeHistory = {
+        id: "history-merge",
+        itemId: "milk",
+        itemTitle: "Milk",
+        changedAt: savedAt.toISOString(),
+        kind: "stock-edit" as const,
+        quantityAdded: 0,
+        quantityBefore: 1,
+        quantityAfter: 3,
+        unit: "L",
+        expiryBefore: earliestExpiry,
+        expiryAfter: earliestExpiry,
+      };
+      return {
+        id,
+        storage: {
+          ...buildKeptUndoBaseStorage(now, [merged], {
+            ...emptySections(),
+            itemHistory: [mergeHistory, foldedAfter],
+          }),
+          [copyKey]: pantryMergeUndoStore.serialize(
+            createPantryMergeUndoRecord(
+              {
+                change: {
+                  survivorId: "milk",
+                  survivorBefore: first,
+                  survivorAfter: merged,
+                  removed: [{ item: duplicate, index: 1 }],
+                  historyEntryIds: ["history-merge"],
+                  foldedHistory: [
+                    { id: "history-folded", itemId: "milk-2", itemTitle: "Milk" },
+                  ],
+                  removedPurchases: [],
+                },
+              },
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Pantry merge (2 items) is kept for Undo for 24 hours.",
+        noticeAction: "Undo merge",
+        recoveryLabel: "Pantry merge (2 items)",
+        recoveryRestores: "2 Pantry items split back into separate rows",
+        restoreExpectation: {
+          exactItemIds: ["milk", "milk-2"],
+          items: [
+            { id: "milk", quantity: 1 },
+            { id: "milk-2", quantity: 2 },
+          ],
+        },
       };
     }
 

@@ -18,6 +18,7 @@ import {
   createCardSplitUndoRecord,
   createDeletedItemUndoRecord,
   createPantryAddUndoRecord,
+  createPantryMergeUndoRecord,
   createRepeatUndoRecord,
   createRestockUndoRecord,
   createReviewBulkMoveUndoRecord,
@@ -25,6 +26,7 @@ import {
   createShoppingRowUndoRecord,
   deletedItemUndoStore,
   pantryAddUndoStore,
+  pantryMergeUndoStore,
   repeatUndoStore,
   restockUndoStore,
   reviewBulkMoveUndoStore,
@@ -420,6 +422,23 @@ function seedAll(storage: ReturnType<typeof fakeStorage>) {
       NOW,
     ),
   );
+  pantryMergeUndoStore.persist(
+    storage,
+    createPantryMergeUndoRecord(
+      {
+        change: {
+          survivorId: "milk",
+          survivorBefore: item(),
+          survivorAfter: { ...item(), quantity: 3 },
+          removed: [{ item: { ...item(), id: "milk-2" }, index: 1 }],
+          historyEntryIds: [],
+          foldedHistory: [],
+          removedPurchases: [],
+        },
+      },
+      NOW,
+    ),
+  );
   persistStoredRestoreUndo(
     storage,
     createRestoreUndoRecord({ items: [], reset: emptyReset(NOW) }, SECTIONS, NOW),
@@ -453,6 +472,7 @@ describe("kept Undo recovery catalog", () => {
         "reviewBulkMove",
         "shoppingExtra",
         "bulkPantry",
+        "pantryMerge",
         "shoppingTrip",
       ].sort(),
     );
@@ -482,6 +502,8 @@ describe("kept Undo recovery catalog", () => {
     );
     expect(byId.get("bulkPantry")?.label).toBe("Bulk Pantry edit (1 item)");
     expect(byId.get("bulkPantry")?.restores).toBe("1 Pantry item stock and expiry");
+    expect(byId.get("pantryMerge")?.label).toBe("Pantry merge (2 items)");
+    expect(byId.get("pantryMerge")?.restores).toBe("2 Pantry items split back into separate rows");
     expect(byId.get("restore")?.restores).toContain("before the last restore");
     expect(byId.get("shoppingTrip")?.restores).toBe(
       "Rows and stock from the last completed shopping trip",
@@ -605,6 +627,7 @@ describe("kept Undo recovery catalog", () => {
         KEPT_UNDO_KEYS.reviewBulkMove,
         KEPT_UNDO_KEYS.shoppingExtra,
         KEPT_UNDO_KEYS.bulkPantry,
+        KEPT_UNDO_KEYS.pantryMerge,
         KEPT_UNDO_KEYS.shoppingTrip,
       ].sort(),
     );
