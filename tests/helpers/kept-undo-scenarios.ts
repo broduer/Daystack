@@ -12,6 +12,8 @@ import {
 import {
   bulkCardsUndoStore,
   cardCompleteUndoStore,
+  cardMergeUndoStore,
+  createCardMergeUndoRecord,
   cardEditUndoStore,
   cardSnoozeUndoStore,
   cardSplitUndoStore,
@@ -25,6 +27,7 @@ import {
   createDeletedItemUndoRecord,
   createPantryAddUndoRecord,
   createPantryMergeUndoRecord,
+  createPantryWeekPlanUndoRecord,
   createRepeatUndoRecord,
   createRestockUndoRecord,
   createReviewBulkMoveUndoRecord,
@@ -33,6 +36,7 @@ import {
   deletedItemUndoStore,
   pantryAddUndoStore,
   pantryMergeUndoStore,
+  pantryWeekPlanUndoStore,
   repeatUndoStore,
   restockUndoStore,
   reviewBulkMoveUndoStore,
@@ -40,6 +44,18 @@ import {
   shoppingRowUndoStore,
 } from "../../lib/kept-action-undo";
 import { emptyShoppingExtras } from "../../lib/shopping-extras";
+import {
+  emptyPantryWeekPlan,
+  PANTRY_WEEK_PLAN_STORAGE_KEY,
+  serializePantryWeekPlan,
+  suggestedWeekPlanDayKey,
+  weekPlanStartKey,
+  type PantryWeekPlan,
+} from "../../lib/pantry-week-plan";
+import {
+  createSafetyUndoRecord,
+  serializeSafetyUndo,
+} from "../../lib/safety-undo";
 import { KEPT_UNDO_KEYS, type KeptUndoKeyName } from "../../lib/kept-undo-keys";
 import {
   addRestockPurchase,
@@ -108,6 +124,9 @@ export const ALL_KEPT_UNDO_KINDS: readonly KeptUndoKind[] = [
   "reviewLog",
   "reminderHistory",
   "focusHistory",
+  "cardMerge",
+  "pantryWeekPlan",
+  "safety",
   "restore",
   "shoppingTrip",
 ] as const;
@@ -878,6 +897,156 @@ export function buildKeptUndoScenario(
           items: [
             { id: "milk", quantity: 1 },
             { id: "milk-2", quantity: 2 },
+          ],
+        },
+      };
+    }
+
+    case "cardMerge": {
+      const first = makeScenarioItem(now, {
+        id: "milk",
+        title: "Milk",
+        quantity: 1,
+        unit: "L",
+      });
+      const duplicate = makeScenarioItem(now, {
+        id: "milk-2",
+        title: "Milk",
+        quantity: 2,
+        unit: "L",
+        expiresAt: new Date(now.getTime() + 7 * DAY).toISOString(),
+        createdAt: new Date(now.getTime() - 30 * 60 * 1000).toISOString(),
+      });
+      const merged = { ...first, quantity: 3 };
+      return {
+        id,
+        storage: {
+          ...buildKeptUndoBaseStorage(now, [merged]),
+          [copyKey]: cardMergeUndoStore.serialize(
+            createCardMergeUndoRecord(
+              {
+                change: {
+                  survivorId: "milk",
+                  survivorBefore: first,
+                  survivorAfter: merged,
+                  removed: [{ item: duplicate, index: 1 }],
+                  historyEntryIds: [],
+                  foldedHistory: [],
+                  removedPurchases: [],
+                  retargetedSteps: [],
+                },
+              },
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Card merge (2 cards) is kept for Undo for 24 hours.",
+        noticeAction: "Undo merge",
+        recoveryLabel: "Card merge (2 cards)",
+        recoveryRestores: "2 merged cards split back with repeat and history",
+        restoreExpectation: {
+          exactItemIds: ["milk", "milk-2"],
+          items: [
+            { id: "milk", quantity: 1 },
+            { id: "milk-2", quantity: 2 },
+          ],
+        },
+      };
+    }
+
+    case "pantryWeekPlan": {
+      const pasta = makeScenarioItem(now, {
+        id: "pasta",
+        title: "Pasta",
+        locationHint: "Cupboard",
+        quantity: 1,
+        unit: "box",
+        expiresAt: new Date(now.getTime() + 2 * DAY).toISOString(),
+      });
+      const dayKey = suggestedWeekPlanDayKey(pasta, now);
+      const planAfter: PantryWeekPlan = {
+        version: 1,
+        startKey: weekPlanStartKey(now),
+        days: { [dayKey]: [pasta.id] },
+      };
+      const extra = {
+        id: "extra-pasta-sauce",
+        title: "Pasta sauce",
+        quantity: 1,
+        unit: null,
+        createdAt: new Date(now.getTime() - 2 * HOUR).toISOString(),
+      };
+      return {
+        id,
+        storage: {
+          ...buildKeptUndoBaseStorage(now, [pasta], {
+            ...emptySections(),
+            shoppingExtras: { extras: [extra] },
+          }),
+          [PANTRY_WEEK_PLAN_STORAGE_KEY]: serializePantryWeekPlan(planAfter),
+          [copyKey]: pantryWeekPlanUndoStore.serialize(
+            createPantryWeekPlanUndoRecord(
+              {
+                change: {
+                  planBefore: emptyPantryWeekPlan(),
+                  planAfter,
+                  extrasBefore: [],
+                  extrasAfter: [extra],
+                  addedIngredients: ["Pasta sauce"],
+                },
+              },
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Week plan (1 row, 1 extra) is kept for Undo for 24 hours.",
+        noticeAction: "Undo week plan",
+        recoveryLabel: "Use-it-up week plan",
+        recoveryRestores: "Week plan (1 row, 1 extra) assignments and added shopping ingredients",
+        restoreExpectation: { shoppingExtrasCount: 0, weekPlanRowCount: 0 },
+      };
+    }
+
+    case "safety": {
+      const restored = makeScenarioItem(now, {
+        id: "safety-restored",
+        title: "Safety card",
+        nextAction: "Back from before reset.",
+      });
+      const current = makeScenarioItem(now, {
+        id: "current-card",
+        title: "Current card",
+        nextAction: "Left after reset.",
+      });
+      const record = createSafetyUndoRecord(
+        "reset",
+        { items: [restored], reset: emptyReset(savedAt) },
+        EMPTY_BACKUP_SECTIONS,
+        emptyPantryWeekPlan(),
+        savedAt,
+      );
+      return {
+        id,
+        storage: {
+          ...buildKeptUndoBaseStorage(now, [current]),
+          [copyKey]: serializeSafetyUndo(record),
+        },
+        copyKey,
+        noticeMessage: "Reset All safety copy (1 card) is kept for Undo for 24 hours.",
+        noticeAction: "Undo Reset All",
+        recoveryLabel: "Safety undo",
+        recoveryRestores:
+          "Cards, Sunday Reset checklist, and saved sections from before the last Reset All or Load Demo",
+        restoreExpectation: {
+          exactItemIds: ["safety-restored"],
+          items: [
+            {
+              id: "safety-restored",
+              title: "Safety card",
+              nextAction: "Back from before reset.",
+            },
           ],
         },
       };

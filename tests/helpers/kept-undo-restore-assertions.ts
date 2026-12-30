@@ -4,6 +4,11 @@ import {
   FOCUS_LOG_STORAGE_KEY,
   type FocusLogEntry,
 } from "../../lib/focus-log";
+import {
+  PANTRY_WEEK_PLAN_STORAGE_KEY,
+  parsePantryWeekPlan,
+  weekPlanRowCount,
+} from "../../lib/pantry-week-plan";
 import { parsePantrySection, pantrySectionStorageKey } from "../../lib/pantry-store";
 import {
   parseReminderHistory,
@@ -63,6 +68,10 @@ export interface KeptUndoRestoreExpectation {
   reminders?: readonly ReminderHistoryEntry[];
   /** Full expected focus log entries: titles, minutes and dates. */
   focusLog?: readonly FocusLogEntry[];
+  /** Expected number of manual shopping extras. */
+  shoppingExtrasCount?: number;
+  /** Expected number of assigned week plan rows. */
+  weekPlanRowCount?: number;
 }
 
 function readItems(raw: KeptUndoRestoreSnapshot): Item[] {
@@ -181,6 +190,23 @@ export function keptUndoRestoreMismatch(
     const rows = readShoppingState(raw).rows as Record<string, unknown>;
     for (const id of expected.absentShoppingRowIds) {
       if (rows[id] !== undefined) return `expected shopping row ${id} to be removed`;
+    }
+  }
+
+  if (expected.shoppingExtrasCount !== undefined) {
+    const extras = parsePantrySection(
+      "shoppingExtras",
+      raw[pantrySectionStorageKey("shoppingExtras")],
+    ).extras;
+    if (extras.length !== expected.shoppingExtrasCount) {
+      return `expected ${expected.shoppingExtrasCount} shopping extras, got ${extras.length}`;
+    }
+  }
+
+  if (expected.weekPlanRowCount !== undefined) {
+    const rows = weekPlanRowCount(parsePantryWeekPlan(raw[PANTRY_WEEK_PLAN_STORAGE_KEY] ?? null));
+    if (rows !== expected.weekPlanRowCount) {
+      return `expected ${expected.weekPlanRowCount} week plan rows, got ${rows}`;
     }
   }
 

@@ -59,7 +59,11 @@ function ResetDemoProbe() {
     "div",
     null,
     React.createElement("button", { type: "button", onClick: () => loadDemo() }, "Probe load demo"),
-    React.createElement("button", { type: "button", onClick: () => resetAll() }, "Probe reset all"),
+    React.createElement(
+      "button",
+      { type: "button", onClick: () => resetAll({ replaceSafety: true }) },
+      "Probe reset all",
+    ),
   );
 }
 

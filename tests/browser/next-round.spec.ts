@@ -178,3 +178,164 @@ test("command palette opens by tap and shortcut, filters commands, and shows the
     await expect(page).toHaveURL(/\/search$/);
   }
 });
+
+async function seedItemsAt(page: Page, items: ReturnType<typeof makeScenarioItem>[]): Promise<void> {
+  const now = new Date();
+  const storage = buildKeptUndoBaseStorage(now, items);
+  await page.addInitScript((entries) => {
+    if (window.localStorage.getItem("__daystack_next_round_merge_seeded") === "1") return;
+    window.localStorage.clear();
+    for (const [key, value] of Object.entries(entries)) {
+      window.localStorage.setItem(key, value);
+    }
+    window.localStorage.setItem("__daystack_next_round_merge_seeded", "1");
+  }, storage);
+}
+
+test("card merge previews, refuses mixed units, folds cards, and undoes at 390px", async ({ page }) => {
+  const now = new Date();
+  await seedItemsAt(page, [
+    makeScenarioItem(now, {
+      id: "milk",
+      title: "Milk",
+      unit: "L",
+      quantity: 1,
+      expiresAt: addDays(now, 5).toISOString(),
+    }),
+    makeScenarioItem(now, {
+      id: "milk-2",
+      title: "Milk",
+      unit: "L",
+      quantity: 2,
+      repeatCycle: "weekly",
+      expiresAt: addDays(now, 2).toISOString(),
+    }),
+    makeScenarioItem(now, {
+      id: "milk-cup",
+      title: "Milk",
+      unit: "cup",
+      quantity: 1,
+      expiresAt: addDays(now, 4).toISOString(),
+    }),
+  ]);
+  await page.goto("/");
+  await expect(page.getByText("Tidy duplicate cards", { exact: true })).toBeVisible();
+  await expect(page.getByText("2 cards named “Milk”", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Preview merge for Milk" }).click();
+  const dialog = page.locator("dialog[open]");
+  await expect(dialog.getByRole("heading", { name: "Preview card merge" })).toBeVisible();
+  await expect(dialog.getByText("Cards with different types or units are never merged.")).toBeVisible();
+  await expect(dialog.getByText("3 L", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Merge 2 cards" }).click();
+  const toast = toastCard(page, "Merged 2 cards into Milk");
+  await expect(toast).toBeVisible();
+  const afterMerge = await page.evaluate(() => {
+    const raw = JSON.parse(window.localStorage.getItem("daystack:v1") ?? "{}") as {
+      items?: Array<{ id: string; unit: string; quantity: number }>;
+    };
+    return (raw.items ?? [])
+      .filter((item) => item.id.startsWith("milk"))
+      .map((item) => `${item.id}:${item.unit}:${item.quantity}`)
+      .sort();
+  });
+  expect(afterMerge).toEqual(["milk-cup:cup:1", "milk:L:3"]);
+  await toast.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByText("2 cards named “Milk”", { exact: true })).toBeVisible();
+  const afterUndo = await page.evaluate(() => {
+    const raw = JSON.parse(window.localStorage.getItem("daystack:v1") ?? "{}") as {
+      items?: Array<{ id: string }>;
+    };
+    return (raw.items ?? []).map((item) => item.id).sort();
+  });
+  expect(afterUndo).toEqual(["milk", "milk-2", "milk-cup"]);
+});
+
+test("Safety Undo keeps Load Demo and Reset All copies, asks before replacing, and says 24 hours", async ({
+  page,
+}) => {
+  const now = new Date();
+  await seedItemsAt(page, [
+    makeScenarioItem(now, {
+      id: "milk",
+      title: "Milk",
+      unit: "L",
+      quantity: 1,
+      expiresAt: addDays(now, 5).toISOString(),
+    }),
+  ]);
+  await page.goto("/");
+  await expect(page.getByText("Milk", { exact: true }).first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Demo", exact: true }).click();
+  let dialog = page.locator("dialog[open]");
+  await expect(dialog.getByRole("heading", { name: "Load demo mode?" })).toBeVisible();
+  await expect(dialog.getByText(/safety copy of your current cards and sections is kept for 24 hours/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Load demo" }).click();
+  await expect(toastCard(page, "Demo mode loaded")).toContainText("kept for 24 hours");
+  await expect(page.getByText("Load Demo safety copy (1 card) is kept for Undo for 24 hours.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo Load Demo" })).toBeVisible();
+
+  // A second Load Demo asks before replacing the older safety copy.
+  await page.getByRole("button", { name: "Demo", exact: true }).click();
+  dialog = page.locator("dialog[open]");
+  await dialog.getByRole("button", { name: "Load demo" }).click();
+  dialog = page.locator("dialog[open]");
+  await expect(dialog.getByRole("heading", { name: "Replace older safety copy?" })).toBeVisible();
+  await expect(dialog.getByText(/Loading demo now replaces it with a new copy that lasts 24 hours\./)).toBeVisible();
+  await dialog.getByRole("button", { name: "Keep older copy" }).click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await expect(page.getByText("Load Demo safety copy (1 card) is kept for Undo for 24 hours.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Undo Load Demo" }).click();
+  await expect(page.getByText("Milk", { exact: true }).first()).toBeVisible();
+
+  // Clear on the desktop sidebar keeps a Reset All safety copy and restores everything.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  dialog = page.locator("dialog[open]");
+  await expect(dialog.getByRole("heading", { name: "Clear all local data?" })).toBeVisible();
+  await expect(dialog.getByText(/safety copy of your cards and sections is kept for 24 hours/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Clear everything" }).click();
+  await expect(toastCard(page, "Local data cleared")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo Reset All" })).toBeVisible();
+  await page.getByRole("button", { name: "Undo Reset All" }).click();
+  await expect(page.getByText("Milk", { exact: true }).first()).toBeVisible();
+});
+
+test("Pantry use-it-up week plan assigns days, adds missing ingredients, survives reload, and undoes once at 390px", async ({
+  page,
+}) => {
+  const now = new Date();
+  await seedItemsAt(page, [
+    makeScenarioItem(now, {
+      id: "pasta",
+      title: "Pasta",
+      locationHint: "Cupboard",
+      unit: "box",
+      quantity: 1,
+      expiresAt: addDays(now, 2).toISOString(),
+    }),
+  ]);
+  await page.goto("/pantry");
+  const planButton = page.getByRole("button", { name: "Plan use-it-up week" });
+  await planButton.scrollIntoViewIfNeeded();
+  await expect(planButton).toBeVisible();
+  await planButton.click();
+  await expect(toastCard(page, "Use-it-up week planned · 1 row")).toContainText("1 missing ingredient added");
+  await expect(page.getByRole("heading", { name: "Use-it-up week plan" })).toBeVisible();
+  await expect(page.getByText("Week at a glance")).toBeVisible();
+  await expect(page.getByText("Pasta sauce · added", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo week plan" })).toBeVisible();
+
+  // A second Plan tap does not replace the working Undo copy.
+  await planButton.click();
+  await expect(toastCard(page, "Could not plan the week")).toContainText("already up to date");
+  await expect(page.getByRole("button", { name: "Undo week plan" })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText("Week at a glance")).toBeVisible();
+  await expect(page.getByText("Pasta sauce · added", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Undo week plan" }).click();
+  await expect(page.getByText("Week at a glance")).toHaveCount(0);
+  await expect(page.getByText("No food expires in the next 7 days.")).toHaveCount(0);
+});

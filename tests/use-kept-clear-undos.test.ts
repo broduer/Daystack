@@ -216,6 +216,8 @@ describe("useRestoreUndo hook", () => {
       shoppingExtra: null,
       bulkPantry: null,
       pantryMerge: null,
+      cardMerge: null,
+      pantryWeekPlan: null,
       shoppingTrip: null,
     });
     // Node has no browser storage, so there is nothing to undo here.

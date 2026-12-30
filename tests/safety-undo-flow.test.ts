@@ -1,0 +1,208 @@
+// @vitest-environment jsdom
+// @vitest-environment-options {"url":"http://localhost/"}
+
+import * as React from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AppProvider, useApp } from "../components/app-provider";
+import { serializePantrySection, pantrySectionStorageKey } from "../lib/pantry-store";
+import { PANTRY_WEEK_PLAN_STORAGE_KEY, serializePantryWeekPlan } from "../lib/pantry-week-plan";
+import { SAFETY_UNDO_STORAGE_KEY } from "../lib/safety-undo";
+import { parsePersisted, serializePersisted, STORAGE_KEY } from "../lib/storage";
+import { makeScenarioItem } from "./helpers/kept-undo-scenarios";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const roots: Root[] = [];
+const NOW = new Date();
+
+beforeEach(() => {
+  window.localStorage.clear();
+  document.body.innerHTML = "";
+});
+
+afterEach(async () => {
+  while (roots.length > 0) {
+    const active = roots.pop()!;
+    await React.act(async () => {
+      active.unmount();
+    });
+  }
+  document.body.innerHTML = "";
+  window.localStorage.clear();
+});
+
+function seedBeforeReset() {
+  const milk = makeScenarioItem(NOW, {
+    id: "milk",
+    title: "Milk",
+    nextAction: "Use it.",
+  });
+  const history = [
+    {
+      id: "hist-milk",
+      itemId: "milk",
+      itemTitle: "Milk",
+      changedAt: new Date(NOW.getTime() - 60 * 60 * 1000).toISOString(),
+      kind: "added" as const,
+      quantityAdded: 1,
+      quantityBefore: 0,
+      quantityAfter: 1,
+      unit: "L",
+      expiryBefore: null,
+      expiryAfter: milk.expiresAt,
+    },
+  ];
+  const plan = {
+    version: 1 as const,
+    startKey: "2026-12-30",
+    days: { "2026-12-31": ["milk"] },
+  };
+  window.localStorage.setItem(
+    STORAGE_KEY,
+    serializePersisted({
+      items: [milk],
+      reset: { weekKey: "2026-12-28", done: ["bills"] },
+    }),
+  );
+  window.localStorage.setItem(
+    pantrySectionStorageKey("itemHistory"),
+    serializePantrySection("itemHistory", history),
+  );
+  window.localStorage.setItem(PANTRY_WEEK_PLAN_STORAGE_KEY, serializePantryWeekPlan(plan));
+}
+
+async function mountApp() {
+  const captured = { api: null as ReturnType<typeof useApp> | null };
+  function Probe() {
+    const api = useApp();
+    captured.api = api;
+    return React.createElement(
+      "p",
+      null,
+      `${api.hydrated}:${api.items.length}:${api.safetyUndo ? api.safetyUndo.kind : "none"}`,
+    );
+  }
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  roots.push(root);
+  await React.act(async () => {
+    root.render(
+      React.createElement(AppProvider, null, React.createElement(Probe)),
+    );
+  });
+  if (!captured.api) throw new Error("app did not render");
+  return captured;
+}
+
+function storedItemIds(): string[] {
+  const parsed = parsePersisted(window.localStorage.getItem(STORAGE_KEY), new Date());
+  return parsed?.items.map((item) => item.id) ?? [];
+}
+
+describe("Reset All and Load Demo safety Undo", () => {
+  it("Reset All keeps one 24-hour copy and Undo restores cards and sections", async () => {
+    seedBeforeReset();
+    const captured = await mountApp();
+    expect(captured.api!.items.map((item) => item.id)).toEqual(["milk"]);
+
+    await React.act(async () => {
+      captured.api!.resetAll();
+    });
+    expect(captured.api!.items).toEqual([]);
+    expect(storedItemIds()).toEqual([]);
+    expect(captured.api!.safetyUndo).toMatchObject({ kind: "reset", cardCount: 1 });
+    expect(window.localStorage.getItem(SAFETY_UNDO_STORAGE_KEY)).not.toBeNull();
+    expect(captured.api!.itemHistory).toEqual([]);
+    expect(captured.api!.weekPlan.days).toEqual({});
+
+    await React.act(async () => {
+      expect(captured.api!.undoSafety()).toBe(true);
+    });
+    expect(captured.api!.items.map((item) => item.id)).toEqual(["milk"]);
+    expect(storedItemIds()).toEqual(["milk"]);
+    expect(captured.api!.itemHistory.map((entry) => entry.id)).toEqual(["hist-milk"]);
+    expect(captured.api!.weekPlan.days).toEqual({ "2026-12-31": ["milk"] });
+    expect(captured.api!.safetyUndo).toBeNull();
+    expect(window.localStorage.getItem(SAFETY_UNDO_STORAGE_KEY)).toBeNull();
+  });
+
+  it("Load Demo refuses to replace an active copy without confirmation", async () => {
+    seedBeforeReset();
+    const captured = await mountApp();
+
+    let demoCount = -1;
+    await React.act(async () => {
+      demoCount = captured.api!.loadDemo();
+    });
+    expect(demoCount).toBeGreaterThan(0);
+    expect(captured.api!.items).toHaveLength(demoCount);
+    expect(captured.api!.safetyUndo).toMatchObject({ kind: "demo", cardCount: 1 });
+    const firstSavedAt = captured.api!.safetyUndo!.savedAt;
+
+    await React.act(async () => {
+      expect(captured.api!.loadDemo()).toBe(-1);
+      captured.api!.resetAll();
+    });
+    expect(captured.api!.items).toHaveLength(demoCount);
+    expect(captured.api!.safetyUndo?.savedAt).toBe(firstSavedAt);
+
+    await React.act(async () => {
+      expect(captured.api!.undoSafety()).toBe(true);
+    });
+    expect(captured.api!.items.map((item) => item.id)).toEqual(["milk"]);
+    expect(captured.api!.itemHistory.map((entry) => entry.id)).toEqual(["hist-milk"]);
+    expect(captured.api!.weekPlan.days).toEqual({ "2026-12-31": ["milk"] });
+  });
+
+  it("aborts Reset All and Load Demo when no safety copy can be saved", async () => {
+    seedBeforeReset();
+    const captured = await mountApp();
+    const originalSetItem = Storage.prototype.setItem;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      Storage.prototype.setItem = function blockedSetItem() {
+        throw new Error("Quota exceeded.");
+      };
+      await React.act(async () => {
+        expect(captured.api!.loadDemo()).toBe(-1);
+      });
+      expect(captured.api!.items.map((item) => item.id)).toEqual(["milk"]);
+      expect(captured.api!.safetyUndo).toBeNull();
+      await React.act(async () => {
+        expect(captured.api!.resetAll()).toBe(false);
+      });
+      expect(captured.api!.items.map((item) => item.id)).toEqual(["milk"]);
+      expect(window.localStorage.getItem(SAFETY_UNDO_STORAGE_KEY)).toBeNull();
+    } finally {
+      Storage.prototype.setItem = originalSetItem;
+      warn.mockRestore();
+    }
+  });
+
+  it("replaces an older safety copy only when told to replace it", async () => {
+    seedBeforeReset();
+    const captured = await mountApp();
+
+    await React.act(async () => {
+      captured.api!.resetAll();
+    });
+    expect(captured.api!.safetyUndo).toMatchObject({ kind: "reset", cardCount: 1 });
+    expect(captured.api!.items).toEqual([]);
+
+    let demoCount = -1;
+    await React.act(async () => {
+      demoCount = captured.api!.loadDemo({ replaceSafety: true });
+    });
+    expect(demoCount).toBeGreaterThan(0);
+    expect(captured.api!.items).toHaveLength(demoCount);
+    // The older Reset All copy of Milk was replaced by the empty state before Demo loaded.
+    expect(captured.api!.safetyUndo).toMatchObject({ kind: "demo", cardCount: 0 });
+
+    await React.act(async () => {
+      expect(captured.api!.undoSafety()).toBe(true);
+    });
+    expect(captured.api!.items).toEqual([]);
+  });
+});

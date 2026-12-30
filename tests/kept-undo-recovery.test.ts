@@ -7,18 +7,21 @@ import {
   bulkCardsUndoStore,
   bulkPantryUndoStore,
   cardCompleteUndoStore,
+  cardMergeUndoStore,
   cardEditUndoStore,
   cardSnoozeUndoStore,
   cardSplitUndoStore,
   createBulkCardsUndoRecord,
   createBulkPantryUndoRecord,
   createCardCompleteUndoRecord,
+  createCardMergeUndoRecord,
   createCardEditUndoRecord,
   createCardSnoozeUndoRecord,
   createCardSplitUndoRecord,
   createDeletedItemUndoRecord,
   createPantryAddUndoRecord,
   createPantryMergeUndoRecord,
+  createPantryWeekPlanUndoRecord,
   createRepeatUndoRecord,
   createRestockUndoRecord,
   createReviewBulkMoveUndoRecord,
@@ -27,6 +30,7 @@ import {
   deletedItemUndoStore,
   pantryAddUndoStore,
   pantryMergeUndoStore,
+  pantryWeekPlanUndoStore,
   repeatUndoStore,
   restockUndoStore,
   reviewBulkMoveUndoStore,
@@ -46,6 +50,8 @@ import {
   restoreKeptUndoRawValues,
 } from "../lib/kept-undo-catalog";
 import { KEPT_UNDO_KEYS } from "../lib/kept-undo-keys";
+import { createSafetyUndoRecord, serializeSafetyUndo } from "../lib/safety-undo";
+import { emptyPantryWeekPlan } from "../lib/pantry-week-plan";
 import { formatShortDate, formatTime } from "../lib/dates";
 import { emptyRestockState } from "../lib/pantry";
 import {
@@ -439,6 +445,55 @@ function seedAll(storage: ReturnType<typeof fakeStorage>) {
       NOW,
     ),
   );
+  cardMergeUndoStore.persist(
+    storage,
+    createCardMergeUndoRecord(
+      {
+        change: {
+          survivorId: "milk",
+          survivorBefore: item(),
+          survivorAfter: { ...item(), quantity: 2 },
+          removed: [{ item: { ...item(), id: "milk-2" }, index: 1 }],
+          historyEntryIds: [],
+          foldedHistory: [],
+          removedPurchases: [],
+          retargetedSteps: [],
+        },
+      },
+      NOW,
+    ),
+  );
+  pantryWeekPlanUndoStore.persist(
+    storage,
+    createPantryWeekPlanUndoRecord(
+      {
+        change: {
+          planBefore: emptyPantryWeekPlan(),
+          planAfter: {
+            version: 1,
+            startKey: "2026-12-23",
+            days: { "2026-12-24": ["milk"] },
+          },
+          extrasBefore: [],
+          extrasAfter: [],
+          addedIngredients: [],
+        },
+      },
+      NOW,
+    ),
+  );
+  storage.setItem(
+    KEPT_UNDO_KEYS.safety,
+    serializeSafetyUndo(
+      createSafetyUndoRecord(
+        "reset",
+        { items: [item()], reset: emptyReset(NOW) },
+        SECTIONS,
+        emptyPantryWeekPlan(),
+        NOW,
+      ),
+    ),
+  );
   persistStoredRestoreUndo(
     storage,
     createRestoreUndoRecord({ items: [], reset: emptyReset(NOW) }, SECTIONS, NOW),
@@ -473,6 +528,9 @@ describe("kept Undo recovery catalog", () => {
         "shoppingExtra",
         "bulkPantry",
         "pantryMerge",
+        "cardMerge",
+        "pantryWeekPlan",
+        "safety",
         "shoppingTrip",
       ].sort(),
     );
@@ -504,6 +562,16 @@ describe("kept Undo recovery catalog", () => {
     expect(byId.get("bulkPantry")?.restores).toBe("1 Pantry item stock and expiry");
     expect(byId.get("pantryMerge")?.label).toBe("Pantry merge (2 items)");
     expect(byId.get("pantryMerge")?.restores).toBe("2 Pantry items split back into separate rows");
+    expect(byId.get("cardMerge")?.label).toBe("Card merge (2 cards)");
+    expect(byId.get("cardMerge")?.restores).toBe(
+      "2 merged cards split back with repeat and history",
+    );
+    expect(byId.get("pantryWeekPlan")?.label).toBe("Use-it-up week plan");
+    expect(byId.get("pantryWeekPlan")?.restores).toBe(
+      "Week plan (1 row) assignments and added shopping ingredients",
+    );
+    expect(byId.get("safety")?.label).toBe("Safety undo");
+    expect(byId.get("safety")?.restores).toContain("before the last Reset All or Load Demo");
     expect(byId.get("restore")?.restores).toContain("before the last restore");
     expect(byId.get("shoppingTrip")?.restores).toBe(
       "Rows and stock from the last completed shopping trip",
@@ -628,6 +696,8 @@ describe("kept Undo recovery catalog", () => {
         KEPT_UNDO_KEYS.shoppingExtra,
         KEPT_UNDO_KEYS.bulkPantry,
         KEPT_UNDO_KEYS.pantryMerge,
+        KEPT_UNDO_KEYS.cardMerge,
+        KEPT_UNDO_KEYS.pantryWeekPlan,
         KEPT_UNDO_KEYS.shoppingTrip,
       ].sort(),
     );
