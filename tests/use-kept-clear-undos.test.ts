@@ -57,7 +57,7 @@ const EMPTY_SECTIONS: LocalBackupState = {
   itemHistory: [],
   reminderHistory: [],
   restockState: emptyRestockState(),
-  shoppingState: emptyShoppingState(),
+  shoppingState: emptyShoppingState(), shoppingExtras: { extras: [] },
   reviewMoveLog: [],
   focusGoalMinutes: 30,
   heatmapRange: 30,
@@ -156,7 +156,7 @@ describe("useRestoreUndo hook", () => {
     let sections: PantryStoredSections = {
       restockState: emptyRestockState(),
       itemHistory: [],
-      shoppingState: emptyShoppingState(),
+      shoppingState: emptyShoppingState(), shoppingExtras: { extras: [] },
     };
     let clearedKept = 0;
     let saveFailures = 0;
@@ -213,6 +213,8 @@ describe("useRestoreUndo hook", () => {
       pantryAdd: null,
       bulkCards: null,
       reviewBulkMove: null,
+      shoppingExtra: null,
+      bulkPantry: null,
       shoppingTrip: null,
     });
     // Node has no browser storage, so there is nothing to undo here.

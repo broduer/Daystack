@@ -42,7 +42,7 @@ describe("usePantryActions hook", () => {
     let sections: PantryStoredSections = {
       restockState: emptyRestockState(),
       itemHistory: [],
-      shoppingState: emptyShoppingState(),
+      shoppingState: emptyShoppingState(), shoppingExtras: { extras: [] },
     };
     const commits: PersistedState[] = [];
     const sectionCalls: Partial<PantryStoredSections>[] = [];
@@ -69,7 +69,7 @@ describe("usePantryActions hook", () => {
     }
 
     const html = renderToStaticMarkup(React.createElement(Probe));
-    expect(html).toContain("33:function:function:function:function");
+    expect(html).toContain("36:function:function:function:function");
     const api = captured.api;
     if (!api) throw new Error("hook did not render");
 

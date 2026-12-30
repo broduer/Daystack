@@ -65,7 +65,7 @@ function dataWith(items: Item[]): PantryDataState {
     items,
     restockState: emptyRestockState(),
     itemHistory: [],
-    shoppingState: emptyShoppingState(),
+    shoppingState: emptyShoppingState(), shoppingExtras: { extras: [] },
   };
 }
 
@@ -187,6 +187,8 @@ describe("kept Undo for bulk card changes", () => {
       "pantryAdd",
       "bulkCards",
       "reviewBulkMove",
+      "shoppingExtra",
+      "bulkPantry",
     ]);
     const keys = new Set<string>();
     for (const slot of KEPT_UNDO_SLOTS) {

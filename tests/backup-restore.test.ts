@@ -121,7 +121,7 @@ function makeLocal(): LocalBackupState {
     itemHistory: [{ ...HISTORY[0], id: "local-hist", itemTitle: "Local oats" }],
     reminderHistory: [],
     restockState: normalizeRestockState({ hiddenUntil: {}, purchases: [] }),
-    shoppingState: { rows: {} },
+    shoppingState: { rows: {} }, shoppingExtras: { extras: [] },
     reviewMoveLog: [
       {
         id: "local-move",
@@ -179,7 +179,7 @@ describe("backup restore choices", () => {
       [CALENDAR_STORAGE_KEY, serializeCalendarSettings({ version: 1, reminderMinutes: 1440 })],
     ]);
     const live = {
-      pantry: { itemHistory: HISTORY, restockState: RESTOCK, shoppingState: SHOPPING },
+      pantry: { itemHistory: HISTORY, restockState: RESTOCK, shoppingState: SHOPPING, shoppingExtras: { extras: [] } },
       reminderHistory: REMINDERS,
       reviewMoveLog: MOVES,
     };
@@ -205,13 +205,14 @@ describe("backup restore choices", () => {
   it("shows counts and values for every version 5 section", () => {
     const summaries = backupSectionSummaries(makeV5Parsed());
     const byId = new Map(summaries.map((summary) => [summary.id, summary]));
-    expect(summaries).toHaveLength(10);
+    expect(summaries).toHaveLength(11);
     expect(byId.get("focusHistory")).toMatchObject({ count: 2, countLabel: "2 sessions" });
     expect(byId.get("savedSearches")).toMatchObject({ count: 1, countLabel: "1 search" });
     expect(byId.get("itemHistory")).toMatchObject({ count: 1, countLabel: "1 entry" });
     expect(byId.get("reminderHistory")).toMatchObject({ count: 1, countLabel: "1 entry" });
     expect(byId.get("restockState")).toMatchObject({ count: 1, countLabel: "1 card" });
     expect(byId.get("shoppingState")).toMatchObject({ count: 2, countLabel: "2 marks" });
+    expect(byId.get("shoppingExtras")).toMatchObject({ count: 0, countLabel: "0 extras" });
     expect(byId.get("reviewMoveLog")).toMatchObject({ count: 2, countLabel: "2 moves" });
     expect(byId.get("focusGoalMinutes")).toMatchObject({
       count: 1,
@@ -259,6 +260,7 @@ describe("backup restore choices", () => {
       reminderHistory: "keep",
       restockState: "keep",
       shoppingState: "keep",
+      shoppingExtras: "keep",
       reviewMoveLog: "replace",
       focusGoalMinutes: "keep",
       heatmapRange: "keep",
@@ -266,7 +268,7 @@ describe("backup restore choices", () => {
     };
     const plan = resolveBackupRestore(parsed, local, choices);
     expect(plan.replaced).toEqual(["reviewMoveLog"]);
-    expect(plan.kept).toHaveLength(9);
+    expect(plan.kept).toHaveLength(10);
     expect(plan.kept).toContain("heatmapRange");
     expect(plan.absent).toEqual([]);
     expect(plan.sections.reviewMoveLog).toEqual(MOVES);

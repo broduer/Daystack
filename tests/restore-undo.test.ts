@@ -144,6 +144,7 @@ function makeSections(overrides: Partial<LocalBackupState> = {}): LocalBackupSta
     reminderHistory: REMINDERS,
     restockState: RESTOCK,
     shoppingState: SHOPPING,
+    shoppingExtras: { extras: [] },
     reviewMoveLog: MOVES,
     focusGoalMinutes: 45,
     heatmapRange: 90,
@@ -336,6 +337,8 @@ describe("restore Undo", () => {
       pantryAdd: null,
       bulkCards: null,
       reviewBulkMove: null,
+      shoppingExtra: null,
+      bulkPantry: null,
       shoppingTrip: null,
     };
     const record = createRestoreUndoRecord(makeState(), makeSections(), NOW, kept);
@@ -366,7 +369,18 @@ describe("restore Undo", () => {
       pantryAdd: null,
       bulkCards: null,
       reviewBulkMove: null,
+      shoppingExtra: null,
+      bulkPantry: null,
       shoppingTrip: null,
     });
+
+    // A pre-round version 5 restore snapshot without shopping extras still loads.
+    const olderSnapshot = JSON.parse(serializeRestoreUndo(record)) as {
+      backup: Record<string, unknown>;
+    };
+    delete olderSnapshot.backup.shoppingExtras;
+    const parsedOlder = parseRestoreUndo(JSON.stringify(olderSnapshot), NOW);
+    expect(parsedOlder).not.toBeNull();
+    expect(parsedOlder?.snapshot.sections.shoppingExtras).toEqual({ extras: [] });
   });
 });

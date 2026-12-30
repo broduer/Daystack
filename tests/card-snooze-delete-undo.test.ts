@@ -45,7 +45,7 @@ function dataWith(
     items,
     itemHistory: [],
     restockState: emptyRestockState(),
-    shoppingState: emptyShoppingState(),
+    shoppingState: emptyShoppingState(), shoppingExtras: { extras: [] },
     ...extra,
   };
 }

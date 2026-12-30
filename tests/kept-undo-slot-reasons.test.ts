@@ -60,7 +60,7 @@ async function mountSlots(items: Item[]) {
       items,
       restockState: emptyRestockState(),
       itemHistory: [],
-      shoppingState: emptyShoppingState(),
+      shoppingState: emptyShoppingState(), shoppingExtras: { extras: [] },
     },
   };
   const captured: { slots: ReturnType<typeof useKeptUndoSlots> | null } = { slots: null };

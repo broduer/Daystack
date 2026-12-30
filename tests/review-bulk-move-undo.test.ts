@@ -76,7 +76,7 @@ function dataWith(items: Item[]): PantryDataState {
     items,
     restockState: emptyRestockState(),
     itemHistory: [],
-    shoppingState: emptyShoppingState(),
+    shoppingState: emptyShoppingState(), shoppingExtras: { extras: [] },
   };
 }
 

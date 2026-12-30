@@ -15,7 +15,9 @@ import {
   cardEditUndoStore,
   cardSnoozeUndoStore,
   cardSplitUndoStore,
+  bulkPantryUndoStore,
   createBulkCardsUndoRecord,
+  createBulkPantryUndoRecord,
   createCardCompleteUndoRecord,
   createCardEditUndoRecord,
   createCardSnoozeUndoRecord,
@@ -25,14 +27,17 @@ import {
   createRepeatUndoRecord,
   createRestockUndoRecord,
   createReviewBulkMoveUndoRecord,
+  createShoppingExtraUndoRecord,
   createShoppingRowUndoRecord,
   deletedItemUndoStore,
   pantryAddUndoStore,
   repeatUndoStore,
   restockUndoStore,
   reviewBulkMoveUndoStore,
+  shoppingExtraUndoStore,
   shoppingRowUndoStore,
 } from "../../lib/kept-action-undo";
+import { emptyShoppingExtras } from "../../lib/shopping-extras";
 import { KEPT_UNDO_KEYS, type KeptUndoKeyName } from "../../lib/kept-undo-keys";
 import {
   addRestockPurchase,
@@ -95,6 +100,8 @@ export const ALL_KEPT_UNDO_KINDS: readonly KeptUndoKind[] = [
   "pantryAdd",
   "bulkCards",
   "reviewBulkMove",
+  "shoppingExtra",
+  "bulkPantry",
   "reviewLog",
   "reminderHistory",
   "focusHistory",
@@ -155,6 +162,7 @@ function emptySections(): PantryStoredSections {
     itemHistory: [],
     restockState: emptyRestockState(),
     shoppingState: emptyShoppingState(),
+    shoppingExtras: emptyShoppingExtras(),
   };
 }
 
@@ -178,6 +186,10 @@ export function buildKeptUndoBaseStorage(
       "shoppingState",
       sections.shoppingState,
     ),
+    [pantrySectionStorageKey("shoppingExtras")]: serializePantrySection(
+      "shoppingExtras",
+      sections.shoppingExtras,
+    ),
     [REVIEW_MOVE_LOG_STORAGE_KEY]: serializeReviewMoveLog([]),
     [REMINDER_HISTORY_STORAGE_KEY]: serializeReminderHistory([]),
     [FOCUS_LOG_STORAGE_KEY]: serializeFocusLog([]),
@@ -192,6 +204,7 @@ const EMPTY_BACKUP_SECTIONS: LocalBackupState = {
   reminderHistory: [],
   restockState: emptyRestockState(),
   shoppingState: emptyShoppingState(),
+  shoppingExtras: emptyShoppingExtras(),
   reviewMoveLog: [],
   focusGoalMinutes: 30,
   heatmapRange: 30,
@@ -712,6 +725,74 @@ export function buildKeptUndoScenario(
       };
     }
 
+    case "shoppingExtra": {
+      const extra = {
+        id: "extra-soap",
+        title: "Dish soap",
+        quantity: 1,
+        unit: null,
+        createdAt: new Date(now.getTime() - 2 * HOUR).toISOString(),
+      };
+      return {
+        id,
+        storage: {
+          ...buildKeptUndoBaseStorage(now, [], {
+            ...emptySections(),
+            shoppingExtras: { extras: [extra] },
+          }),
+          [copyKey]: shoppingExtraUndoStore.serialize(
+            createShoppingExtraUndoRecord(
+              { kind: "add", extra, index: 0 },
+              extra.title,
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Shopping extra “Dish soap” is kept for Undo for 24 hours.",
+        noticeAction: "Undo extra",
+        recoveryLabel: "Shopping extra",
+        recoveryRestores: "Shopping extra “Dish soap” removed from the list",
+        restoreExpectation: {},
+      };
+    }
+
+    case "bulkPantry": {
+      const beforeExpiry = new Date(now.getTime() + 2 * DAY).toISOString();
+      const afterExpiry = new Date(now.getTime() + 9 * DAY).toISOString();
+      const edited = makeScenarioItem(now, {
+        quantity: 4,
+        expiresAt: afterExpiry,
+      });
+      return {
+        id,
+        storage: {
+          ...buildKeptUndoBaseStorage(now, [edited]),
+          [copyKey]: bulkPantryUndoStore.serialize(
+            createBulkPantryUndoRecord(
+              {
+                entries: [
+                  {
+                    id: edited.id,
+                    title: edited.title,
+                    before: { quantity: 1, expiresAt: beforeExpiry },
+                    after: { quantity: 4, expiresAt: afterExpiry },
+                  },
+                ],
+              },
+              savedAt,
+            ),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Bulk Pantry edit (1 item) is kept for Undo for 24 hours.",
+        noticeAction: "Undo bulk edit",
+        recoveryLabel: "Bulk Pantry edit (1 item)",
+        recoveryRestores: "1 Pantry item stock and expiry",
+        restoreExpectation: { items: [{ id: "milk", quantity: 1 }] },
+      };
+    }
+
     case "shoppingTrip": {
       const pasta = makeScenarioItem(now, {
         id: "pasta",
@@ -735,6 +816,7 @@ export function buildKeptUndoScenario(
         restockState: emptyRestockState(),
         itemHistory: [],
         shoppingState: emptyShoppingState(),
+        shoppingExtras: emptyShoppingExtras(),
       };
       let nextId = 0;
       const outcome = completeShoppingTrip(
@@ -761,6 +843,7 @@ export function buildKeptUndoScenario(
             itemHistory: outcome.data.itemHistory,
             restockState: outcome.data.restockState,
             shoppingState: outcome.data.shoppingState,
+            shoppingExtras: outcome.data.shoppingExtras,
           }),
           [copyKey]: serializeShoppingTripSummary(summary),
         },

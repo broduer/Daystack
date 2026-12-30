@@ -218,7 +218,7 @@ const EMPTY_SECTIONS: LocalBackupState = {
   itemHistory: [],
   reminderHistory: [],
   restockState: emptyRestockState(),
-  shoppingState: emptyShoppingState(),
+  shoppingState: emptyShoppingState(), shoppingExtras: { extras: [] },
   reviewMoveLog: [],
   focusGoalMinutes: 30,
   heatmapRange: 30,
@@ -354,7 +354,7 @@ describe("Recovery Undo for every slot kind after a reload", () => {
       items: [pasta],
       restockState: emptyRestockState(),
       itemHistory: [],
-      shoppingState: emptyShoppingState(),
+      shoppingState: emptyShoppingState(), shoppingExtras: { extras: [] },
     };
     let nextId = 0;
     const outcome = completeShoppingTrip(
@@ -1303,7 +1303,7 @@ describe("Recovery Undo history and Undo all", () => {
         items: [pasta],
         restockState: emptyRestockState(),
         itemHistory: [],
-        shoppingState: emptyShoppingState(),
+        shoppingState: emptyShoppingState(), shoppingExtras: { extras: [] },
       };
       let nextId = 0;
       const outcome = completeShoppingTrip(

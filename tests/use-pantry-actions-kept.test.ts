@@ -51,7 +51,7 @@ describe("Pantry domain hooks and kept action Undo", () => {
     let sections: PantryStoredSections = {
       restockState: emptyRestockState(),
       itemHistory: [],
-      shoppingState: emptyShoppingState(),
+      shoppingState: emptyShoppingState(), shoppingExtras: { extras: [] },
     };
     const commit = (next: PersistedState) => {
       stateRef.current = next;
@@ -75,7 +75,7 @@ describe("Pantry domain hooks and kept action Undo", () => {
     }
 
     const html = renderToStaticMarkup(React.createElement(Probe));
-    expect(html).toContain("33:function");
+    expect(html).toContain("36:function");
     const kept = captured.kept;
     const actions = captured.actions;
     if (!kept || !actions) throw new Error("hooks did not render");
@@ -147,7 +147,7 @@ describe("Pantry domain hooks and kept action Undo", () => {
     let sections: PantryStoredSections = {
       restockState: emptyRestockState(),
       itemHistory: [],
-      shoppingState: emptyShoppingState(),
+      shoppingState: emptyShoppingState(), shoppingExtras: { extras: [] },
     };
     const options = {
       stateRef,
@@ -206,7 +206,7 @@ describe("Pantry domain hooks and kept action Undo", () => {
     let sections: PantryStoredSections = {
       restockState: emptyRestockState(),
       itemHistory: [],
-      shoppingState: emptyShoppingState(),
+      shoppingState: emptyShoppingState(), shoppingExtras: { extras: [] },
     };
     const options = {
       stateRef,

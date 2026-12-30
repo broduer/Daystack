@@ -63,6 +63,7 @@ const SECTIONS: PantryStoredSections = {
   itemHistory: HISTORY,
   restockState: RESTOCK,
   shoppingState: SHOPPING,
+  shoppingExtras: { extras: [] },
 };
 
 function fakeStorage(initial: Record<string, string> = {}) {
@@ -100,6 +101,7 @@ describe("Pantry store module", () => {
       itemHistory: [],
       restockState: emptyRestockState(),
       shoppingState: { rows: {} },
+      shoppingExtras: { extras: [] },
     });
     expect(
       loadPantrySections(() => {
@@ -109,6 +111,7 @@ describe("Pantry store module", () => {
       itemHistory: [],
       restockState: emptyRestockState(),
       shoppingState: { rows: {} },
+      shoppingExtras: { extras: [] },
     });
   });
 
@@ -207,6 +210,7 @@ describe("Pantry store module", () => {
       itemHistory: [{ ...HISTORY[0], id: "local-history", itemTitle: "Local oats" }],
       restockState: emptyRestockState(),
       shoppingState: { rows: {} },
+      shoppingExtras: { extras: [] },
     };
 
     const choices = resolvePantryBackupSections(parsed, local, {
@@ -218,6 +222,7 @@ describe("Pantry store module", () => {
       itemHistory: "replaced",
       restockState: "kept",
       shoppingState: "kept",
+      shoppingExtras: "replaced",
     });
     expect(choices.sections.itemHistory).toEqual(HISTORY);
     expect(choices.sections.restockState).toBe(local.restockState);
@@ -236,6 +241,7 @@ describe("Pantry store module", () => {
       itemHistory: "absent",
       restockState: "absent",
       shoppingState: "absent",
+      shoppingExtras: "absent",
     });
     expect(old.sections).toEqual(local);
   });
@@ -266,6 +272,7 @@ describe("Pantry store module", () => {
       itemHistory: "replaced",
       restockState: "kept",
       shoppingState: "replaced",
+      shoppingExtras: "replaced",
     });
     expect(store.getSnapshot().itemHistory).toEqual(HISTORY);
     expect(store.getSnapshot().restockState).toEqual(emptyRestockState());

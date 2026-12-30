@@ -84,7 +84,7 @@ const LOCAL_SECTIONS: LocalBackupState = {
   itemHistory: [HISTORY_SHARED_BEFORE, HISTORY_LOCAL_REMOVED],
   reminderHistory: [],
   restockState: { hiddenUntil: {}, purchases: [] },
-  shoppingState: { rows: {} },
+  shoppingState: { rows: {} }, shoppingExtras: { extras: [] },
   reviewMoveLog: [],
   focusGoalMinutes: 25,
   heatmapRange: 30,
@@ -199,7 +199,7 @@ describe("backup restore preview", () => {
 
     expect(preview.totals).toEqual({ added: 2, removed: 3, changed: 5, total: 10 });
     expect(preview.changedSections).toBe(6);
-    expect(preview.sections).toHaveLength(12);
+    expect(preview.sections).toHaveLength(13);
   });
 
   it("reduces changes when a section is kept and leaves missing sections empty", () => {

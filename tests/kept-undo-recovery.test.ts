@@ -5,11 +5,13 @@ import {
 } from "../lib/focus-clear-undo";
 import {
   bulkCardsUndoStore,
+  bulkPantryUndoStore,
   cardCompleteUndoStore,
   cardEditUndoStore,
   cardSnoozeUndoStore,
   cardSplitUndoStore,
   createBulkCardsUndoRecord,
+  createBulkPantryUndoRecord,
   createCardCompleteUndoRecord,
   createCardEditUndoRecord,
   createCardSnoozeUndoRecord,
@@ -19,12 +21,14 @@ import {
   createRepeatUndoRecord,
   createRestockUndoRecord,
   createReviewBulkMoveUndoRecord,
+  createShoppingExtraUndoRecord,
   createShoppingRowUndoRecord,
   deletedItemUndoStore,
   pantryAddUndoStore,
   repeatUndoStore,
   restockUndoStore,
   reviewBulkMoveUndoStore,
+  shoppingExtraUndoStore,
   shoppingRowUndoStore,
   type ShoppingRowUndoKind,
 } from "../lib/kept-action-undo";
@@ -119,7 +123,7 @@ const SECTIONS: LocalBackupState = {
   itemHistory: [],
   reminderHistory: [],
   restockState: emptyRestockState(),
-  shoppingState: emptyShoppingState(),
+  shoppingState: emptyShoppingState(), shoppingExtras: { extras: [] },
   reviewMoveLog: [],
   focusGoalMinutes: 30,
   heatmapRange: 30,
@@ -139,7 +143,7 @@ function makeTripSummary(): ShoppingTripSummaryRecord {
     items: [item()],
     restockState: emptyRestockState(),
     itemHistory: [],
-    shoppingState: emptyShoppingState(),
+    shoppingState: emptyShoppingState(), shoppingExtras: { extras: [] },
   };
   let next = 0;
   const outcome = completeShoppingTrip(
@@ -382,6 +386,40 @@ function seedAll(storage: ReturnType<typeof fakeStorage>) {
       NOW,
     ),
   );
+  shoppingExtraUndoStore.persist(
+    storage,
+    createShoppingExtraUndoRecord(
+      {
+        kind: "remove",
+        extra: {
+          id: "extra-1",
+          title: "Dish soap",
+          quantity: 1,
+          unit: null,
+          createdAt: NOW.toISOString(),
+        },
+        index: 0,
+      },
+      "Dish soap",
+      NOW,
+    ),
+  );
+  bulkPantryUndoStore.persist(
+    storage,
+    createBulkPantryUndoRecord(
+      {
+        entries: [
+          {
+            id: "milk",
+            title: "Milk",
+            before: { quantity: 1, expiresAt: MILK_EXPIRY },
+            after: { quantity: 2, expiresAt: MILK_EXPIRY },
+          },
+        ],
+      },
+      NOW,
+    ),
+  );
   persistStoredRestoreUndo(
     storage,
     createRestoreUndoRecord({ items: [], reset: emptyReset(NOW) }, SECTIONS, NOW),
@@ -413,6 +451,8 @@ describe("kept Undo recovery catalog", () => {
         "pantryAdd",
         "bulkCards",
         "reviewBulkMove",
+        "shoppingExtra",
+        "bulkPantry",
         "shoppingTrip",
       ].sort(),
     );
@@ -437,6 +477,11 @@ describe("kept Undo recovery catalog", () => {
     expect(byId.get("bulkCards")?.restores).toBe("2 closed cards and their repeat copies");
     expect(byId.get("reviewBulkMove")?.label).toBe("Bulk move (2 cards)");
     expect(byId.get("reviewBulkMove")?.restores).toBe("2 cards back on their old days");
+    expect(byId.get("shoppingExtra")?.restores).toBe(
+      "Shopping extra “Dish soap” back on the shopping list",
+    );
+    expect(byId.get("bulkPantry")?.label).toBe("Bulk Pantry edit (1 item)");
+    expect(byId.get("bulkPantry")?.restores).toBe("1 Pantry item stock and expiry");
     expect(byId.get("restore")?.restores).toContain("before the last restore");
     expect(byId.get("shoppingTrip")?.restores).toBe(
       "Rows and stock from the last completed shopping trip",
@@ -558,6 +603,8 @@ describe("kept Undo recovery catalog", () => {
         KEPT_UNDO_KEYS.pantryAdd,
         KEPT_UNDO_KEYS.bulkCards,
         KEPT_UNDO_KEYS.reviewBulkMove,
+        KEPT_UNDO_KEYS.shoppingExtra,
+        KEPT_UNDO_KEYS.bulkPantry,
         KEPT_UNDO_KEYS.shoppingTrip,
       ].sort(),
     );

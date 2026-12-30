@@ -286,6 +286,7 @@ describe("backup history and saved searches", () => {
       "restockState",
       "reviewMoveLog",
       "savedSearches",
+      "shoppingExtras",
       "shoppingState",
       "version",
     ]);
@@ -353,6 +354,7 @@ describe("backup history and saved searches", () => {
       reminderHistory: REMINDER_ENTRIES,
       restockState: RESTOCK_STATE,
       shoppingState: SHOPPING_STATE,
+      shoppingExtras: { extras: [] },
     };
     const resolved = resolveImportedPantryState(parsed!, local);
     expect(resolved.itemHistory).toEqual(normalizeItemHistory(HISTORY_ENTRIES));
@@ -367,6 +369,7 @@ describe("backup history and saved searches", () => {
         reminderHistory: REMINDER_ENTRIES,
         restockState: RESTOCK_STATE,
         shoppingState: SHOPPING_STATE,
+        shoppingExtras: { extras: [] },
       }),
       NOW,
     );
@@ -380,7 +383,7 @@ describe("backup history and saved searches", () => {
       serializeBackup(
         { items, reset: emptyReset(NOW) },
         NOW,
-        { reminderHistory: [], restockState: { hiddenUntil: {}, purchases: [] }, shoppingState: { rows: {} } },
+        { reminderHistory: [], restockState: { hiddenUntil: {}, purchases: [] }, shoppingState: { rows: {} }, shoppingExtras: { extras: [] } },
       ),
       NOW,
     );
@@ -552,6 +555,7 @@ describe("backup history and saved searches", () => {
         reminderHistory: REMINDER_ENTRIES,
         restockState: RESTOCK_STATE,
         shoppingState: SHOPPING_STATE,
+        shoppingExtras: { extras: [] },
       }),
     ) as Record<string, unknown>;
     expect(parseBackup(JSON.stringify(base), NOW)).not.toBeNull();

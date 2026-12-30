@@ -50,7 +50,7 @@ function setup(items: Item[]) {
   let sections: PantryStoredSections = {
     restockState: emptyRestockState(),
     itemHistory: [],
-    shoppingState: emptyShoppingState(),
+    shoppingState: emptyShoppingState(), shoppingExtras: { extras: [] },
   };
   const options = {
     stateRef,

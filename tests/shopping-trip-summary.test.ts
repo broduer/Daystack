@@ -64,7 +64,7 @@ function makeData(): PantryDataState {
     items: [makeItem()],
     restockState: emptyRestockState(),
     itemHistory: [],
-    shoppingState: emptyShoppingState(),
+    shoppingState: emptyShoppingState(), shoppingExtras: { extras: [] },
   };
 }
 

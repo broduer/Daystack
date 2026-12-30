@@ -45,7 +45,7 @@ const LOCAL_SECTIONS: LocalBackupState = {
   itemHistory: [],
   reminderHistory: [],
   restockState: { hiddenUntil: {}, purchases: [] },
-  shoppingState: { rows: {} },
+  shoppingState: { rows: {} }, shoppingExtras: { extras: [] },
   reviewMoveLog: [],
   focusGoalMinutes: 25,
   heatmapRange: 30,

@@ -114,6 +114,7 @@ function makeData(overrides: Partial<PantryDataState> = {}): PantryDataState {
     restockState: emptyRestockState(),
     itemHistory: [],
     shoppingState: emptyShoppingState(),
+    shoppingExtras: { extras: [] },
     ...overrides,
   };
 }
