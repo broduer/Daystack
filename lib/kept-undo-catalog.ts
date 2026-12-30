@@ -168,6 +168,8 @@ export function emptyKeptUndos(): RestoreUndoKeptUndos {
     pantryMerge: null,
     cardMerge: null,
     pantryWeekPlan: null,
+    shoppingOrder: null,
+    itemHistoryRestore: null,
     shoppingTrip: null,
   };
 }

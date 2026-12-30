@@ -19,6 +19,8 @@ export const KEPT_UNDO_KEYS = {
   pantryMerge: "daystack:pantry-merge-undo:v1",
   cardMerge: "daystack:card-merge-undo:v1",
   pantryWeekPlan: "daystack:pantry-week-plan-undo:v1",
+  shoppingOrder: "daystack:shopping-order-undo:v1",
+  itemHistoryRestore: "daystack:item-history-restore-undo:v1",
   restore: "daystack:restore-undo:v1",
   safety: "daystack:safety-undo:v1",
   shoppingTrip: "daystack:shopping-trip-summary:v1",

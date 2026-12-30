@@ -71,6 +71,7 @@ import {
   type PantryMergePreviewOk,
 } from "./pantry-merge";
 import type { PantryWeekPlan } from "./pantry-week-plan";
+import type { ShoppingOrderState } from "./shopping-order";
 import { isItemActive } from "./stack";
 import type { Item, RepeatCycle } from "./types";
 import { uid } from "./utils";
@@ -84,6 +85,8 @@ export interface PantryDataState {
   shoppingExtras: ShoppingExtrasState;
   /** Offline use-it-up week plan; optional for older callers and fixtures. */
   weekPlan?: PantryWeekPlan;
+  /** Local shopping list shop order and sections; optional for older callers. */
+  shoppingOrder?: ShoppingOrderState;
 }
 
 export interface CompleteResult {
@@ -243,7 +246,7 @@ export function adjustPantryQuantity(
     restockState: pruneRestockState(data.restockState, items, now),
     itemHistory,
     shoppingState: data.shoppingState,
-    shoppingExtras: data.shoppingExtras,
+    shoppingExtras: data.shoppingExtras, shoppingOrder: data.shoppingOrder,
   };
 }
 
@@ -294,7 +297,7 @@ export function completePantryItem(
       restockState: pruneRestockState(data.restockState, items, now),
       itemHistory,
       shoppingState: data.shoppingState,
-      shoppingExtras: data.shoppingExtras,
+      shoppingExtras: data.shoppingExtras, shoppingOrder: data.shoppingOrder,
     },
     result: {
       title: target.title,
@@ -429,7 +432,7 @@ export function updatePantryItem(
       itemHistory:
         historyEntries.length > 0 ? recordItemHistory(data.itemHistory, historyEntries) : data.itemHistory,
       shoppingState: data.shoppingState,
-      shoppingExtras: data.shoppingExtras,
+      shoppingExtras: data.shoppingExtras, shoppingOrder: data.shoppingOrder,
     },
     outcome: { ...outcome, historyEntryIds: historyEntries.map((entry) => entry.id) },
   };
@@ -551,7 +554,7 @@ export function completePantryRestock(
       restockState: pruneRestockState(outcome.state, items, now),
       itemHistory: recordItemHistory(data.itemHistory, entry),
       shoppingState: data.shoppingState,
-      shoppingExtras: data.shoppingExtras,
+      shoppingExtras: data.shoppingExtras, shoppingOrder: data.shoppingOrder,
     },
     completed: {
       purchase,
@@ -597,7 +600,7 @@ export function undoPantryRestock(
       ),
       itemHistory: removeItemHistoryEntry(data.itemHistory, completed.historyEntryId),
       shoppingState: data.shoppingState,
-      shoppingExtras: data.shoppingExtras,
+      shoppingExtras: data.shoppingExtras, shoppingOrder: data.shoppingOrder,
     },
     restored: true,
   };
@@ -828,7 +831,7 @@ export function addPantryShoppingItem(
     restockState,
     itemHistory: recordItemHistory(data.itemHistory, historyEntry),
     shoppingState: keepShoppingGotAfterPantryAdd(data.shoppingState, target, after, now),
-    shoppingExtras: data.shoppingExtras,
+    shoppingExtras: data.shoppingExtras, shoppingOrder: data.shoppingOrder,
   };
   const rowBefore = data.shoppingState.rows[target.id] ?? null;
   const rowAfter = nextData.shoppingState.rows[target.id] ?? null;
@@ -897,7 +900,7 @@ export function undoPantryShoppingAdd(
       restockState: pruneRestockState(restockState, items, now),
       itemHistory: removeItemHistoryEntry(data.itemHistory, token.historyEntryId),
       shoppingState: normalizeShoppingState({ rows }),
-      shoppingExtras: data.shoppingExtras,
+      shoppingExtras: data.shoppingExtras, shoppingOrder: data.shoppingOrder,
     },
     restored: true,
   };
@@ -1182,6 +1185,7 @@ export function completeShoppingTrip(
       itemHistory,
       shoppingState,
       shoppingExtras,
+      shoppingOrder: data.shoppingOrder,
     },
     result: {
       count: added.length + extrasRemoved.length,
@@ -1260,6 +1264,7 @@ export function undoShoppingTrip(
       itemHistory,
       shoppingState: normalizeShoppingState({ rows }),
       shoppingExtras,
+      shoppingOrder: data.shoppingOrder,
     },
     restored: true,
   };

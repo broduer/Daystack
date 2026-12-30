@@ -18,7 +18,7 @@ import type { Item } from "./types";
 import { SUNDAY_RESET_STEPS } from "./week";
 
 export type BackupChangeKind = "added" | "removed" | "changed";
-export type BackupPreviewSectionId = "cards" | "reset" | BackupSectionId;
+export type BackupPreviewSectionId = "cards" | "reset" | "shoppingOrder" | BackupSectionId;
 export type BackupPreviewSectionStatus = "changed" | "same" | "kept" | "absent";
 
 export interface BackupPreviewItem {

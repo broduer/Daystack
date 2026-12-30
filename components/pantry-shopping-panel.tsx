@@ -9,6 +9,11 @@ import type { ShoppingItem } from "@/lib/pantry";
 import { quantityLabel } from "@/lib/pantry";
 import type { PantryShoppingState } from "@/components/use-pantry-shopping";
 import { ShoppingShareDialog } from "@/components/shopping-share-dialog";
+import { ShoppingOrderDialog } from "@/components/shopping-order-dialog";
+import {
+  buildShoppingSectionGroups,
+  type ShoppingOrderState,
+} from "@/lib/shopping-order";
 import {
   formatTripQuantity,
   parseTripBoughtQuantity,
@@ -47,6 +52,11 @@ export function PantryShoppingPanel({
   shareOpen,
   openShare,
   closeShare,
+  shoppingOrder,
+  orderOpen,
+  openOrder,
+  closeOrder,
+  handleSaveOrder,
   shareText,
   shareDateLabel,
   handleShareCopy,
@@ -85,23 +95,41 @@ export function PantryShoppingPanel({
               {shopping.length === 0 ? "Nothing to buy." : `${shopping.length} ${shopping.length === 1 ? "thing" : "things"} to pick up.`}
             </h2>
           </div>
-          {!tripMode && hasNormalRows ? (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={startTrip}
-              className="h-11 shrink-0 px-3 text-xs"
-              aria-label="Start shopping trip"
-            >
-              Start trip
-            </Button>
-          ) : null}
         </div>
         <p className="mt-2 text-sm leading-relaxed text-muted">
           Built from bought restock cards, low stock, and food expiring within two days. Add your own one-off
           extras below.
         </p>
+        {!tripMode ? (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={openOrder}
+              className="h-11 shrink-0 px-3 text-xs"
+            >
+              Shop order
+            </Button>
+            {hasNormalRows ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={startTrip}
+                className="h-11 shrink-0 px-3 text-xs"
+                aria-label="Start shopping trip"
+              >
+                Start trip
+              </Button>
+            ) : null}
+            {shoppingOrder.enabled ? (
+              <span className="text-[11px] font-semibold text-faint">
+                Sections on · {shoppingOrder.sections.length} sections
+              </span>
+            ) : null}
+          </div>
+        ) : null}
 
         <form
           aria-label="Add a shopping extra"
@@ -309,6 +337,7 @@ export function PantryShoppingPanel({
         ) : (
           <ShoppingGroups
             shopping={shopping}
+            shoppingOrder={shoppingOrder}
             onCompleteRestock={onCompleteRestock}
             onEditRestock={onEditRestock}
             onRemoveExtra={handleRemoveExtra}
@@ -360,11 +389,20 @@ export function PantryShoppingPanel({
         </p>
       </section>
 
+      <ShoppingOrderDialog
+        open={orderOpen}
+        order={shoppingOrder}
+        shopping={shopping}
+        onClose={closeOrder}
+        onSave={handleSaveOrder}
+      />
+
       <ShoppingShareDialog
         open={shareOpen}
         dateLabel={shareDateLabel}
         shareText={shareText}
         shopping={shopping}
+        shoppingOrder={shoppingOrder}
         onClose={closeShare}
         onCopy={handleShareCopy}
       />
@@ -382,6 +420,7 @@ export function PantryShoppingPanel({
 
 function ShoppingGroups({
   shopping,
+  shoppingOrder,
   onCompleteRestock,
   onEditRestock,
   onRemoveExtra,
@@ -396,6 +435,7 @@ function ShoppingGroups({
   onChangeTripAmount,
 }: {
   shopping: ShoppingItem[];
+  shoppingOrder?: ShoppingOrderState;
   onCompleteRestock?: (entry: ShoppingItem) => void;
   onEditRestock?: (entry: ShoppingItem) => void;
   onRemoveExtra?: (entry: ShoppingItem) => void;
@@ -409,10 +449,23 @@ function ShoppingGroups({
   onChangeTripExpiry: (key: string, value: string) => void;
   onChangeTripAmount: (key: string, value: string) => void;
 }) {
-  const restock = shopping.filter((entry) => entry.group === "restock");
-  const low = shopping.filter((entry) => entry.group === "low");
-  const useFirst = shopping.filter((entry) => entry.group === "use-first");
-  const manual = shopping.filter((entry) => entry.group === "manual");
+  const groups =
+    shoppingOrder?.enabled
+      ? buildShoppingSectionGroups(shopping, shoppingOrder).map((section) => ({
+          key: `section-${section.id}`,
+          title: section.title,
+          items: section.items,
+        }))
+      : [
+          { key: "group-restock", title: "Restock", items: shopping.filter((entry) => entry.group === "restock") },
+          { key: "group-low", title: "Running low", items: shopping.filter((entry) => entry.group === "low") },
+          {
+            key: "group-use-first",
+            title: "Use first, or replace",
+            items: shopping.filter((entry) => entry.group === "use-first"),
+          },
+          { key: "group-manual", title: "Added by you", items: shopping.filter((entry) => entry.group === "manual") },
+        ].filter((group) => group.items.length > 0);
   const normalRowProps = {
     onRemoveExtra,
     onGotShopping,
@@ -427,51 +480,29 @@ function ShoppingGroups({
   };
   return (
     <div className="mt-4 space-y-3">
-      {restock.length > 0 ? (
-        <div className="overflow-hidden rounded-2xl border border-line bg-canvas/45">
+      {groups.map((group) => (
+        <div
+          key={group.key}
+          data-shopping-section={group.key}
+          className="overflow-hidden rounded-2xl border border-line bg-canvas/45"
+        >
           <p className="border-b border-line/70 px-3.5 py-2 text-[10.5px] font-bold uppercase tracking-[0.16em] text-faint">
-            Restock
+            {group.title}
           </p>
-          {restock.map((entry) => (
-            <ShoppingRow
-              key={entry.key}
-              entry={entry}
-              onCompleteRestock={onCompleteRestock}
-              onEditRestock={onEditRestock}
-            />
-          ))}
+          {group.items.map((entry) =>
+            entry.group === "restock" ? (
+              <ShoppingRow
+                key={entry.key}
+                entry={entry}
+                onCompleteRestock={onCompleteRestock}
+                onEditRestock={onEditRestock}
+              />
+            ) : (
+              <ShoppingRow key={entry.key} entry={entry} {...normalRowProps} />
+            ),
+          )}
         </div>
-      ) : null}
-      {low.length > 0 ? (
-        <div className="overflow-hidden rounded-2xl border border-line bg-canvas/45">
-          <p className="border-b border-line/70 px-3.5 py-2 text-[10.5px] font-bold uppercase tracking-[0.16em] text-faint">
-            Running low
-          </p>
-          {low.map((entry) => (
-            <ShoppingRow key={entry.key} entry={entry} {...normalRowProps} />
-          ))}
-        </div>
-      ) : null}
-      {useFirst.length > 0 ? (
-        <div className="overflow-hidden rounded-2xl border border-line bg-canvas/45">
-          <p className="border-b border-line/70 px-3.5 py-2 text-[10.5px] font-bold uppercase tracking-[0.16em] text-faint">
-            Use first, or replace
-          </p>
-          {useFirst.map((entry) => (
-            <ShoppingRow key={entry.key} entry={entry} {...normalRowProps} />
-          ))}
-        </div>
-      ) : null}
-      {manual.length > 0 ? (
-        <div className="overflow-hidden rounded-2xl border border-line bg-canvas/45">
-          <p className="border-b border-line/70 px-3.5 py-2 text-[10.5px] font-bold uppercase tracking-[0.16em] text-faint">
-            Added by you
-          </p>
-          {manual.map((entry) => (
-            <ShoppingRow key={entry.key} entry={entry} {...normalRowProps} />
-          ))}
-        </div>
-      ) : null}
+      ))}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import {
   buildLocalStatePreview,
   type BackupPreviewLocal,
+  type BackupPreviewSection,
   type BackupRestorePreview,
 } from "./backup-preview";
 import { readLocalBackupState, type LocalBackupState } from "./backup-restore";
@@ -20,6 +21,13 @@ import {
   emptyPantryWeekPlan,
   parsePantryWeekPlan,
 } from "./pantry-week-plan";
+import {
+  SHOPPING_ORDER_STORAGE_KEY,
+  emptyShoppingOrder,
+  parseShoppingOrder,
+  shoppingSectionTitle,
+  type ShoppingOrderState,
+} from "./shopping-order";
 import { parseRestoreUndo, RESTORE_UNDO_STORAGE_KEY } from "./restore-undo";
 import { parseSafetyUndo, SAFETY_UNDO_STORAGE_KEY } from "./safety-undo";
 import {
@@ -123,14 +131,18 @@ export interface KeptUndoPreviewAppData {
 }
 
 type KeptUndoApplyResult =
-  | { ok: true; next: BackupPreviewLocal }
+  | { ok: true; next: BackupPreviewLocal; shoppingOrder?: ShoppingOrderState }
   | { ok: false; reason: KeptUndoFailureReason };
 
 function cloneValue<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function toPantryData(local: BackupPreviewLocal, weekPlan = emptyPantryWeekPlan()): PantryDataState {
+function toPantryData(
+  local: BackupPreviewLocal,
+  weekPlan = emptyPantryWeekPlan(),
+  shoppingOrder: ShoppingOrderState = emptyShoppingOrder(),
+): PantryDataState {
   return {
     items: cloneValue(local.items),
     restockState: cloneValue(local.sections.restockState),
@@ -138,6 +150,7 @@ function toPantryData(local: BackupPreviewLocal, weekPlan = emptyPantryWeekPlan(
     shoppingState: cloneValue(local.sections.shoppingState),
     shoppingExtras: cloneValue(local.sections.shoppingExtras),
     weekPlan,
+    shoppingOrder,
   };
 }
 
@@ -168,6 +181,91 @@ function readRawValue(
 
 function failure(reason: KeptUndoFailureReason): KeptUndoApplyResult {
   return { ok: false, reason };
+}
+
+function readShoppingOrderState(
+  readRaw: (key: string) => string | null,
+): ShoppingOrderState | null {
+  const read = readRawValue(readRaw, SHOPPING_ORDER_STORAGE_KEY);
+  if (!read.ok) return null;
+  return read.raw === null ? emptyShoppingOrder() : parseShoppingOrder(read.raw);
+}
+
+function orderSummary(order: ShoppingOrderState): string {
+  const names = order.sections.slice(0, 4).map(shoppingSectionTitle).join(" · ");
+  return `${order.enabled ? "Sections on" : "Sections off"}: ${names}${order.sections.length > 4 ? " …" : ""}`;
+}
+
+function buildShoppingOrderPreviewSection(
+  before: ShoppingOrderState,
+  after: ShoppingOrderState,
+  items: BackupPreviewLocal["items"],
+): BackupPreviewSection {
+  const orderChanged =
+    before.enabled !== after.enabled ||
+    JSON.stringify(before.sections) !== JSON.stringify(after.sections);
+  const added: Array<{ id: string; label: string; detail?: string; value: unknown }> = [];
+  const removed: Array<{ id: string; label: string; detail?: string; value: unknown }> = [];
+  const changed: Array<{ id: string; label: string; detail?: string; value: unknown }> = [];
+  if (orderChanged) {
+    changed.push({
+      id: "order",
+      label: "Section order",
+      detail: `${orderSummary(before)} → ${orderSummary(after)}`,
+      value: { enabled: after.enabled, sections: after.sections },
+    });
+  }
+  const keys = new Set([...Object.keys(before.assignments), ...Object.keys(after.assignments)]);
+  for (const key of [...keys].sort()) {
+    const left = before.assignments[key];
+    const right = after.assignments[key];
+    if (left === right) continue;
+    const title = items.find((item) => item.id === key)?.title ?? key;
+    const entity = {
+      id: `section:${key}`,
+      label: title,
+      detail: `${left ? shoppingSectionTitle(left) : "Automatic"} → ${
+        right ? shoppingSectionTitle(right) : "Automatic"
+      }`,
+      value: { section: right ?? null },
+    };
+    if (!left) added.push(entity);
+    else if (!right) removed.push(entity);
+    else changed.push(entity);
+  }
+  const groups = [
+    { kind: "added" as const, count: added.length, items: added },
+    { kind: "removed" as const, count: removed.length, items: removed },
+    { kind: "changed" as const, count: changed.length, items: changed },
+  ];
+  const total = groups.reduce((sum, group) => sum + group.count, 0);
+  return {
+    id: "shoppingOrder",
+    label: "Shop order",
+    status: total > 0 ? "changed" : "same",
+    groups,
+    total,
+  };
+}
+
+function withShoppingOrderPreview(
+  preview: BackupRestorePreview,
+  before: ShoppingOrderState | null,
+  after: ShoppingOrderState | undefined,
+  items: BackupPreviewLocal["items"],
+): BackupRestorePreview {
+  if (!before || !after) return preview;
+  const section = buildShoppingOrderPreviewSection(before, after, items);
+  if (section.total === 0) return preview;
+  const sections = [...preview.sections.filter((entry) => entry.id !== "shoppingOrder"), section];
+  const totals = { ...preview.totals };
+  for (const group of section.groups) totals[group.kind] += group.count;
+  totals.total += section.total;
+  return {
+    sections,
+    totals,
+    changedSections: sections.filter((entry) => entry.total > 0).length,
+  };
 }
 
 /**
@@ -262,6 +360,7 @@ function applyKeptUndoCopy(input: KeptUndoPreviewInput): KeptUndoApplyResult {
         reset: cloneValue(record.snapshot.reset),
         sections: cloneValue(record.snapshot.sections),
       },
+      shoppingOrder: cloneValue(record.snapshot.shoppingOrder),
     };
   }
 
@@ -303,9 +402,19 @@ function applyKeptUndoCopy(input: KeptUndoPreviewInput): KeptUndoApplyResult {
     const weekPlan = weekPlanRead.ok
       ? parsePantryWeekPlan(weekPlanRead.raw)
       : emptyPantryWeekPlan();
-    const nextData = slot.apply(toPantryData(local, weekPlan), payload, now);
+    const orderRead = readRawValue(input.readRaw, SHOPPING_ORDER_STORAGE_KEY);
+    const shoppingOrder = orderRead.ok
+      ? parseShoppingOrder(orderRead.raw)
+      : emptyShoppingOrder();
+    const nextData = slot.apply(toPantryData(local, weekPlan, shoppingOrder), payload, now);
     if (!nextData) return failure("changed");
-    return { ok: true, next: fromPantryData(local, nextData) };
+    return {
+      ok: true,
+      next: fromPantryData(local, nextData),
+      ...(id === "shoppingOrder"
+        ? { shoppingOrder: nextData.shoppingOrder ?? emptyShoppingOrder() }
+        : {}),
+    };
   }
 
   let reviewMoveLog = cloneValue(local.sections.reviewMoveLog);
@@ -354,7 +463,16 @@ function applyKeptUndoCopy(input: KeptUndoPreviewInput): KeptUndoApplyResult {
 export function buildKeptUndoPreview(input: KeptUndoPreviewInput): KeptUndoPreviewResult {
   const result = applyKeptUndoCopy(input);
   if (!result.ok) return result;
-  return { ok: true, preview: buildLocalStatePreview(input.local, result.next) };
+  let preview = buildLocalStatePreview(input.local, result.next);
+  if (result.shoppingOrder) {
+    preview = withShoppingOrderPreview(
+      preview,
+      readShoppingOrderState(input.readRaw),
+      result.shoppingOrder,
+      input.local.items,
+    );
+  }
+  return { ok: true, preview };
 }
 
 export interface KeptUndoBatchPreflightEntry extends KeptUndoBatchPreviewEntry {
@@ -400,6 +518,8 @@ export function preflightKeptUndoBatch(
 ): KeptUndoBatchPreflightResult {
   const now = input.now ?? new Date();
   let current = input.local;
+  const orderBefore = readShoppingOrderState(input.readRaw);
+  let orderAfter: ShoppingOrderState | undefined;
   const ready: KeptUndoBatchPreflightEntry[] = [];
   const dropped: KeptUndoBatchPreflightDropped[] = [];
 
@@ -426,13 +546,19 @@ export function preflightKeptUndoBatch(
       continue;
     }
     current = result.next;
+    if (result.shoppingOrder) orderAfter = result.shoppingOrder;
     ready.push(entry);
   }
 
   return {
     ready,
     dropped,
-    preview: buildLocalStatePreview(input.local, current),
+    preview: withShoppingOrderPreview(
+      buildLocalStatePreview(input.local, current),
+      orderBefore,
+      orderAfter,
+      input.local.items,
+    ),
     restoredCount: ready.length,
   };
 }
@@ -448,6 +574,8 @@ export function buildKeptUndoBatchPreview(
 ): KeptUndoBatchPreviewResult {
   const now = input.now ?? new Date();
   let current = input.local;
+  const orderBefore = readShoppingOrderState(input.readRaw);
+  let orderAfter: ShoppingOrderState | undefined;
   let restoredCount = 0;
   let stopped: KeptUndoBatchPreviewStopped | undefined;
 
@@ -469,6 +597,7 @@ export function buildKeptUndoBatchPreview(
       break;
     }
     current = result.next;
+    if (result.shoppingOrder) orderAfter = result.shoppingOrder;
     restoredCount += 1;
   }
 
@@ -477,7 +606,12 @@ export function buildKeptUndoBatchPreview(
   );
 
   return {
-    preview: buildLocalStatePreview(input.local, current),
+    preview: withShoppingOrderPreview(
+      buildLocalStatePreview(input.local, current),
+      orderBefore,
+      orderAfter,
+      input.local.items,
+    ),
     restoredCount,
     skipped,
     ...(stopped ? { stopped } : {}),

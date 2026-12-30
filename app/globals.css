@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
-.shopping-print-sheet {
+.shopping-print-sheet,
+.week-print-sheet {
   display: none;
 }
 
@@ -16,16 +17,16 @@
     visibility: hidden !important;
   }
 
-  /* Hide every branch that does not hold the print sheet so pages flow from the checklist only. */
+  /* Hide every branch that does not hold the print sheet so pages flow from the sheet only. */
   body
-    *:not(:has([data-print-shopping-list])):not([data-print-shopping-list]):not(
-      [data-print-shopping-list] *
+    *:not(:has([data-print-sheet])):not([data-print-sheet]):not(
+      [data-print-sheet] *
     ) {
     display: none !important;
   }
 
-  [data-print-shopping-list],
-  [data-print-shopping-list] * {
+  [data-print-sheet],
+  [data-print-sheet] * {
     visibility: visible !important;
   }
 
@@ -52,7 +53,7 @@
     padding: 0 !important;
   }
 
-  [data-print-shopping-list] {
+  [data-print-sheet] {
     display: block !important;
     position: static !important;
     inset: auto !important;
@@ -64,28 +65,28 @@
     font-family: ui-sans-serif, system-ui, sans-serif;
   }
 
-  [data-print-shopping-list] h1,
-  [data-print-shopping-list] h2 {
+  [data-print-sheet] h1,
+  [data-print-sheet] h2 {
     break-after: avoid;
   }
 
-  [data-print-shopping-list] li {
+  [data-print-sheet] li {
     break-inside: avoid;
   }
 
-  [data-print-shopping-list] * {
+  [data-print-sheet] * {
     color: #111 !important;
     background: transparent !important;
     border-color: #555 !important;
   }
 
-  [data-print-shopping-list] h1 {
+  [data-print-sheet] h1 {
     margin: 0 0 4px;
     font-size: 22px;
     font-weight: 700;
   }
 
-  [data-print-shopping-list] h2 {
+  [data-print-sheet] h2 {
     margin: 18px 0 6px;
     font-size: 14px;
     font-weight: 700;
@@ -93,15 +94,21 @@
     text-transform: uppercase;
   }
 
-  [data-print-shopping-list] ul {
+  [data-print-sheet] p {
+    margin: 4px 0 10px;
+    font-size: 13px;
+  }
+
+  [data-print-sheet] ul {
     margin: 0;
     padding: 0;
     list-style: none;
   }
 
-  [data-print-shopping-list] li {
+  [data-print-sheet] li {
     display: flex;
     align-items: baseline;
+    justify-content: space-between;
     gap: 8px;
     padding: 5px 0;
     border-bottom: 1px solid #bbb;

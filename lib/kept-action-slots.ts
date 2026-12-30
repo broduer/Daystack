@@ -24,6 +24,10 @@ import {
   createPantryWeekPlanUndoRecord,
   pantryWeekPlanUndoStore,
   pantryWeekPlanUndoTitle,
+  createShoppingOrderUndoRecord,
+  shoppingOrderUndoStore,
+  createItemHistoryRestoreUndoRecord,
+  itemHistoryRestoreUndoStore,
   createRepeatUndoRecord,
   createRestockUndoRecord,
   createReviewBulkMoveUndoRecord,
@@ -53,6 +57,8 @@ import {
   type PantryMergeUndoPayload,
   type CardMergeUndoPayload,
   type PantryWeekPlanUndoPayload,
+  type ShoppingOrderUndoPayload,
+  type ItemHistoryRestoreUndoPayload,
   type PantryKeptActionId,
   type PantryKeptActionPayloadMap,
   type RepeatUndoPayload,
@@ -78,6 +84,8 @@ import {
 } from "./focus-clear-undo";
 import { undoCardMerge } from "./card-merge";
 import { undoPantryWeekPlanChange } from "./pantry-week-plan";
+import { undoShoppingOrderChange } from "./shopping-order";
+import { undoItemHistoryRestoreChange } from "./item-history-restore";
 import { restoreFocusHistory, type FocusLogEntry } from "./focus-log";
 import { removeRestockPurchase } from "./pantry";
 import {
@@ -1178,6 +1186,60 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
         failureChanged: "The week plan or shopping list changed after the copy was made.",
       };
     },
+  }),
+  defineActionSlot<ShoppingOrderUndoPayload>({
+    id: "shoppingOrder",
+    store: shoppingOrderUndoStore,
+    buildRecord: (payload, _title, now) => createShoppingOrderUndoRecord(payload, now),
+    apply: (data, payload, now) => {
+      if (!isKeptActionPayloadUsable("shoppingOrder", payload, data, now)) return null;
+      return undoShoppingOrderChange(data, payload.change);
+    },
+    recovery: () => ({
+      label: "Shop order",
+      restores: "Shopping list section order and item sections",
+    }),
+    copy: () => ({
+      command: "Shop order",
+      notice: {
+        message: "Shop order is kept for Undo for 24 hours.",
+        actionLabel: "Undo shop order",
+      },
+      success: {
+        title: "Shop order undone",
+        description: "The shopping list order and sections are back as they were.",
+        tone: "success",
+      },
+      failureTitle: "Could not undo shop order",
+      failureChanged: "The shop order changed after the copy was made.",
+    }),
+  }),
+  defineActionSlot<ItemHistoryRestoreUndoPayload>({
+    id: "itemHistoryRestore",
+    store: itemHistoryRestoreUndoStore,
+    buildRecord: (payload, _title, now) => createItemHistoryRestoreUndoRecord(payload, now),
+    apply: (data, payload, now) => {
+      if (!isKeptActionPayloadUsable("itemHistoryRestore", payload, data, now)) return null;
+      return undoItemHistoryRestoreChange(data, payload.change, now);
+    },
+    recovery: (record) => ({
+      label: "Restored Pantry item",
+      restores: `Pantry item “${record.title}” with its old stock and expiry`,
+    }),
+    copy: (record) => ({
+      command: `Restore “${record.title}” from item history`,
+      notice: {
+        message: `Restore “${record.title}” from item history is kept for Undo for 24 hours.`,
+        actionLabel: "Undo restore",
+      },
+      success: {
+        title: "Item restore undone",
+        description: `“${record.title}” is back as it was before the restore.`,
+        tone: "success",
+      },
+      failureTitle: "Could not undo item restore",
+      failureChanged: "The restored Pantry item changed after it was restored.",
+    }),
   }),
 ];
 

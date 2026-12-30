@@ -40,6 +40,10 @@ import type {
 } from "@/lib/repeat-actions";
 import type { Item, ItemDraft, ItemSource, RepeatCycle } from "@/lib/types";
 import { uid } from "@/lib/utils";
+import {
+  restorePantryItemFromHistory,
+  type ItemHistoryRestoreOutcome,
+} from "@/lib/item-history-restore";
 import type { PantryActionDeps } from "@/components/pantry-action-types";
 
 function buildItemFromDraft(draft: ItemDraft, source: ItemSource, createdAt: string): Item {
@@ -345,6 +349,17 @@ export function usePantryCoreActions({
     [applyPantryData, readPantryData],
   );
 
+  const restoreItemFromHistory = React.useCallback(
+    (entryId: string): ItemHistoryRestoreOutcome => {
+      const outcome = restorePantryItemFromHistory(readPantryData(), entryId, new Date(), uid);
+      if (!outcome.ok) return outcome;
+      applyPantryData(outcome.data);
+      keptUndo?.record("itemHistoryRestore", { change: outcome.change });
+      return outcome;
+    },
+    [applyPantryData, readPantryData, keptUndo],
+  );
+
   const quickRepeatAction = React.useCallback(
     (id: string, action: QuickRepeatAction): QuickRepeatResult | null => {
       const before = readPantryData();
@@ -438,6 +453,7 @@ export function usePantryCoreActions({
       undoSplit,
       updateItem,
       restoreItem,
+      restoreItemFromHistory,
       quickRepeatAction,
       changeQuickRepeatCycle,
       pauseQuickRepeatUntil,
@@ -457,6 +473,7 @@ export function usePantryCoreActions({
       undoSplit,
       updateItem,
       restoreItem,
+      restoreItemFromHistory,
       quickRepeatAction,
       changeQuickRepeatCycle,
       pauseQuickRepeatUntil,

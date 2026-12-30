@@ -47,6 +47,10 @@ import {
 } from "@/lib/shopping-extras";
 import { shoppingTripKeptUndoCopyMeta } from "@/lib/kept-undo-catalog";
 import { buildShoppingShareText } from "@/lib/shopping-share";
+import {
+  shoppingListTextForOrder,
+  type ShoppingOrderState,
+} from "@/lib/shopping-order";
 
 export interface PantryOfferView {
   entry: ShoppingItem;
@@ -122,6 +126,8 @@ export function usePantryShopping(now: Date) {
     restockState,
     shoppingState,
     shoppingExtras,
+    shoppingOrder,
+    saveShoppingOrder,
     addShoppingExtra,
     removeShoppingExtra,
     gotShoppingItem,
@@ -137,6 +143,7 @@ export function usePantryShopping(now: Date) {
   const { runKeptAction } = useKeptActionToast();
   const [copied, setCopied] = React.useState(false);
   const [shareOpen, setShareOpen] = React.useState(false);
+  const [orderOpen, setOrderOpen] = React.useState(false);
   const [tripDraft, setTripDraft] = React.useState<ShoppingTripDraft>(emptyShoppingTripDraft);
   const [tripDraftLoaded, setTripDraftLoaded] = React.useState(false);
   const [tripSummaryRecord, setTripSummaryRecord] = React.useState<ShoppingTripSummaryRecord | null>(null);
@@ -159,7 +166,10 @@ export function usePantryShopping(now: Date) {
     return list;
   }, [items, now, view.offers]);
   const today = React.useMemo(() => toDateInputValue(now), [now]);
-  const shareText = React.useMemo(() => buildShoppingShareText(shopping, now), [shopping, now]);
+  const shareText = React.useMemo(
+    () => buildShoppingShareText(shopping, now, shoppingOrder),
+    [shopping, now, shoppingOrder],
+  );
   const shareDateLabel = React.useMemo(() => formatShortDate(now), [now]);
 
   const applyTripDraft = React.useCallback((next: ShoppingTripDraft) => {
@@ -260,7 +270,10 @@ export function usePantryShopping(now: Date) {
   const tripReady = evaluation.ready;
 
   const handleCopy = async () => {
-    const ok = await copyToClipboard(shoppingListText(shopping));
+    const text = shoppingOrder.enabled
+      ? shoppingListTextForOrder(shopping, shoppingOrder)
+      : shoppingListText(shopping);
+    const ok = await copyToClipboard(text);
     if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
@@ -419,6 +432,33 @@ export function usePantryShopping(now: Date) {
 
   const closeShare = () => setShareOpen(false);
 
+  const openOrder = () => setOrderOpen(true);
+  const closeOrder = () => setOrderOpen(false);
+
+  const handleSaveOrder = (next: ShoppingOrderState): boolean => {
+    const { result: change, keptActions } = runKeptAction("shoppingOrder", () =>
+      saveShoppingOrder(next),
+    );
+    if (!change) {
+      toast({
+        title: "Shop order not changed",
+        description: "Change a section order or an item section first.",
+        tone: "default",
+      });
+      return false;
+    }
+    setOrderOpen(false);
+    toast({
+      title: next.enabled ? "Shop order saved" : "Shop order off",
+      description: next.enabled
+        ? "The list, shared text, and printed checklist follow this section order."
+        : "The shopping list is back to its usual groups.",
+      tone: "success",
+      ...keptActions,
+    });
+    return true;
+  };
+
   const handleShareCopy = async (): Promise<boolean> => {
     const ok = await copyToClipboard(shareText);
     if (ok) {
@@ -515,6 +555,11 @@ export function usePantryShopping(now: Date) {
     shareOpen,
     openShare,
     closeShare,
+    shoppingOrder,
+    orderOpen,
+    openOrder,
+    closeOrder,
+    handleSaveOrder,
     shareText,
     shareDateLabel,
     handleShareCopy,

@@ -5,7 +5,8 @@ import { Check, Copy, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { quantityLabel, type ShoppingItem } from "@/lib/pantry";
-import { groupShoppingForShare, oneLine } from "@/lib/shopping-share";
+import { oneLine, shoppingShareSections } from "@/lib/shopping-share";
+import { emptyShoppingOrder, type ShoppingOrderState } from "@/lib/shopping-order";
 
 /**
  * On-device plain-text share sheet and print checklist. The text is built
@@ -16,6 +17,7 @@ export function ShoppingShareDialog({
   dateLabel,
   shareText,
   shopping,
+  shoppingOrder = emptyShoppingOrder(),
   onClose,
   onCopy,
 }: {
@@ -23,11 +25,15 @@ export function ShoppingShareDialog({
   dateLabel: string;
   shareText: string;
   shopping: readonly ShoppingItem[];
+  shoppingOrder?: ShoppingOrderState;
   onClose: () => void;
   onCopy: () => Promise<boolean>;
 }) {
   const [copied, setCopied] = React.useState(false);
-  const groups = React.useMemo(() => groupShoppingForShare(shopping), [shopping]);
+  const sections = React.useMemo(
+    () => shoppingShareSections(shopping, shoppingOrder),
+    [shopping, shoppingOrder],
+  );
   const hasItems = shopping.length > 0;
 
   React.useEffect(() => {
@@ -94,6 +100,7 @@ export function ShoppingShareDialog({
       <section
         aria-label="Printable shopping checklist"
         data-print-shopping-list
+        data-print-sheet
         className="shopping-print-sheet"
       >
         <h1>Daystack shopping list</h1>
@@ -103,8 +110,8 @@ export function ShoppingShareDialog({
         {!hasItems ? (
           <p>Nothing to buy right now.</p>
         ) : (
-          groups.map((group) => (
-            <div key={group.group}>
+          sections.map((group) => (
+            <div key={group.id}>
               <h2>{group.title}</h2>
               <ul>
                 {group.items.map((entry) => (

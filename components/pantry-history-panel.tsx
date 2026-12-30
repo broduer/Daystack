@@ -4,7 +4,15 @@ import { ItemHistoryList } from "@/components/item-history-list";
 import type { ItemHistoryEntry } from "@/lib/item-history";
 
 /** All Pantry item history, collapsed under one summary line. */
-export function PantryHistoryPanel({ entries }: { entries: ItemHistoryEntry[] }) {
+export function PantryHistoryPanel({
+  entries,
+  onRestore,
+  canRestore,
+}: {
+  entries: ItemHistoryEntry[];
+  onRestore?: (entry: ItemHistoryEntry) => void;
+  canRestore?: (entry: ItemHistoryEntry) => boolean;
+}) {
   if (entries.length === 0) return null;
   return (
     <section aria-labelledby="pantry-history-title" className="mt-8">
@@ -19,7 +27,13 @@ export function PantryHistoryPanel({ entries }: { entries: ItemHistoryEntry[] })
           Every Pantry stock change, newest first, including items deleted from Pantry.
         </p>
         <div className="mt-3">
-          <ItemHistoryList entries={entries} ariaLabel="Pantry item history" showItemTitle />
+          <ItemHistoryList
+            entries={entries}
+            ariaLabel="Pantry item history"
+            showItemTitle
+            onRestore={onRestore}
+            canRestore={canRestore}
+          />
         </div>
       </details>
     </section>
@@ -30,9 +44,13 @@ export function PantryHistoryPanel({ entries }: { entries: ItemHistoryEntry[] })
 export function PantryRowHistory({
   title,
   entries,
+  onRestore,
+  canRestore,
 }: {
   title: string;
   entries: ItemHistoryEntry[];
+  onRestore?: (entry: ItemHistoryEntry) => void;
+  canRestore?: (entry: ItemHistoryEntry) => boolean;
 }) {
   if (entries.length === 0) return null;
   return (
@@ -41,7 +59,12 @@ export function PantryRowHistory({
         Item history ({entries.length})
       </summary>
       <div className="mt-2.5">
-        <ItemHistoryList entries={entries} ariaLabel={`Item history for ${title}`} />
+        <ItemHistoryList
+          entries={entries}
+          ariaLabel={`Item history for ${title}`}
+          onRestore={onRestore}
+          canRestore={canRestore}
+        />
       </div>
     </details>
   );

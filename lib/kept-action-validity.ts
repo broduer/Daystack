@@ -15,6 +15,8 @@ import type {
   PantryAddUndoPayload,
   PantryMergeUndoPayload,
   PantryWeekPlanUndoPayload,
+  ShoppingOrderUndoPayload,
+  ItemHistoryRestoreUndoPayload,
   RepeatUndoPayload,
   RestockUndoPayload,
   ReviewBulkMoveUndoEntry,
@@ -23,6 +25,8 @@ import type {
 } from "./kept-action-undo";
 import type { PantryDataState } from "./pantry-actions";
 import { isPantryWeekPlanChangeUsable } from "./pantry-week-plan";
+import { isShoppingOrderChangeUsable } from "./shopping-order";
+import { isItemHistoryRestoreChangeUsable } from "./item-history-restore";
 import { shoppingRowsEqual } from "./shopping";
 import { SHOPPING_EXTRA_LIMIT } from "./shopping-extras";
 import { isItemActive } from "./stack";
@@ -44,7 +48,9 @@ export type KeptActionRecoveryId =
   | "bulkPantry"
   | "pantryMerge"
   | "cardMerge"
-  | "pantryWeekPlan";
+  | "pantryWeekPlan"
+  | "shoppingOrder"
+  | "itemHistoryRestore";
 
 /** Compares every saved card field. Used for exact after-change snapshots. */
 export function itemSnapshotsEqual(left: Item, right: Item): boolean {
@@ -374,5 +380,9 @@ export function isKeptActionPayloadUsable(
       return isCardMergeUndoUsable(data, payload as CardMergeUndoPayload);
     case "pantryWeekPlan":
       return isPantryWeekPlanUndoUsable(data, payload as PantryWeekPlanUndoPayload);
+    case "shoppingOrder":
+      return isShoppingOrderChangeUsable(data, (payload as ShoppingOrderUndoPayload).change);
+    case "itemHistoryRestore":
+      return isItemHistoryRestoreChangeUsable(data, (payload as ItemHistoryRestoreUndoPayload).change);
   }
 }

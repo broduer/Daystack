@@ -14,6 +14,11 @@ import {
   type PantryWeekPlan,
 } from "./pantry-week-plan";
 import {
+  emptyShoppingOrder,
+  parseShoppingOrderValue,
+  type ShoppingOrderState,
+} from "./shopping-order";
+import {
   EMPTY_RESTORE_KEPT_UNDOS,
   fullSectionsFromBackup,
   restoreUndoStorageWrites,
@@ -36,6 +41,7 @@ export interface SafetyUndoSnapshot {
   reset: ResetState;
   sections: LocalBackupState;
   weekPlan: PantryWeekPlan;
+  shoppingOrder: ShoppingOrderState;
 }
 
 export interface SafetyUndoRecord {
@@ -56,6 +62,7 @@ export interface SafetyUndoApplyHooks {
   applyMain(items: Item[], reset: ResetState): void;
   applySections(sections: LocalBackupState): void;
   applyWeekPlan(plan: PantryWeekPlan): void;
+  applyShoppingOrder?(order: ShoppingOrderState): void;
   writeStorage(key: string, value: string): void;
   applyKeptUndos?(keptUndos: RestoreUndoKeptUndos): void;
 }
@@ -86,6 +93,8 @@ const keptUndosFileSchema = z.object({
   pantryMerge: keptUndoRawSchema.optional(),
   cardMerge: keptUndoRawSchema.optional(),
   pantryWeekPlan: keptUndoRawSchema.optional(),
+  shoppingOrder: keptUndoRawSchema.optional(),
+  itemHistoryRestore: keptUndoRawSchema.optional(),
   shoppingTrip: keptUndoRawSchema.optional(),
 });
 
@@ -95,6 +104,7 @@ const safetyUndoFileSchema = z.object({
   kind: z.enum(["reset", "demo"]),
   backup: z.unknown(),
   weekPlan: z.unknown().optional(),
+  shoppingOrder: z.unknown().optional(),
   keptUndos: keptUndosFileSchema.optional(),
 });
 
@@ -122,6 +132,8 @@ function normalizeKeptUndos(
     pantryMerge: value?.pantryMerge ?? null,
     cardMerge: value?.cardMerge ?? null,
     pantryWeekPlan: value?.pantryWeekPlan ?? null,
+    shoppingOrder: value?.shoppingOrder ?? null,
+    itemHistoryRestore: value?.itemHistoryRestore ?? null,
     shoppingTrip: value?.shoppingTrip ?? null,
   };
 }
@@ -134,6 +146,7 @@ export function createSafetyUndoRecord(
   weekPlan: PantryWeekPlan,
   now: Date = new Date(),
   keptUndos: RestoreUndoKeptUndos = EMPTY_RESTORE_KEPT_UNDOS,
+  shoppingOrder: ShoppingOrderState = emptyShoppingOrder(),
 ): SafetyUndoRecord {
   const savedAt = now.toISOString();
   const raw = serializeBackup(
@@ -154,6 +167,7 @@ export function createSafetyUndoRecord(
       reset: JSON.parse(JSON.stringify(parsed.reset)) as ResetState,
       sections: JSON.parse(JSON.stringify(allSections)) as LocalBackupState,
       weekPlan: normalizePantryWeekPlan(weekPlan),
+      shoppingOrder: parseShoppingOrderValue(shoppingOrder),
     },
     keptUndos: normalizeKeptUndos(keptUndos),
   };
@@ -192,6 +206,7 @@ export function serializeSafetyUndo(record: SafetyUndoRecord): string {
     kind: record.kind,
     backup,
     weekPlan: normalizePantryWeekPlan(record.snapshot.weekPlan),
+    shoppingOrder: parseShoppingOrderValue(record.snapshot.shoppingOrder),
     keptUndos: record.keptUndos,
   });
 }
@@ -216,6 +231,9 @@ export function parseSafetyUndo(raw: string | null, now: Date = new Date()): Saf
         weekPlan: parsed.data.weekPlan === undefined
           ? emptyPantryWeekPlan()
           : normalizePantryWeekPlan(parsed.data.weekPlan),
+        shoppingOrder: parsed.data.shoppingOrder === undefined
+          ? emptyShoppingOrder()
+          : parseShoppingOrderValue(parsed.data.shoppingOrder),
       },
       keptUndos: normalizeKeptUndos(parsed.data.keptUndos),
     };
@@ -251,6 +269,7 @@ export function applySafetyUndoRecord(record: SafetyUndoRecord, hooks: SafetyUnd
   hooks.applyMain(record.snapshot.items, record.snapshot.reset);
   hooks.applySections(record.snapshot.sections);
   hooks.applyWeekPlan(record.snapshot.weekPlan);
+  hooks.applyShoppingOrder?.(record.snapshot.shoppingOrder);
   for (const write of restoreUndoStorageWrites(record.snapshot.sections)) {
     hooks.writeStorage(write.key, write.value);
   }

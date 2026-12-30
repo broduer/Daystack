@@ -64,6 +64,7 @@ import {
   type ShoppingItem,
 } from "@/lib/pantry";
 import type { ItemHistoryEntry } from "@/lib/item-history";
+import { canRestoreItemHistoryEntry } from "@/lib/item-history-restore";
 import {
   findPantryDuplicateGroups,
   type PantryMergePreviewOk,
@@ -98,6 +99,7 @@ export function PantryView() {
     loadDemo,
     restockState,
     itemHistory,
+    restoreItemFromHistory,
     buyRestock,
     laterRestock,
     editRestockPurchase,
@@ -344,6 +346,29 @@ export function PantryView() {
         tone: "danger",
       });
     }
+  };
+
+  const canRestoreHistoryEntry = React.useCallback(
+    (entry: ItemHistoryEntry) => canRestoreItemHistoryEntry(entry, items),
+    [items],
+  );
+
+  const handleHistoryRestore = (entry: ItemHistoryEntry) => {
+    const { result: outcome, keptActions } = runKeptAction("itemHistoryRestore", () =>
+      restoreItemFromHistory(entry.id),
+    );
+    if (!outcome.ok) {
+      toast({ title: "Could not restore item", description: outcome.error, tone: "danger" });
+      return;
+    }
+    const expiry = parseIso(outcome.item.expiresAt);
+    const stock = quantityLabel({ quantity: outcome.item.quantity, unit: outcome.item.unit ?? null });
+    toast({
+      title: `Restored · ${outcome.item.title}`,
+      description: `Back in Pantry with ${stock}${expiry ? `, expiry ${formatShortDate(expiry)}` : ""}.`,
+      tone: "success",
+      ...keptActions,
+    });
   };
 
   const handleDeleteConfirm = () => {
@@ -786,6 +811,8 @@ export function PantryView() {
                         onAdjust={(delta) => adjustQuantity(item.id, delta)}
                         onDone={() => handleDone(item)}
                         onDelete={() => setDeletingItem(item)}
+                        onRestoreHistory={handleHistoryRestore}
+                        canRestoreHistory={canRestoreHistoryEntry}
                       />
                     ))}
                   </div>
@@ -805,7 +832,11 @@ export function PantryView() {
         </>
       )}
 
-      <PantryHistoryPanel entries={history.all} />
+      <PantryHistoryPanel
+        entries={history.all}
+        onRestore={handleHistoryRestore}
+        canRestore={canRestoreHistoryEntry}
+      />
 
       {mergePreview ? (
         <MergePantryDialog
@@ -914,6 +945,8 @@ export function PantryRow({
   history = [],
   selected = false,
   onToggleSelected,
+  onRestoreHistory,
+  canRestoreHistory,
 }: {
   item: Item;
   now: Date;
@@ -923,6 +956,8 @@ export function PantryRow({
   history?: ItemHistoryEntry[];
   selected?: boolean;
   onToggleSelected?: () => void;
+  onRestoreHistory?: (entry: ItemHistoryEntry) => void;
+  canRestoreHistory?: (entry: ItemHistoryEntry) => boolean;
 }) {
   const info = expiryInfo(item, now);
   const low = isLowStock(item);
@@ -1041,7 +1076,12 @@ export function PantryRow({
         </Button>
       </div>
       </div>
-      <PantryRowHistory title={item.title} entries={history} />
+      <PantryRowHistory
+        title={item.title}
+        entries={history}
+        onRestore={onRestoreHistory}
+        canRestore={canRestoreHistory}
+      />
     </div>
   );
 }

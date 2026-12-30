@@ -82,6 +82,7 @@ import { useKeptPantryUndoApi } from "@/components/use-kept-pantry-undos";
 import { useRestoreUndo } from "@/components/use-restore-undo";
 import { useSafetyUndo } from "@/components/use-safety-undo";
 import { usePantryWeekPlanStore } from "@/components/use-pantry-week-plan-store";
+import { useShoppingOrderStore } from "@/components/use-shopping-order-store";
 import { useResetAndDemo } from "@/components/use-reset-and-demo";
 import type { RestoreChoices } from "@/lib/backup-restore";
 import type { BackupRestoreSession } from "@/lib/backup-restore-session";
@@ -129,6 +130,11 @@ import type {
   PantryWeekPlan,
   PantryWeekPlanOutcome,
 } from "@/lib/pantry-week-plan";
+import type {
+  ShoppingOrderChange,
+  ShoppingOrderState,
+} from "@/lib/shopping-order";
+import type { ItemHistoryRestoreOutcome } from "@/lib/item-history-restore";
 import type { ItemHistoryEntry } from "@/lib/item-history";
 import type { ShoppingState, ShoppingUndoToken } from "@/lib/shopping";
 import type {
@@ -191,6 +197,8 @@ interface AppContextValue {
   restoreItem: (previous: Item, historyEntryIds?: string[]) => void;
   /** Removes a card; a Food item leaves one Deleted row in item history. */
   deleteItem: (id: string) => boolean;
+  /** Restores a Used or Deleted history row without overwriting a row that came back. */
+  restoreItemFromHistory: (entryId: string) => ItemHistoryRestoreOutcome;
   /** Kept copy info for one action slot, or null when none is active. */
   keptActionInfo: (id: PantryKeptActionId) => KeptActionUndoInfo | null;
   /** Undoes one kept action slot and clears its copy. */
@@ -234,6 +242,10 @@ interface AppContextValue {
   itemHistory: ItemHistoryEntry[];
   shoppingState: ShoppingState;
   shoppingExtras: ShoppingExtrasState;
+  /** Local shop order and simple sections for the shopping list. */
+  shoppingOrder: ShoppingOrderState;
+  /** Saves a new shop order once with one kept Undo copy. */
+  saveShoppingOrder: (next: ShoppingOrderState) => ShoppingOrderChange | null;
   /** Adds a one-off manual extra to the shopping list. */
   addShoppingExtra: (input: ShoppingExtraInput) => { extra: ManualShoppingExtra; index: number } | null;
   /** Removes a manual shopping extra and returns it for Undo. */
@@ -339,6 +351,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearLocal: clearWeekPlanLocal,
   } = usePantryWeekPlanStore();
   const {
+    shoppingOrder,
+    getShoppingOrder,
+    setShoppingOrder,
+    hydrate: hydrateShoppingOrder,
+    clearLocal: clearShoppingOrderLocal,
+  } = useShoppingOrderStore();
+  const {
     entries: reviewLog,
     hydrate: hydrateReviewLog,
     getEntries: getReviewLogEntries,
@@ -376,6 +395,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setPantrySections,
     getWeekPlan,
     setWeekPlan,
+    getShoppingOrder,
+    setShoppingOrder,
   });
   const clearUndoAccess = React.useMemo(
     () => ({
@@ -474,6 +495,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setReviewEntries: setReviewLogEntries,
     getWeekPlan,
     setWeekPlan,
+    getShoppingOrder,
+    setShoppingOrder,
     clearKeptUndos,
     onSaveFailed: handleKeptUndoSaveFailed,
   });
@@ -497,6 +520,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setPantrySections,
     getWeekPlan,
     setWeekPlan,
+    getShoppingOrder,
+    setShoppingOrder,
     keptUndo: pantryKeptUndoRecorder,
   });
 
@@ -791,8 +816,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     hydrateReminderHistory();
     hydratePantry();
     hydrateWeekPlan();
+    hydrateShoppingOrder();
     setHydrated(true);
-  }, [hydrateReviewLog, hydrateReminderHistory, hydratePantry, hydrateWeekPlan]);
+  }, [hydrateReviewLog, hydrateReminderHistory, hydratePantry, hydrateWeekPlan, hydrateShoppingOrder]);
 
   // Drop kept copies that can no longer restore after any card, stock, or status change.
   React.useEffect(() => {
@@ -804,6 +830,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       shoppingState,
       shoppingExtras,
       weekPlan,
+      shoppingOrder,
     });
   }, [
     hydrated,
@@ -813,6 +840,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     shoppingState,
     shoppingExtras,
     weekPlan,
+    shoppingOrder,
     pantryKeptUndoRecorder,
   ]);
 
@@ -846,11 +874,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } else if (!pantryKeys.has(event.key)) {
         return;
       }
-      pantryKeptUndoRecorder.pruneStale({ items, ...getPantrySections() });
+      pantryKeptUndoRecorder.pruneStale({
+        items,
+        ...getPantrySections(),
+        weekPlan: getWeekPlan(),
+        shoppingOrder: getShoppingOrder(),
+      });
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [commit, pantryKeptUndoRecorder, getPantrySections]);
+  }, [commit, pantryKeptUndoRecorder, getPantrySections, getWeekPlan, getShoppingOrder]);
 
   // Clear the kept shopping trip summary at its 24-hour end even when Pantry
   // is not mounted. Startup also removes an expired stored summary.
@@ -1015,6 +1048,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearReminderLocal();
     clearPantryLocal(options);
     clearWeekPlanLocal();
+    clearShoppingOrderLocal();
     clearStoredShoppingTripDraft();
     clearStoredShoppingTripSummary();
     clearBrowserStorageValue(BACKUP_HEALTH_STORAGE_KEY);
@@ -1025,6 +1059,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearReminderLocal,
     clearPantryLocal,
     clearWeekPlanLocal,
+    clearShoppingOrderLocal,
   ]);
 
   const {
@@ -1102,6 +1137,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       itemHistory,
       shoppingState,
       shoppingExtras,
+      shoppingOrder,
       weekPlan,
       toggleResetStep,
       loadDemo,
@@ -1147,6 +1183,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       itemHistory,
       shoppingState,
       shoppingExtras,
+      shoppingOrder,
       weekPlan,
       toggleResetStep,
       loadDemo,

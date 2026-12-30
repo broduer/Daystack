@@ -43,6 +43,11 @@ import {
   type PantryWeekPlanOutcome,
 } from "@/lib/pantry-week-plan";
 import type { PantryDataState } from "@/lib/pantry-actions";
+import {
+  applyShoppingOrderChange,
+  type ShoppingOrderChange,
+  type ShoppingOrderState,
+} from "@/lib/shopping-order";
 
 /** Auto shopping list row marks, Pantry offers, and shopping trip actions. */
 export function usePantryShoppingActions({
@@ -232,6 +237,17 @@ export function usePantryShoppingActions({
     return outcome;
   }, [applyPantryData, readPantryData, keptUndo]);
 
+  const saveShoppingOrder = React.useCallback(
+    (next: ShoppingOrderState): ShoppingOrderChange | null => {
+      const outcome = applyShoppingOrderChange(readPantryData(), next);
+      if (!outcome) return null;
+      applyPantryData(outcome.data);
+      keptUndo?.record("shoppingOrder", { change: outcome.change });
+      return outcome.change;
+    },
+    [applyPantryData, readPantryData, keptUndo],
+  );
+
   return React.useMemo(
     () => ({
       addShoppingExtra,
@@ -251,6 +267,7 @@ export function usePantryShoppingActions({
       dismissShoppingOffer,
       completeShoppingTrip,
       undoShoppingTrip,
+      saveShoppingOrder,
     }),
     [
       addShoppingExtra,
@@ -270,6 +287,7 @@ export function usePantryShoppingActions({
       dismissShoppingOffer,
       completeShoppingTrip,
       undoShoppingTrip,
+      saveShoppingOrder,
     ],
   );
 }

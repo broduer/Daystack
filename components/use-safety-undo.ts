@@ -16,6 +16,7 @@ import {
 import { KEPT_UNDO_TTL_MS, type KeptUndoOutcome } from "@/lib/kept-undo";
 import type { PantryStoredSections } from "@/lib/pantry-store";
 import type { PantryWeekPlan } from "@/lib/pantry-week-plan";
+import type { ShoppingOrderState } from "@/lib/shopping-order";
 import type { ReminderHistoryEntry } from "@/lib/reminder-history";
 import type { ReviewMoveLogEntry } from "@/lib/review-log";
 import {
@@ -49,6 +50,8 @@ interface UseSafetyUndoOptions {
   setReviewEntries: (next: ReviewMoveLogEntry[]) => void;
   getWeekPlan: () => PantryWeekPlan;
   setWeekPlan: (next: PantryWeekPlan) => void;
+  getShoppingOrder: () => ShoppingOrderState;
+  setShoppingOrder: (next: ShoppingOrderState) => void;
   clearKeptUndos: () => void;
   onSaveFailed?: () => void;
 }
@@ -68,6 +71,8 @@ export function useSafetyUndo({
   setReviewEntries,
   getWeekPlan,
   setWeekPlan,
+  getShoppingOrder,
+  setShoppingOrder,
   clearKeptUndos,
   onSaveFailed,
 }: UseSafetyUndoOptions) {
@@ -122,9 +127,10 @@ export function useSafetyUndo({
         getWeekPlan(),
         new Date(),
         captureKeptUndoRawValues(readBrowserStorageValue, new Date()),
+        getShoppingOrder(),
       );
     },
-    [stateRef, getPantrySections, getReminderEntries, getReviewEntries, getWeekPlan],
+    [stateRef, getPantrySections, getReminderEntries, getReviewEntries, getWeekPlan, getShoppingOrder],
   );
 
   const save = React.useCallback(
@@ -206,6 +212,7 @@ export function useSafetyUndo({
         });
       },
       applyWeekPlan: (plan) => setWeekPlan(plan),
+      applyShoppingOrder: (order) => setShoppingOrder(order),
       writeStorage: restoreBrowserStorageValue,
       applyKeptUndos: (kept) => {
         clearKeptUndos();
@@ -222,6 +229,7 @@ export function useSafetyUndo({
     setReminderEntries,
     setPantrySections,
     setWeekPlan,
+    setShoppingOrder,
     updateRecord,
   ]);
 

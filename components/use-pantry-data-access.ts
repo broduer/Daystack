@@ -4,6 +4,7 @@ import * as React from "react";
 import type { PantryDataState } from "@/lib/pantry-actions";
 import type { PantryActionOptions } from "@/components/pantry-action-types";
 import { EMPTY_PANTRY_WEEK_PLAN } from "@/lib/pantry-week-plan";
+import { emptyShoppingOrder } from "@/lib/shopping-order";
 
 export interface PantryDataAccess {
   readPantryData: () => PantryDataState;
@@ -18,6 +19,8 @@ export function usePantryDataAccess({
   setPantrySections,
   getWeekPlan,
   setWeekPlan,
+  getShoppingOrder,
+  setShoppingOrder,
   keptUndo,
 }: PantryActionOptions): PantryDataAccess {
   const readPantryData = React.useCallback(
@@ -25,8 +28,9 @@ export function usePantryDataAccess({
       items: stateRef.current.items,
       ...getPantrySections(),
       weekPlan: getWeekPlan?.() ?? EMPTY_PANTRY_WEEK_PLAN,
+      shoppingOrder: getShoppingOrder?.() ?? emptyShoppingOrder(),
     }),
-    [stateRef, getPantrySections, getWeekPlan],
+    [stateRef, getPantrySections, getWeekPlan, getShoppingOrder],
   );
 
   const applyPantryData = React.useCallback(
@@ -42,10 +46,13 @@ export function usePantryDataAccess({
       if (next.weekPlan && getWeekPlan && setWeekPlan && next.weekPlan !== getWeekPlan()) {
         setWeekPlan(next.weekPlan);
       }
+      if (next.shoppingOrder && setShoppingOrder && next.shoppingOrder !== getShoppingOrder?.()) {
+        setShoppingOrder(next.shoppingOrder);
+      }
       // Every stock or status change drops kept copies that can no longer restore.
       keptUndo?.pruneStale(next);
     },
-    [stateRef, commit, setPantrySections, getWeekPlan, setWeekPlan, keptUndo],
+    [stateRef, commit, setPantrySections, getWeekPlan, setWeekPlan, getShoppingOrder, setShoppingOrder, keptUndo],
   );
 
   return React.useMemo(

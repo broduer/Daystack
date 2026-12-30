@@ -13,6 +13,14 @@ import {
   type PantryWeekPlanChange,
 } from "./pantry-week-plan";
 import {
+  normalizeShoppingAssignments,
+  normalizeShoppingOrder,
+  normalizeShoppingSections,
+  type ShoppingOrderChange,
+} from "./shopping-order";
+import { itemHistoryEntrySchema, type ItemHistoryEntry } from "./item-history";
+import type { ItemHistoryRestoreChange } from "./item-history-restore";
+import {
   shoppingRowSchema,
   type ShoppingRowMemory,
   type ShoppingUndoToken,
@@ -1011,6 +1019,112 @@ export function createPantryWeekPlanUndoRecord(
   return { savedAt: now.toISOString(), title: pantryWeekPlanUndoTitle(payload), payload };
 }
 
+/* ---------- Shopping list shop order and sections ---------- */
+
+export const SHOPPING_ORDER_UNDO_STORAGE_KEY = KEPT_UNDO_KEYS.shoppingOrder;
+
+export interface ShoppingOrderUndoPayload {
+  change: ShoppingOrderChange;
+}
+
+const shoppingOrderFileSchema = z.object({
+  version: z.literal(1),
+  enabled: z.boolean(),
+  sections: z.array(z.string()).max(20),
+  assignments: z.record(z.string(), z.string()).default({}),
+});
+
+const shoppingOrderChangeSchema = z.object({
+  before: shoppingOrderFileSchema,
+  after: shoppingOrderFileSchema,
+});
+
+const shoppingOrderPayloadSchema = z.object({
+  change: shoppingOrderChangeSchema,
+});
+
+function normalizeOrderFile(value: z.infer<typeof shoppingOrderFileSchema>) {
+  return normalizeShoppingOrder({
+    version: 1,
+    enabled: value.enabled,
+    sections: normalizeShoppingSections(value.sections),
+    assignments: normalizeShoppingAssignments(value.assignments),
+  });
+}
+
+export const shoppingOrderUndoStore = createActionUndoStore<ShoppingOrderUndoPayload>(
+  KEPT_UNDO_KEYS.shoppingOrder,
+  (value) => {
+    const parsed = shoppingOrderPayloadSchema.safeParse(value);
+    if (!parsed.success) return null;
+    return {
+      change: {
+        before: normalizeOrderFile(parsed.data.change.before),
+        after: normalizeOrderFile(parsed.data.change.after),
+      },
+    };
+  },
+);
+
+export function shoppingOrderUndoTitle(): string {
+  return "Shop order";
+}
+
+export function createShoppingOrderUndoRecord(
+  payload: ShoppingOrderUndoPayload,
+  now: Date = new Date(),
+): KeptActionRecord<ShoppingOrderUndoPayload> {
+  return { savedAt: now.toISOString(), title: shoppingOrderUndoTitle(), payload };
+}
+
+/* ---------- Restore a Pantry item from item history ---------- */
+
+export const ITEM_HISTORY_RESTORE_UNDO_STORAGE_KEY = KEPT_UNDO_KEYS.itemHistoryRestore;
+
+export interface ItemHistoryRestoreUndoPayload {
+  change: ItemHistoryRestoreChange;
+}
+
+const itemHistoryRestorePayloadSchema = z.object({
+  change: z.object({
+    entryId: z.string().min(1).max(120),
+    entry: itemHistoryEntrySchema,
+    before: itemSchema.nullable(),
+    after: itemSchema,
+    historyEntryId: z.string().min(1).max(120),
+  }),
+});
+
+export const itemHistoryRestoreUndoStore = createActionUndoStore<ItemHistoryRestoreUndoPayload>(
+  KEPT_UNDO_KEYS.itemHistoryRestore,
+  (value) => {
+    const parsed = itemHistoryRestorePayloadSchema.safeParse(value);
+    if (!parsed.success) return null;
+    const change = parsed.data.change;
+    if (change.before && change.before.id !== change.after.id) return null;
+    return {
+      change: {
+        entryId: change.entryId,
+        entry: change.entry as ItemHistoryEntry,
+        before: change.before as Item | null,
+        after: change.after as Item,
+        historyEntryId: change.historyEntryId,
+      },
+    };
+  },
+);
+
+export function itemHistoryRestoreUndoTitle(payload: ItemHistoryRestoreUndoPayload): string {
+  return payload.change.after.title;
+}
+
+export function createItemHistoryRestoreUndoRecord(
+  payload: ItemHistoryRestoreUndoPayload,
+  now: Date = new Date(),
+): KeptActionRecord<ItemHistoryRestoreUndoPayload> {
+  return { savedAt: now.toISOString(), title: itemHistoryRestoreUndoTitle(payload), payload };
+}
+
 /** Every kept action slot, keyed for typed table-driven record and undo calls. */
 export interface PantryKeptActionPayloadMap {
   deletedItem: DeletedItemUndoPayload;
@@ -1029,6 +1143,8 @@ export interface PantryKeptActionPayloadMap {
   pantryMerge: PantryMergeUndoPayload;
   cardMerge: CardMergeUndoPayload;
   pantryWeekPlan: PantryWeekPlanUndoPayload;
+  shoppingOrder: ShoppingOrderUndoPayload;
+  itemHistoryRestore: ItemHistoryRestoreUndoPayload;
 }
 
 export type PantryKeptActionId = keyof PantryKeptActionPayloadMap;

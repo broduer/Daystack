@@ -10,6 +10,7 @@ import {
   Clock3,
   MapPin,
   Plus,
+  Printer,
   Sparkles,
   TimerReset,
   Trash2,
@@ -28,6 +29,8 @@ import { FocusHeatmap } from "@/components/focus-heatmap";
 import { CalendarReminderCard } from "@/components/calendar-settings";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { SafetyReplaceDialog } from "@/components/safety-replace-dialog";
+import { WeekDigestDialog } from "@/components/week-digest-dialog";
+import { buildWeekDigest } from "@/lib/week-digest";
 import { FieldLabel, Input } from "@/components/ui/input";
 import { ConnectorHelpers } from "@/components/connector-helpers";
 import { useApp } from "@/components/app-provider";
@@ -83,7 +86,7 @@ function weekRangeLabel(days: WeekDay[]): string {
 
 export function WeekView() {
   const router = useRouter();
-  const { items, reset, hydrated, toggleResetStep, loadDemo, undoKeptCopy, safetyUndo } = useApp();
+  const { items, reset, hydrated, toggleResetStep, loadDemo, undoKeptCopy, safetyUndo, reviewLog } = useApp();
   const {
     history: focusHistory,
     focusHistoryUndo,
@@ -102,6 +105,7 @@ export function WeekView() {
   const [goalDraft, setGoalDraft] = React.useState(String(goalMinutes));
   const [confirmClear, setConfirmClear] = React.useState(false);
   const [replaceSafetyOpen, setReplaceSafetyOpen] = React.useState(false);
+  const [digestOpen, setDigestOpen] = React.useState(false);
 
   const activeSelectedKey =
     selectedKey && days.some((day) => day.key === selectedKey) ? selectedKey : todayDateKey;
@@ -122,6 +126,7 @@ export function WeekView() {
   );
   const loops = React.useMemo(() => loopsClosedThisWeek(items, now), [items, now]);
   const saved = React.useMemo(() => foodSavedThisWeek(items, now), [items, now]);
+  const digest = React.useMemo(() => buildWeekDigest(items, reviewLog, now), [items, reviewLog, now]);
   const focusMinutesWeek = React.useMemo(() => focusMinutesThisWeek(focusHistory, now), [focusHistory, now]);
   const streaks = React.useMemo(() => focusStreaks(focusHistory, now), [focusHistory, now]);
   const recentFocus = React.useMemo(() => recentFocusSessions(focusHistory, 10), [focusHistory]);
@@ -253,6 +258,16 @@ export function WeekView() {
         description="See what lands on each day, close a few loops, and finish with a gentle Sunday reset. The week starts on Monday and resets itself."
         actions={
           <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setDigestOpen(true)}
+              className="h-11 px-4 text-xs"
+              aria-label="Open week digest print sheet"
+            >
+              <Printer className="h-4 w-4" strokeWidth={2} />
+              Print digest
+            </Button>
             <CalendarExportButton
               items={items}
               scope={{ kind: "week", date: now }}
@@ -693,6 +708,11 @@ export function WeekView() {
           <BackupControls />
         </aside>
       </div>
+      <WeekDigestDialog
+        open={digestOpen}
+        digest={digest}
+        onClose={() => setDigestOpen(false)}
+      />
       <ConfirmDialog
         open={confirmClear}
         onClose={() => setConfirmClear(false)}

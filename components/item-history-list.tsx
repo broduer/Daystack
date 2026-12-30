@@ -8,10 +8,14 @@ export function ItemHistoryList({
   entries,
   ariaLabel,
   showItemTitle = false,
+  onRestore,
+  canRestore,
 }: {
   entries: ItemHistoryEntry[];
   ariaLabel: string;
   showItemTitle?: boolean;
+  onRestore?: (entry: ItemHistoryEntry) => void;
+  canRestore?: (entry: ItemHistoryEntry) => boolean;
 }) {
   if (entries.length === 0) {
     return (
@@ -25,6 +29,10 @@ export function ItemHistoryList({
       {entries.map((entry) => {
         const summary = describeItemHistoryEntry(entry);
         const changedAt = parseIso(entry.changedAt);
+        const restorable =
+          Boolean(onRestore) &&
+          (entry.kind === "used" || entry.kind === "deleted") &&
+          (canRestore ? canRestore(entry) : true);
         return (
           <li
             key={entry.id}
@@ -41,12 +49,25 @@ export function ItemHistoryList({
               </p>
               <p className="mt-0.5 text-[11px] font-semibold text-muted">{summary.expiryChange}</p>
             </div>
-            <time
-              dateTime={entry.changedAt}
-              className="shrink-0 text-right text-[11px] font-semibold leading-relaxed text-faint"
-            >
-              {changedAt ? `${formatShortDate(changedAt)} · ${formatTime(changedAt)}` : entry.changedAt}
-            </time>
+            <div className="flex shrink-0 flex-col items-end gap-1">
+              <time
+                dateTime={entry.changedAt}
+                className="text-right text-[11px] font-semibold leading-relaxed text-faint"
+              >
+                {changedAt ? `${formatShortDate(changedAt)} · ${formatTime(changedAt)}` : entry.changedAt}
+              </time>
+              {restorable && onRestore ? (
+                <button
+                  type="button"
+                  onClick={() => onRestore(entry)}
+                  aria-label={`Restore ${entry.itemTitle} from item history`}
+                  title="Restore with old stock and expiry"
+                  className="inline-flex min-h-11 items-center rounded-full border border-accent/25 bg-accent/[0.08] px-3 text-[11px] font-bold text-accent transition hover:border-accent/40 hover:bg-accent/[0.14] active:scale-95"
+                >
+                  Restore
+                </button>
+              ) : null}
+            </div>
           </li>
         );
       })}
