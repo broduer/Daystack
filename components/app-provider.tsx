@@ -109,7 +109,8 @@ import type {
   ShoppingExtrasState,
 } from "@/lib/shopping-extras";
 import type { BulkPantryEditInput } from "@/lib/pantry-bulk";
-import type { BulkPantryEditOutcome } from "@/lib/pantry-actions";
+import type { BulkPantryEditOutcome, PantryMergeOutcome } from "@/lib/pantry-actions";
+import type { PantryMergePreviewOk } from "@/lib/pantry-merge";
 import type { ItemHistoryEntry } from "@/lib/item-history";
 import type { ShoppingState, ShoppingUndoToken } from "@/lib/shopping";
 import type {
@@ -221,6 +222,8 @@ interface AppContextValue {
   removeShoppingExtra: (extraId: string) => { extra: ManualShoppingExtra; index: number } | null;
   /** Applies a validated bulk stock and expiry edit across active Food items. */
   bulkEditPantryItems: (input: BulkPantryEditInput) => BulkPantryEditOutcome;
+  /** Applies a previewed merge of same-name, same-unit active Food rows. */
+  mergePantryItems: (preview: PantryMergePreviewOk) => PantryMergeOutcome;
   /** Got it on a normal shopping row: removes it and returns Undo state. */
   gotShoppingItem: (entry: ShoppingItem) => ShoppingUndoToken | null;
   /** Not found on a normal shopping row: keeps and marks it, with Undo state. */

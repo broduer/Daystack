@@ -6,6 +6,7 @@ import {
   addPantryShoppingItem,
   bulkEditPantryItems as applyBulkPantryEdit,
   clearPantryShoppingNotFound,
+  mergePantryItems as applyPantryMerge,
   completeShoppingTrip as applyShoppingTrip,
   dismissPantryShoppingOffer,
   gotPantryShoppingRow,
@@ -18,11 +19,13 @@ import {
 import type {
   BulkPantryEditOutcome,
   PantryAddResult,
+  PantryMergeOutcome,
   ShoppingTripCompleted,
   ShoppingTripEntryInput,
   ShoppingTripUndoToken,
 } from "@/lib/pantry-actions";
 import type { BulkPantryEditInput } from "@/lib/pantry-bulk";
+import type { PantryMergePreviewOk } from "@/lib/pantry-merge";
 import type { ShoppingItem } from "@/lib/pantry";
 import type { ShoppingUndoToken } from "@/lib/shopping";
 import type { ManualShoppingExtra, ShoppingExtraInput } from "@/lib/shopping-extras";
@@ -168,11 +171,23 @@ export function usePantryShoppingActions({
     [applyPantryData, readPantryData, keptUndo],
   );
 
+  const mergePantryItems = React.useCallback(
+    (preview: PantryMergePreviewOk): PantryMergeOutcome => {
+      const outcome = applyPantryMerge(readPantryData(), preview, new Date(), uid);
+      if (!outcome.ok) return outcome;
+      applyPantryData(outcome.data);
+      keptUndo?.record("pantryMerge", { change: outcome.change });
+      return outcome;
+    },
+    [applyPantryData, readPantryData, keptUndo],
+  );
+
   return React.useMemo(
     () => ({
       addShoppingExtra,
       removeShoppingExtra,
       bulkEditPantryItems,
+      mergePantryItems,
       gotShoppingItem,
       markShoppingNotFound,
       clearShoppingNotFound,
@@ -187,6 +202,7 @@ export function usePantryShoppingActions({
       addShoppingExtra,
       removeShoppingExtra,
       bulkEditPantryItems,
+      mergePantryItems,
       gotShoppingItem,
       markShoppingNotFound,
       clearShoppingNotFound,

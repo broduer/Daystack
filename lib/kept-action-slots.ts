@@ -16,6 +16,8 @@ import {
   createCardSplitUndoRecord,
   createDeletedItemUndoRecord,
   createPantryAddUndoRecord,
+  createPantryMergeUndoRecord,
+  pantryMergeItemCount,
   createRepeatUndoRecord,
   createRestockUndoRecord,
   createReviewBulkMoveUndoRecord,
@@ -23,6 +25,7 @@ import {
   createShoppingRowUndoRecord,
   deletedItemUndoStore,
   pantryAddUndoStore,
+  pantryMergeUndoStore,
   repeatUndoStore,
   restockUndoStore,
   restockUndoTargetItemId,
@@ -41,6 +44,7 @@ import {
   type DeletedItemUndoPayload,
   type KeptActionRecord,
   type PantryAddUndoPayload,
+  type PantryMergeUndoPayload,
   type PantryKeptActionId,
   type PantryKeptActionPayloadMap,
   type RepeatUndoPayload,
@@ -72,6 +76,7 @@ import {
   restorePantryShoppingExtra,
   undoBulkPantryChanges,
   undoCompletePantryItem,
+  undoPantryMergeChanges,
   undoDeletePantryItem,
   undoPantryRestock,
   undoPantryShoppingAdd,
@@ -1029,6 +1034,56 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
       if (!shopping) return;
       const itemId = (shopping.payload as ShoppingRowUndoPayload).token.itemId;
       if (payload.entries.some((entry) => entry.id === itemId)) clearSlot("shoppingRow");
+    },
+  }),
+  defineActionSlot<PantryMergeUndoPayload>({
+    id: "pantryMerge",
+    store: pantryMergeUndoStore,
+    buildRecord: (payload, _title, now) => createPantryMergeUndoRecord(payload, now),
+    apply: (data, payload, now) => {
+      if (!isKeptActionPayloadUsable("pantryMerge", payload, data, now)) return null;
+      const next = undoPantryMergeChanges(data, payload.change, now);
+      return next === data ? null : next;
+    },
+    recovery: (record) => {
+      const count = pantryMergeItemCount(record.payload);
+      return {
+        label: `Pantry merge (${count} items)`,
+        restores: `${count} Pantry items split back into separate rows`,
+      };
+    },
+    copy: (record) => {
+      const count = pantryMergeItemCount(record.payload);
+      return {
+        command: `Pantry merge (${count} items)`,
+        notice: {
+          message: `Pantry merge (${count} items) is kept for Undo for 24 hours.`,
+          actionLabel: "Undo merge",
+        },
+        success: {
+          title: "Pantry merge undone",
+          description: "The merged Pantry items are back as separate rows.",
+          tone: "success",
+        },
+        failureTitle: "Could not undo Pantry merge",
+        failureChanged: "Pantry items changed after the merge.",
+      };
+    },
+    afterRecord: (payload, getRecord, clearSlot) => {
+      const ids = new Set([
+        payload.change.survivorId,
+        ...payload.change.removed.map((entry) => entry.item.id),
+      ]);
+      const shopping = getRecord("shoppingRow");
+      if (shopping) {
+        const itemId = (shopping.payload as ShoppingRowUndoPayload).token.itemId;
+        if (ids.has(itemId)) clearSlot("shoppingRow");
+      }
+      const restock = getRecord("restock");
+      if (restock) {
+        const itemId = restockUndoTargetItemId(restock.payload as RestockUndoPayload);
+        if (ids.has(itemId)) clearSlot("restock");
+      }
     },
   }),
 ];

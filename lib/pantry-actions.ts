@@ -64,6 +64,12 @@ import {
   type BulkPantryChange,
   type BulkPantryEditInput,
 } from "./pantry-bulk";
+import {
+  applyPantryMerge,
+  undoPantryMerge,
+  type PantryMergeChange,
+  type PantryMergePreviewOk,
+} from "./pantry-merge";
 import { isItemActive } from "./stack";
 import type { Item, RepeatCycle } from "./types";
 import { uid } from "./utils";
@@ -1039,6 +1045,30 @@ export function undoBulkPantryChanges(
   }
   restockState = pruneRestockState(restockState, items, now);
   return { ...data, items, restockState, itemHistory };
+}
+
+/** Pantry merge outcome: one kept Undo copy holds the whole merge. */
+export type PantryMergeOutcome =
+  | { ok: true; data: PantryDataState; change: PantryMergeChange }
+  | { ok: false; error: string };
+
+/** Applies a previewed merge only if every source row still matches the preview. */
+export function mergePantryItems(
+  data: PantryDataState,
+  preview: PantryMergePreviewOk,
+  now: Date,
+  makeId: () => string = uid,
+): PantryMergeOutcome {
+  return applyPantryMerge(data, preview, now, makeId);
+}
+
+/** Splits one merged Pantry row back into its source rows and restores history. */
+export function undoPantryMergeChanges(
+  data: PantryDataState,
+  change: PantryMergeChange,
+  now: Date = new Date(),
+): PantryDataState {
+  return undoPantryMerge(data, change, now);
 }
 
 /**

@@ -119,7 +119,9 @@ export function CommandPalette({
                       <span className="block text-sm font-semibold text-ink">{command.label}</span>
                       <span className="mt-0.5 block text-[11px] text-faint">{command.hint}</span>
                     </span>
-                    <span className="shrink-0 text-[11px] font-semibold text-muted">Open</span>
+                    <span className="shrink-0 text-[11px] font-semibold text-muted">
+                      {command.kind === "action" ? "Run" : "Open"}
+                    </span>
                   </button>
                 </li>
               ))}

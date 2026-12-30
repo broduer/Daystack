@@ -12,6 +12,7 @@ import type {
   CardSplitUndoPayload,
   DeletedItemUndoPayload,
   PantryAddUndoPayload,
+  PantryMergeUndoPayload,
   RepeatUndoPayload,
   RestockUndoPayload,
   ReviewBulkMoveUndoEntry,
@@ -37,7 +38,8 @@ export type KeptActionRecoveryId =
   | "bulkCards"
   | "reviewBulkMove"
   | "shoppingExtra"
-  | "bulkPantry";
+  | "bulkPantry"
+  | "pantryMerge";
 
 /** Compares every saved card field. Used for exact after-change snapshots. */
 export function itemSnapshotsEqual(left: Item, right: Item): boolean {
@@ -300,6 +302,13 @@ export function isBulkPantryUndoUsable(
   return usableBulkPantryEntries(data, payload, now).length > 0;
 }
 
+function isPantryMergeUndoUsable(data: PantryDataState, payload: PantryMergeUndoPayload): boolean {
+  const { change } = payload;
+  const survivor = data.items.find((item) => item.id === change.survivorId);
+  if (!survivor || !itemSnapshotsEqual(survivor, change.survivorAfter)) return false;
+  return change.removed.every((entry) => !data.items.some((item) => item.id === entry.item.id));
+}
+
 /** True when a kept copy for this action can still restore the saved result. */
 export function isKeptActionPayloadUsable(
   id: KeptActionRecoveryId,
@@ -334,5 +343,7 @@ export function isKeptActionPayloadUsable(
       return isShoppingExtraUndoUsable(data, payload as ShoppingExtraUndoPayload);
     case "bulkPantry":
       return isBulkPantryUndoUsable(data, payload as BulkPantryUndoPayload, now);
+    case "pantryMerge":
+      return isPantryMergeUndoUsable(data, payload as PantryMergeUndoPayload);
   }
 }

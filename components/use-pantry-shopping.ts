@@ -46,6 +46,7 @@ import {
   type ShoppingExtraInput,
 } from "@/lib/shopping-extras";
 import { shoppingTripKeptUndoCopyMeta } from "@/lib/kept-undo-catalog";
+import { buildShoppingShareText } from "@/lib/shopping-share";
 
 export interface PantryOfferView {
   entry: ShoppingItem;
@@ -135,6 +136,7 @@ export function usePantryShopping(now: Date) {
   const { toast } = useToast();
   const { runKeptAction } = useKeptActionToast();
   const [copied, setCopied] = React.useState(false);
+  const [shareOpen, setShareOpen] = React.useState(false);
   const [tripDraft, setTripDraft] = React.useState<ShoppingTripDraft>(emptyShoppingTripDraft);
   const [tripDraftLoaded, setTripDraftLoaded] = React.useState(false);
   const [tripSummaryRecord, setTripSummaryRecord] = React.useState<ShoppingTripSummaryRecord | null>(null);
@@ -157,6 +159,8 @@ export function usePantryShopping(now: Date) {
     return list;
   }, [items, now, view.offers]);
   const today = React.useMemo(() => toDateInputValue(now), [now]);
+  const shareText = React.useMemo(() => buildShoppingShareText(shopping, now), [shopping, now]);
+  const shareDateLabel = React.useMemo(() => formatShortDate(now), [now]);
 
   const applyTripDraft = React.useCallback((next: ShoppingTripDraft) => {
     tripDraftRef.current = next;
@@ -386,9 +390,51 @@ export function usePantryShopping(now: Date) {
   };
 
   const startTrip = () => {
+    if (!shopping.some((entry) => entry.group !== "restock")) {
+      toast({
+        title: "Nothing to shop for yet",
+        description: "Add a low-stock row or your own extra first, then start a trip.",
+        tone: "default",
+      });
+      return false;
+    }
     applyTripDraft(beginShoppingTripDraft(tripDraftRef.current));
     setTripSummaryRecord(null);
     clearStoredShoppingTripSummary();
+    return true;
+  };
+
+  const openShare = () => {
+    if (shopping.length === 0) {
+      toast({
+        title: "Nothing to buy right now",
+        description: "Add a low-stock row or your own extra before sharing or printing.",
+        tone: "default",
+      });
+      return false;
+    }
+    setShareOpen(true);
+    return true;
+  };
+
+  const closeShare = () => setShareOpen(false);
+
+  const handleShareCopy = async (): Promise<boolean> => {
+    const ok = await copyToClipboard(shareText);
+    if (ok) {
+      toast({
+        title: "Shopping list text copied",
+        description: "Paste it into notes or a message. It stays on this device unless you send it.",
+        tone: "success",
+      });
+    } else {
+      toast({
+        title: "Could not copy automatically",
+        description: "Select the plain text in the share sheet and copy it manually.",
+        tone: "danger",
+      });
+    }
+    return ok;
   };
 
   const cancelTrip = () => {
@@ -466,6 +512,12 @@ export function usePantryShopping(now: Date) {
     tripHasInvalidQuantity,
     tripReady,
     tripSummary,
+    shareOpen,
+    openShare,
+    closeShare,
+    shareText,
+    shareDateLabel,
+    handleShareCopy,
     startTrip,
     cancelTrip,
     toggleTripRow,

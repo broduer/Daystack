@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Check,
   Clock3,
@@ -24,6 +24,7 @@ import { PantryHistoryPanel, PantryRowHistory } from "@/components/pantry-histor
 import { PantryShoppingPanel } from "@/components/pantry-shopping-panel";
 import { PantryRestockCards } from "@/components/pantry-restock-cards";
 import { PantryMealIdeas } from "@/components/pantry-meal-ideas";
+import { MergePantryDialog, PantryDuplicateTidy } from "@/components/pantry-merge";
 import {
   AddPantryDialog,
   DeletePantryItemDialog,
@@ -62,6 +63,11 @@ import {
 } from "@/lib/pantry";
 import type { ItemHistoryEntry } from "@/lib/item-history";
 import {
+  findPantryDuplicateGroups,
+  type PantryMergePreviewOk,
+} from "@/lib/pantry-merge";
+import { palettePantryAction } from "@/lib/keyboard-shortcuts";
+import {
   formatShortDate,
   fromDateInputValue,
   parseIso,
@@ -95,6 +101,7 @@ export function PantryView() {
     editRestockPurchase,
     completeRestockPurchase,
     bulkEditPantryItems,
+    mergePantryItems,
   } = useApp();
   const complete = useCompletion();
   const { toast } = useToast();
@@ -110,10 +117,27 @@ export function PantryView() {
   const [bulkExpiry, setBulkExpiry] = React.useState("");
   const [bulkClearExpiry, setBulkClearExpiry] = React.useState(false);
   const [bulkError, setBulkError] = React.useState<string | null>(null);
+  const [mergePreview, setMergePreview] = React.useState<PantryMergePreviewOk | null>(null);
+  const [mergeError, setMergeError] = React.useState<string | null>(null);
+  const mergeSectionRef = React.useRef<HTMLDivElement>(null);
+  const handledCommandRef = React.useRef<string | null>(null);
+  const searchParams = useSearchParams();
   const history = usePantryHistory(itemHistory);
   const shoppingPanel = usePantryShopping(now);
+  const commandActionsRef = React.useRef({
+    startTrip: shoppingPanel.startTrip,
+    openShare: shoppingPanel.openShare,
+  });
+  commandActionsRef.current = {
+    startTrip: shoppingPanel.startTrip,
+    openShare: shoppingPanel.openShare,
+  };
 
   const food = React.useMemo(() => pantryItems(items, now), [items, now]);
+  const duplicateGroups = React.useMemo(
+    () => findPantryDuplicateGroups(items, now, itemHistory),
+    [items, now, itemHistory],
+  );
   const inStock = React.useMemo(() => stockedPantryItems(items, now), [items, now]);
   const soon = React.useMemo(() => useSoonItems(items, now), [items, now]);
   const expired = React.useMemo(() => expiredItems(items, now), [items, now]);
@@ -162,6 +186,48 @@ export function PantryView() {
     setBulkClearExpiry(false);
     setBulkError(null);
   };
+  // Command palette actions open the same form, trip, share sheet, or duplicate list as the tap controls.
+  React.useEffect(() => {
+    const raw = searchParams.get("action");
+    if (!raw) {
+      handledCommandRef.current = null;
+      return;
+    }
+    if (!hydrated || handledCommandRef.current === raw) return;
+    handledCommandRef.current = raw;
+    const action = palettePantryAction(raw);
+    if (action === "add-item") {
+      setAddOpen(true);
+    } else if (action === "start-trip") {
+      commandActionsRef.current.startTrip();
+    } else if (action === "share") {
+      commandActionsRef.current.openShare();
+    } else if (action === "merge") {
+      if (duplicateGroups.length === 0) {
+        toast({
+          title: "No duplicate Pantry items",
+          description: "Merge needs two active Food rows with the same name and unit.",
+          tone: "default",
+        });
+      } else {
+        const mergeable = duplicateGroups.some((group) => group.mergeable && group.preview);
+        mergeSectionRef.current?.scrollIntoView({ block: "start" });
+        if (!mergeable) {
+          toast({
+            title: "Duplicates need the same unit",
+            description: "Same-name rows can merge only when their unit matches.",
+            tone: "default",
+          });
+        } else {
+          window.requestAnimationFrame(() => {
+            mergeSectionRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+          });
+        }
+      }
+    }
+    router.replace("/pantry", { scroll: false });
+  }, [duplicateGroups, hydrated, router, searchParams, toast]);
+
   const handleBulkApply = () => {
     const { result: outcome, keptActions } = runKeptAction("bulkPantry", () =>
       bulkEditPantryItems({
@@ -186,6 +252,34 @@ export function PantryView() {
     toast({
       title: `Bulk edit applied · ${count} ${count === 1 ? "item" : "items"}`,
       description: `Updated stock or expiry for ${count} ${count === 1 ? "Pantry item" : "Pantry items"}.`,
+      tone: "success",
+      ...keptActions,
+    });
+  };
+
+  const handleMergeConfirm = () => {
+    if (!mergePreview) return;
+    const preview = mergePreview;
+    const { result: outcome, keptActions } = runKeptAction("pantryMerge", () =>
+      mergePantryItems(preview),
+    );
+    if (!outcome.ok) {
+      setMergeError(outcome.error);
+      toast({ title: "Could not merge Pantry items", description: outcome.error, tone: "danger" });
+      return;
+    }
+    const ids = new Set([
+      preview.survivorId,
+      ...preview.removed.map((entry) => entry.item.id),
+    ]);
+    setSelectedIds((current) => current.filter((id) => !ids.has(id)));
+    setMergePreview(null);
+    setMergeError(null);
+    const stock = quantityLabel({ quantity: preview.quantityAfter, unit: preview.unit });
+    const expiry = preview.expiresAfter ? ` Earliest expiry ${formatShortDate(preview.expiresAfter)}.` : "";
+    toast({
+      title: `Merged ${preview.count} items into ${preview.title}`,
+      description: `${stock} in one row.${expiry}`,
       tone: "success",
       ...keptActions,
     });
@@ -508,6 +602,15 @@ export function PantryView() {
                     </p>
                   ) : null}
                 </div>
+                <div ref={mergeSectionRef}>
+                  <PantryDuplicateTidy
+                    groups={duplicateGroups}
+                    onPreview={(preview) => {
+                      setMergeError(null);
+                      setMergePreview(preview);
+                    }}
+                  />
+                </div>
                 {visibleFood.length === 0 ? (
                   <div className="rounded-3xl border border-dashed border-line-strong bg-surface/40 px-4 py-8 text-center">
                     <p className="text-sm font-semibold text-ink">No pantry items match.</p>
@@ -664,6 +767,19 @@ export function PantryView() {
       )}
 
       <PantryHistoryPanel entries={history.all} />
+
+      {mergePreview ? (
+        <MergePantryDialog
+          key={`${mergePreview.survivorId}-${mergePreview.count}`}
+          preview={mergePreview}
+          error={mergeError}
+          onClose={() => {
+            setMergePreview(null);
+            setMergeError(null);
+          }}
+          onConfirm={handleMergeConfirm}
+        />
+      ) : null}
 
       {deletingItem ? (
         <DeletePantryItemDialog

@@ -1,13 +1,14 @@
 "use client";
 
 import * as React from "react";
-import { Check, Copy, Pencil, ShoppingCart, Sparkles } from "lucide-react";
+import { Check, Copy, Pencil, Share2, ShoppingCart, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { ShoppingItem } from "@/lib/pantry";
 import { quantityLabel } from "@/lib/pantry";
 import type { PantryShoppingState } from "@/components/use-pantry-shopping";
+import { ShoppingShareDialog } from "@/components/shopping-share-dialog";
 import {
   formatTripQuantity,
   parseTripBoughtQuantity,
@@ -43,6 +44,12 @@ export function PantryShoppingPanel({
   tripHasInvalidQuantity,
   tripReady,
   tripSummary,
+  shareOpen,
+  openShare,
+  closeShare,
+  shareText,
+  shareDateLabel,
+  handleShareCopy,
   startTrip,
   cancelTrip,
   toggleTripRow,
@@ -336,10 +343,31 @@ export function PantryShoppingPanel({
             </>
           )}
         </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={openShare}
+          disabled={shopping.length === 0}
+          aria-label="Share or print shopping list"
+          className="mt-2 w-full"
+        >
+          <Share2 className="h-4 w-4" strokeWidth={2} />
+          Share or print
+        </Button>
         <p className="mt-2.5 text-center text-[11px] leading-relaxed text-faint">
-          Paste it into notes, a reminder, or a message to whoever is shopping.
+          Paste it into notes, a reminder, or a message to whoever is shopping. Share or print gives a plain-text
+          checklist made on this device.
         </p>
       </section>
+
+      <ShoppingShareDialog
+        open={shareOpen}
+        dateLabel={shareDateLabel}
+        shareText={shareText}
+        shopping={shopping}
+        onClose={closeShare}
+        onCopy={handleShareCopy}
+      />
 
       <div className="mt-3 flex items-start gap-2.5 rounded-2xl border border-line/70 bg-surface/40 px-4 py-3.5 text-[11px] leading-relaxed text-faint">
         <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.9} />

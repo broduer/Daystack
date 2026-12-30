@@ -1,5 +1,122 @@
 @import "tailwindcss";
 
+.shopping-print-sheet {
+  display: none;
+}
+
+@media print {
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  /* Hide every branch that does not hold the print sheet so pages flow from the checklist only. */
+  body
+    *:not(:has([data-print-shopping-list])):not([data-print-shopping-list]):not(
+      [data-print-shopping-list] *
+    ) {
+    display: none !important;
+  }
+
+  [data-print-shopping-list],
+  [data-print-shopping-list] * {
+    visibility: visible !important;
+  }
+
+  dialog[open] {
+    position: static !important;
+    display: block !important;
+    width: auto !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: #fff !important;
+    box-shadow: none !important;
+  }
+
+  dialog[open]::backdrop {
+    display: none !important;
+  }
+
+  dialog[open] > div {
+    padding: 0 !important;
+  }
+
+  [data-print-shopping-list] {
+    display: block !important;
+    position: static !important;
+    inset: auto !important;
+    z-index: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    background: #fff !important;
+    color: #111 !important;
+    font-family: ui-sans-serif, system-ui, sans-serif;
+  }
+
+  [data-print-shopping-list] h1,
+  [data-print-shopping-list] h2 {
+    break-after: avoid;
+  }
+
+  [data-print-shopping-list] li {
+    break-inside: avoid;
+  }
+
+  [data-print-shopping-list] * {
+    color: #111 !important;
+    background: transparent !important;
+    border-color: #555 !important;
+  }
+
+  [data-print-shopping-list] h1 {
+    margin: 0 0 4px;
+    font-size: 22px;
+    font-weight: 700;
+  }
+
+  [data-print-shopping-list] h2 {
+    margin: 18px 0 6px;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  [data-print-shopping-list] ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  [data-print-shopping-list] li {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 5px 0;
+    border-bottom: 1px solid #bbb;
+    font-size: 13px;
+  }
+
+  .shopping-print-box {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    flex: none;
+    border: 1.5px solid #222;
+  }
+}
+
 @theme {
   --font-sans: "Manrope Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-display: "Fraunces Variable", "Iowan Old Style", Georgia, serif;

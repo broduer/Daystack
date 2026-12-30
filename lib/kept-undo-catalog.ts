@@ -137,6 +137,7 @@ export function emptyKeptUndos(): RestoreUndoKeptUndos {
     reviewBulkMove: null,
     shoppingExtra: null,
     bulkPantry: null,
+    pantryMerge: null,
     shoppingTrip: null,
   };
 }

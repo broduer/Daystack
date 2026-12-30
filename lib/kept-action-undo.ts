@@ -5,6 +5,7 @@ import { createKeptUndoStore, type KeptUndoStore } from "./kept-undo-store";
 import { restockPurchaseSchema, type RestockPurchase } from "./pantry";
 import type { PantryAddUndoToken, RestockCompleted } from "./pantry-actions";
 import type { BulkPantryChange } from "./pantry-bulk";
+import type { PantryMergeChange } from "./pantry-merge";
 import {
   shoppingRowSchema,
   type ShoppingRowMemory,
@@ -801,6 +802,75 @@ export function createBulkPantryUndoRecord(
   return { savedAt: now.toISOString(), title: bulkPantryUndoTitle(payload), payload };
 }
 
+/* ---------- Pantry merge ---------- */
+
+export interface PantryMergeUndoPayload {
+  change: PantryMergeChange;
+}
+
+const pantryMergeFoldedHistorySchema = z.object({
+  id: z.string().min(1).max(120),
+  itemId: z.string().min(1),
+  itemTitle: z.string().min(1).max(200),
+});
+
+const pantryMergeChangeSchema = z.object({
+  survivorId: z.string().min(1),
+  survivorBefore: itemSchema,
+  survivorAfter: itemSchema,
+  removed: z
+    .array(
+      z.object({
+        item: itemSchema,
+        index: z.number().int().min(0),
+      }),
+    )
+    .min(1)
+    .max(99),
+  historyEntryIds: z.array(z.string().min(1).max(120)).max(100).default([]),
+  foldedHistory: z.array(pantryMergeFoldedHistorySchema).max(500).default([]),
+  removedPurchases: z.array(restockPurchaseSchema).max(100).default([]),
+});
+
+const pantryMergePayloadSchema = z.object({
+  change: pantryMergeChangeSchema,
+});
+
+export const pantryMergeUndoStore = createActionUndoStore<PantryMergeUndoPayload>(
+  KEPT_UNDO_KEYS.pantryMerge,
+  (value) => {
+    const parsed = pantryMergePayloadSchema.safeParse(value);
+    if (!parsed.success) return null;
+    const change = parsed.data.change as PantryMergeChange;
+    if (
+      change.survivorId !== change.survivorBefore.id ||
+      change.survivorId !== change.survivorAfter.id
+    ) {
+      return null;
+    }
+    if (change.removed.some((entry) => entry.item.id === change.survivorId)) return null;
+    if (new Set(change.removed.map((entry) => entry.item.id)).size !== change.removed.length) {
+      return null;
+    }
+    return { change };
+  },
+);
+
+export function pantryMergeItemCount(payload: PantryMergeUndoPayload): number {
+  return payload.change.removed.length + 1;
+}
+
+export function pantryMergeUndoTitle(payload: PantryMergeUndoPayload): string {
+  return `Pantry merge (${pantryMergeItemCount(payload)} items)`;
+}
+
+export function createPantryMergeUndoRecord(
+  payload: PantryMergeUndoPayload,
+  now: Date = new Date(),
+): KeptActionRecord<PantryMergeUndoPayload> {
+  return { savedAt: now.toISOString(), title: pantryMergeUndoTitle(payload), payload };
+}
+
 /** Every kept action slot, keyed for typed table-driven record and undo calls. */
 export interface PantryKeptActionPayloadMap {
   deletedItem: DeletedItemUndoPayload;
@@ -816,6 +886,7 @@ export interface PantryKeptActionPayloadMap {
   reviewBulkMove: ReviewBulkMoveUndoPayload;
   shoppingExtra: ShoppingExtraUndoPayload;
   bulkPantry: BulkPantryUndoPayload;
+  pantryMerge: PantryMergeUndoPayload;
 }
 
 export type PantryKeptActionId = keyof PantryKeptActionPayloadMap;
