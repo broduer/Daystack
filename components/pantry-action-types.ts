@@ -1,6 +1,7 @@
 import type { PantryKeptUndoRecorder } from "@/lib/kept-action-undo";
 import type { PantryDataState } from "@/lib/pantry-actions";
 import type { PantryStoredSections } from "@/lib/pantry-store";
+import type { PantryWeekPlan } from "@/lib/pantry-week-plan";
 import type { PersistedState } from "@/lib/storage";
 
 export interface PantryActionOptions {
@@ -8,6 +9,9 @@ export interface PantryActionOptions {
   commit: (next: PersistedState) => void;
   getPantrySections: () => PantryStoredSections;
   setPantrySections: (sections: Partial<PantryStoredSections>) => void;
+  /** Offline use-it-up week plan stored beside the Pantry sections. */
+  getWeekPlan?: () => PantryWeekPlan;
+  setWeekPlan?: (next: PantryWeekPlan) => void;
   /** Records kept Undo copies and prunes stale ones after Pantry changes. */
   keptUndo?: PantryKeptUndoRecorder;
 }

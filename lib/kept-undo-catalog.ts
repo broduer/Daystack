@@ -13,6 +13,11 @@ import {
   type RestoreUndoSummary,
 } from "./restore-undo";
 import {
+  loadStoredSafetyUndo,
+  safetyUndoSummary,
+  type SafetyUndoSummary,
+} from "./safety-undo";
+import {
   loadStoredShoppingTripSummary,
   parseShoppingTripSummary,
   SHOPPING_TRIP_SUMMARY_STORAGE_KEY,
@@ -61,6 +66,29 @@ export function restoreKeptUndoCopyMeta(
     },
     failureTitle: "Could not undo restore",
     failureChanged: "The saved restore snapshot can no longer be applied.",
+  };
+}
+
+/** Copy wording for the one 24-hour safety copy kept before Reset All or Load Demo. */
+export function safetyKeptUndoCopyMeta(
+  summary: Pick<SafetyUndoSummary, "kind" | "cardCount">,
+): KeptUndoCopyMeta {
+  const action = summary.kind === "reset" ? "Reset All" : "Load Demo";
+  const cards = summary.cardCount === 1 ? "card" : "cards";
+  return {
+    command: `Safety Undo (${action}, ${summary.cardCount} ${cards})`,
+    notice: {
+      message: `${action} safety copy (${summary.cardCount} ${cards}) is kept for Undo for 24 hours.`,
+      actionLabel: `Undo ${action}`,
+    },
+    success: {
+      title: `${action} undone`,
+      description:
+        "All cards, Sunday Reset checklist, and saved sections are back as they were before.",
+      tone: "success",
+    },
+    failureTitle: "Could not undo safety copy",
+    failureChanged: "The saved safety copy can no longer be applied.",
   };
 }
 
@@ -138,6 +166,8 @@ export function emptyKeptUndos(): RestoreUndoKeptUndos {
     shoppingExtra: null,
     bulkPantry: null,
     pantryMerge: null,
+    cardMerge: null,
+    pantryWeekPlan: null,
     shoppingTrip: null,
   };
 }
@@ -196,6 +226,21 @@ export function loadKeptUndoRecoveryEntries(
   now: Date = new Date(),
 ): KeptUndoRecoveryEntry[] {
   const entries: KeptUndoRecoveryEntry[] = [];
+
+  const safety = loadStoredSafetyUndo(storage, now);
+  if (safety) {
+    const summary = safetyUndoSummary(safety);
+    entries.push({
+      id: "safety",
+      label: "Safety undo",
+      restores:
+        "Cards, Sunday Reset checklist, and saved sections from before the last Reset All or Load Demo",
+      savedAt: summary.savedAt,
+      expiresAt: summary.expiresAt,
+      fingerprint: keptUndoContentFingerprint("safety", safety),
+      copy: safetyKeptUndoCopyMeta(summary),
+    });
+  }
 
   const restore = loadStoredRestoreUndo(storage, now);
   if (restore) {

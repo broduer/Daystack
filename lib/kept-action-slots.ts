@@ -18,6 +18,12 @@ import {
   createPantryAddUndoRecord,
   createPantryMergeUndoRecord,
   pantryMergeItemCount,
+  cardMergeUndoStore,
+  cardMergeItemCount,
+  createCardMergeUndoRecord,
+  createPantryWeekPlanUndoRecord,
+  pantryWeekPlanUndoStore,
+  pantryWeekPlanUndoTitle,
   createRepeatUndoRecord,
   createRestockUndoRecord,
   createReviewBulkMoveUndoRecord,
@@ -45,6 +51,8 @@ import {
   type KeptActionRecord,
   type PantryAddUndoPayload,
   type PantryMergeUndoPayload,
+  type CardMergeUndoPayload,
+  type PantryWeekPlanUndoPayload,
   type PantryKeptActionId,
   type PantryKeptActionPayloadMap,
   type RepeatUndoPayload,
@@ -68,6 +76,8 @@ import {
   createFocusClearUndoRecord,
   focusClearUndoStore,
 } from "./focus-clear-undo";
+import { undoCardMerge } from "./card-merge";
+import { undoPantryWeekPlanChange } from "./pantry-week-plan";
 import { restoreFocusHistory, type FocusLogEntry } from "./focus-log";
 import { removeRestockPurchase } from "./pantry";
 import {
@@ -1084,6 +1094,89 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
         const itemId = restockUndoTargetItemId(restock.payload as RestockUndoPayload);
         if (ids.has(itemId)) clearSlot("restock");
       }
+    },
+  }),
+  defineActionSlot<CardMergeUndoPayload>({
+    id: "cardMerge",
+    store: cardMergeUndoStore,
+    buildRecord: (payload, _title, now) => createCardMergeUndoRecord(payload, now),
+    apply: (data, payload, now) => {
+      if (!isKeptActionPayloadUsable("cardMerge", payload, data, now)) return null;
+      const next = undoCardMerge(data, payload.change, now);
+      return next === data ? null : next;
+    },
+    recovery: (record) => {
+      const count = cardMergeItemCount(record.payload);
+      return {
+        label: `Card merge (${count} cards)`,
+        restores: `${count} merged cards split back with repeat and history`,
+      };
+    },
+    copy: (record) => {
+      const count = cardMergeItemCount(record.payload);
+      return {
+        command: `Card merge (${count} cards)`,
+        notice: {
+          message: `Card merge (${count} cards) is kept for Undo for 24 hours.`,
+          actionLabel: "Undo merge",
+        },
+        success: {
+          title: "Card merge undone",
+          description: "The merged cards are back with their repeat and history.",
+          tone: "success",
+        },
+        failureTitle: "Could not undo card merge",
+        failureChanged: "A merged card changed after the merge.",
+      };
+    },
+    afterRecord: (payload, getRecord, clearSlot) => {
+      const ids = new Set([
+        payload.change.survivorId,
+        ...payload.change.removed.map((entry) => entry.item.id),
+      ]);
+      const shopping = getRecord("shoppingRow");
+      if (shopping) {
+        const itemId = (shopping.payload as ShoppingRowUndoPayload).token.itemId;
+        if (ids.has(itemId)) clearSlot("shoppingRow");
+      }
+      const restock = getRecord("restock");
+      if (restock) {
+        const itemId = restockUndoTargetItemId(restock.payload as RestockUndoPayload);
+        if (ids.has(itemId)) clearSlot("restock");
+      }
+    },
+  }),
+  defineActionSlot<PantryWeekPlanUndoPayload>({
+    id: "pantryWeekPlan",
+    store: pantryWeekPlanUndoStore,
+    buildRecord: (payload, _title, now) => createPantryWeekPlanUndoRecord(payload, now),
+    apply: (data, payload, now) => {
+      if (!isKeptActionPayloadUsable("pantryWeekPlan", payload, data, now)) return null;
+      return undoPantryWeekPlanChange(data, payload.change);
+    },
+    recovery: (record) => {
+      const title = pantryWeekPlanUndoTitle(record.payload);
+      return {
+        label: "Use-it-up week plan",
+        restores: `${title} assignments and added shopping ingredients`,
+      };
+    },
+    copy: (record) => {
+      const title = pantryWeekPlanUndoTitle(record.payload);
+      return {
+        command: title,
+        notice: {
+          message: `${title} is kept for Undo for 24 hours.`,
+          actionLabel: "Undo week plan",
+        },
+        success: {
+          title: "Week plan undone",
+          description: "The week plan and shopping list are back as they were.",
+          tone: "success",
+        },
+        failureTitle: "Could not undo week plan",
+        failureChanged: "The week plan or shopping list changed after the copy was made.",
+      };
     },
   }),
 ];

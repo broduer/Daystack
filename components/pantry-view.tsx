@@ -24,6 +24,8 @@ import { PantryHistoryPanel, PantryRowHistory } from "@/components/pantry-histor
 import { PantryShoppingPanel } from "@/components/pantry-shopping-panel";
 import { PantryRestockCards } from "@/components/pantry-restock-cards";
 import { PantryMealIdeas } from "@/components/pantry-meal-ideas";
+import { PantryWeekPlanSection } from "@/components/pantry-week-plan";
+import { SafetyReplaceDialog } from "@/components/safety-replace-dialog";
 import { MergePantryDialog, PantryDuplicateTidy } from "@/components/pantry-merge";
 import {
   AddPantryDialog,
@@ -102,6 +104,7 @@ export function PantryView() {
     completeRestockPurchase,
     bulkEditPantryItems,
     mergePantryItems,
+    safetyUndo,
   } = useApp();
   const complete = useCompletion();
   const { toast } = useToast();
@@ -119,6 +122,7 @@ export function PantryView() {
   const [bulkError, setBulkError] = React.useState<string | null>(null);
   const [mergePreview, setMergePreview] = React.useState<PantryMergePreviewOk | null>(null);
   const [mergeError, setMergeError] = React.useState<string | null>(null);
+  const [replaceSafetyOpen, setReplaceSafetyOpen] = React.useState(false);
   const mergeSectionRef = React.useRef<HTMLDivElement>(null);
   const handledCommandRef = React.useRef<string | null>(null);
   const searchParams = useSearchParams();
@@ -305,8 +309,41 @@ export function PantryView() {
   };
 
   const handleDemo = () => {
+    if (safetyUndo) {
+      setReplaceSafetyOpen(true);
+      return;
+    }
     const count = loadDemo();
+    if (count < 0) {
+      if (safetyUndo) setReplaceSafetyOpen(true);
+      else {
+        toast({
+          title: "Could not save a safety copy",
+          description: "Nothing changed. Free some browser storage and try again.",
+          tone: "danger",
+        });
+      }
+      return;
+    }
     toast({ title: "Demo mode loaded", description: `${count} cards are ready, including a stocked pantry.`, tone: "success" });
+  };
+
+  const confirmReplaceSafety = () => {
+    const count = loadDemo({ replaceSafety: true });
+    setReplaceSafetyOpen(false);
+    if (count >= 0) {
+      toast({
+        title: "Demo mode loaded",
+        description: `${count} cards are ready, including a stocked pantry. A safety copy of your previous data is kept for 24 hours.`,
+        tone: "success",
+      });
+    } else {
+      toast({
+        title: "Could not save a safety copy",
+        description: "Nothing changed. Free some browser storage and try again.",
+        tone: "danger",
+      });
+    }
   };
 
   const handleDeleteConfirm = () => {
@@ -512,6 +549,8 @@ export function PantryView() {
               </section>
 
               <PantryMealIdeas items={items} now={now} />
+
+              <PantryWeekPlanSection items={items} now={now} />
 
               <section aria-labelledby="all-items-title">
                 <SectionTitle
@@ -798,6 +837,14 @@ export function PantryView() {
           onSave={handleRestockEditSave}
         />
       ) : null}
+
+      <SafetyReplaceDialog
+        open={replaceSafetyOpen}
+        kind="demo"
+        savedAt={safetyUndo?.savedAt ?? null}
+        onClose={() => setReplaceSafetyOpen(false)}
+        onConfirm={confirmReplaceSafety}
+      />
 
       <AddPantryDialog
         open={addOpen}

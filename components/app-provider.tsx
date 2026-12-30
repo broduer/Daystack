@@ -32,8 +32,15 @@ import {
   type RestoreUndoSummary,
 } from "@/lib/restore-undo";
 import {
+  loadStoredSafetyUndo,
+  safetyUndoSummary,
+  type SafetyUndoRecord,
+  type SafetyUndoSummary,
+} from "@/lib/safety-undo";
+import {
   compareKeptUndoNewestFirst,
   restoreKeptUndoCopyMeta,
+  safetyKeptUndoCopyMeta,
   shoppingTripKeptUndoCopyMeta,
   type KeptUndoRecoveryId,
 } from "@/lib/kept-undo-catalog";
@@ -73,6 +80,8 @@ import { useKeptUndoSlots } from "@/components/use-kept-undo-slots";
 import { useKeptClearUndoApi } from "@/components/use-kept-clear-undos";
 import { useKeptPantryUndoApi } from "@/components/use-kept-pantry-undos";
 import { useRestoreUndo } from "@/components/use-restore-undo";
+import { useSafetyUndo } from "@/components/use-safety-undo";
+import { usePantryWeekPlanStore } from "@/components/use-pantry-week-plan-store";
 import { useResetAndDemo } from "@/components/use-reset-and-demo";
 import type { RestoreChoices } from "@/lib/backup-restore";
 import type { BackupRestoreSession } from "@/lib/backup-restore-session";
@@ -109,8 +118,17 @@ import type {
   ShoppingExtrasState,
 } from "@/lib/shopping-extras";
 import type { BulkPantryEditInput } from "@/lib/pantry-bulk";
-import type { BulkPantryEditOutcome, PantryMergeOutcome } from "@/lib/pantry-actions";
+import type {
+  BulkPantryEditOutcome,
+  PantryDataState,
+  PantryMergeOutcome,
+} from "@/lib/pantry-actions";
 import type { PantryMergePreviewOk } from "@/lib/pantry-merge";
+import type { CardMergeOutcome, CardMergePreviewOk } from "@/lib/card-merge";
+import type {
+  PantryWeekPlan,
+  PantryWeekPlanOutcome,
+} from "@/lib/pantry-week-plan";
 import type { ItemHistoryEntry } from "@/lib/item-history";
 import type { ShoppingState, ShoppingUndoToken } from "@/lib/shopping";
 import type {
@@ -224,6 +242,13 @@ interface AppContextValue {
   bulkEditPantryItems: (input: BulkPantryEditInput) => BulkPantryEditOutcome;
   /** Applies a previewed merge of same-name, same-unit active Food rows. */
   mergePantryItems: (preview: PantryMergePreviewOk) => PantryMergeOutcome;
+  /** Applies a previewed merge of same-title, same-type, same-unit active cards. */
+  mergeCards: (preview: CardMergePreviewOk) => CardMergeOutcome<PantryDataState>;
+  /** Offline use-it-up week plan, stored beside Pantry sections. */
+  weekPlan: PantryWeekPlan;
+  planPantryWeek: () => PantryWeekPlanOutcome<PantryDataState>;
+  assignPantryWeekItem: (itemId: string, dayKey: string) => PantryWeekPlanOutcome<PantryDataState>;
+  addWeekPlanMissing: () => PantryWeekPlanOutcome<PantryDataState>;
   /** Got it on a normal shopping row: removes it and returns Undo state. */
   gotShoppingItem: (entry: ShoppingItem) => ShoppingUndoToken | null;
   /** Not found on a normal shopping row: keeps and marks it, with Undo state. */
@@ -258,8 +283,14 @@ interface AppContextValue {
   undoRestockCompletion: (completed: RestockCompleted) => boolean;
   adjustQuantity: (id: string, delta: number) => void;
   toggleResetStep: (stepId: string) => void;
-  loadDemo: () => number;
-  resetAll: () => void;
+  /** Refuses with -1 when an active safety copy needs replacement confirmation. */
+  loadDemo: (options?: { replaceSafety?: boolean }) => number;
+  /** Refuses when an active safety copy needs replacement confirmation, or returns false when no safety copy could be saved. */
+  resetAll: (options?: { replaceSafety?: boolean }) => boolean;
+  /** The one 24-hour safety copy kept before Reset All or Load Demo. */
+  safetyUndo: SafetyUndoSummary | null;
+  undoSafety: (expectedToken?: string) => boolean;
+  getSafetyUndoToken: () => string | null;
   exportBackup: () => string;
   /** Snapshots local data with a parsed file for preview, confirm, and cancel. */
   createRestoreSession: (parsed: ParsedBackup, choices?: RestoreChoices) => BackupRestoreSession;
@@ -301,6 +332,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearLocal: clearPantryLocal,
   } = usePantryStore();
   const {
+    weekPlan,
+    getWeekPlan,
+    setWeekPlan,
+    hydrate: hydrateWeekPlan,
+    clearLocal: clearWeekPlanLocal,
+  } = usePantryWeekPlanStore();
+  const {
     entries: reviewLog,
     hydrate: hydrateReviewLog,
     getEntries: getReviewLogEntries,
@@ -336,6 +374,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     commit,
     getPantrySections,
     setPantrySections,
+    getWeekPlan,
+    setWeekPlan,
   });
   const clearUndoAccess = React.useMemo(
     () => ({
@@ -415,6 +455,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearKeptUndos,
     onSaveFailed: handleKeptUndoSaveFailed,
   });
+  const {
+    info: safetyUndo,
+    capture: captureSafetyUndo,
+    save: saveSafetyUndo,
+    undo: undoSafety,
+    undoWithReason: undoSafetyWithReason,
+    getToken: getSafetyUndoToken,
+    hasActiveCopy: hasActiveSafetyCopy,
+  } = useSafetyUndo({
+    stateRef,
+    commit,
+    getPantrySections,
+    setPantrySections,
+    getReminderEntries,
+    setReminderEntries,
+    getReviewEntries: getReviewLogEntries,
+    setReviewEntries: setReviewLogEntries,
+    getWeekPlan,
+    setWeekPlan,
+    clearKeptUndos,
+    onSaveFailed: handleKeptUndoSaveFailed,
+  });
   const { exportBackup, createRestoreSession, applyRestore } = useBackupTools({
     stateRef,
     commit,
@@ -433,6 +495,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     commit,
     getPantrySections,
     setPantrySections,
+    getWeekPlan,
+    setWeekPlan,
     keptUndo: pantryKeptUndoRecorder,
   });
 
@@ -491,18 +555,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (id: KeptUndoRecoveryId, expectedToken?: string): KeptUndoOutcome => {
       if (id === "restore") return undoRestoreWithReason(expectedToken);
       if (id === "shoppingTrip") return undoShoppingTripSummary(expectedToken);
+      if (id === "safety") return undoSafetyWithReason(expectedToken);
       return keptUndoSlots.undoWithReason(id, expectedToken);
     },
-    [undoRestoreWithReason, undoShoppingTripSummary, keptUndoSlots.undoWithReason],
+    [undoRestoreWithReason, undoShoppingTripSummary, undoSafetyWithReason, keptUndoSlots.undoWithReason],
   );
 
   const getKeptUndoCopyToken = React.useCallback(
     (id: KeptUndoRecoveryId): string | null => {
       if (id === "restore") return getRestoreUndoToken();
       if (id === "shoppingTrip") return getShoppingTripUndoToken();
+      if (id === "safety") return getSafetyUndoToken();
       return keptUndoSlots.token(id);
     },
-    [getRestoreUndoToken, getShoppingTripUndoToken, keptUndoSlots.token],
+    [getRestoreUndoToken, getShoppingTripUndoToken, getSafetyUndoToken, keptUndoSlots.token],
   );
 
   const getKeptUndoCopyMeta = React.useCallback(
@@ -519,6 +585,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         try {
           const stored = loadStoredShoppingTripSummary(getBrowserUndoStorage(), new Date());
           return stored ? shoppingTripKeptUndoCopyMeta(stored) : null;
+        } catch {
+          return null;
+        }
+      }
+      if (id === "safety") {
+        try {
+          const stored = loadStoredSafetyUndo(getBrowserUndoStorage(), new Date());
+          return stored ? safetyKeptUndoCopyMeta(safetyUndoSummary(stored)) : null;
         } catch {
           return null;
         }
@@ -557,8 +631,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         copy: shoppingTripKeptUndoCopyMeta(shoppingTripCopy),
       });
     }
+    const safetyToken = getSafetyUndoToken();
+    if (safetyUndo && safetyToken) {
+      let storedSafety: SafetyUndoRecord | null = null;
+      try {
+        storedSafety = loadStoredSafetyUndo(getBrowserUndoStorage(), now);
+      } catch {
+        storedSafety = null;
+      }
+      list.push({
+        id: "safety",
+        token: safetyToken,
+        savedAt: safetyUndo.savedAt,
+        expiresAt: safetyUndo.expiresAt,
+        fingerprint: storedSafety ? keptUndoContentFingerprint("safety", storedSafety) : "",
+        copy: safetyKeptUndoCopyMeta(safetyUndo),
+      });
+    }
     return list.sort(compareKeptUndoNewestFirst);
-  }, [keptUndoSlots.copies, restoreUndo, getRestoreUndoToken, shoppingTripCopy]);
+  }, [
+    keptUndoSlots.copies,
+    restoreUndo,
+    getRestoreUndoToken,
+    shoppingTripCopy,
+    safetyUndo,
+    getSafetyUndoToken,
+  ]);
 
   const liveKeptCopies = React.useCallback(
     (now: Date): KeptUndoActiveCopy[] => {
@@ -598,9 +696,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           copy: shoppingTripKeptUndoCopyMeta(storedTrip),
         });
       }
+      let storedSafety: SafetyUndoRecord | null = null;
+      try {
+        storedSafety = loadStoredSafetyUndo(storage, now);
+      } catch {
+        storedSafety = null;
+      }
+      const safetyToken = getSafetyUndoToken();
+      if (storedSafety && safetyToken) {
+        const summary = safetyUndoSummary(storedSafety);
+        list.push({
+          id: "safety",
+          token: safetyToken,
+          savedAt: summary.savedAt,
+          expiresAt: summary.expiresAt,
+          fingerprint: keptUndoContentFingerprint("safety", storedSafety),
+          copy: safetyKeptUndoCopyMeta(summary),
+        });
+      }
       return list.sort(compareKeptUndoNewestFirst);
     },
-    [keptUndoSlots.liveCopies, getRestoreUndoToken],
+    [keptUndoSlots.liveCopies, getRestoreUndoToken, getSafetyUndoToken],
   );
 
   const undoNewestKeptCopy = React.useCallback(
@@ -642,7 +758,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               ? undoShoppingTripSummary()
               : entry.id === "restore"
                 ? undoRestoreWithReason()
-                : { undone: false, reason: "missing" };
+                : entry.id === "safety"
+                  ? undoSafetyWithReason()
+                  : { undone: false, reason: "missing" };
         if (!outcome.undone) {
           return {
             undone,
@@ -654,7 +772,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       return { undone, total: list.length };
     },
-    [undoKeptCopy, undoShoppingTripSummary, undoRestoreWithReason],
+    [undoKeptCopy, undoShoppingTripSummary, undoRestoreWithReason, undoSafetyWithReason],
   );
 
   // Load once from local storage after mount, so server and client HTML match.
@@ -672,8 +790,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     hydrateReviewLog();
     hydrateReminderHistory();
     hydratePantry();
+    hydrateWeekPlan();
     setHydrated(true);
-  }, [hydrateReviewLog, hydrateReminderHistory, hydratePantry]);
+  }, [hydrateReviewLog, hydrateReminderHistory, hydratePantry, hydrateWeekPlan]);
 
   // Drop kept copies that can no longer restore after any card, stock, or status change.
   React.useEffect(() => {
@@ -684,6 +803,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       itemHistory,
       shoppingState,
       shoppingExtras,
+      weekPlan,
     });
   }, [
     hydrated,
@@ -692,6 +812,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     itemHistory,
     shoppingState,
     shoppingExtras,
+    weekPlan,
     pantryKeptUndoRecorder,
   ]);
 
@@ -893,16 +1014,61 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearReviewLogLocal();
     clearReminderLocal();
     clearPantryLocal(options);
+    clearWeekPlanLocal();
     clearStoredShoppingTripDraft();
     clearStoredShoppingTripSummary();
     clearBrowserStorageValue(BACKUP_HEALTH_STORAGE_KEY);
-  }, [clearKeptUndos, clearRestoreUndo, clearReviewLogLocal, clearReminderLocal, clearPantryLocal]);
+  }, [
+    clearKeptUndos,
+    clearRestoreUndo,
+    clearReviewLogLocal,
+    clearReminderLocal,
+    clearPantryLocal,
+    clearWeekPlanLocal,
+  ]);
 
-  const { toggleResetStep, loadDemo, resetAll } = useResetAndDemo({
+  const {
+    toggleResetStep,
+    loadDemo: performLoadDemo,
+    resetAll: performResetAll,
+  } = useResetAndDemo({
     stateRef,
     commit,
     clearLocalData: clearLocalLogs,
   });
+
+  /** Saves the single safety copy before replacing cards or sections. */
+  const saveSafetyBeforeAction = React.useCallback(
+    (kind: "reset" | "demo"): boolean => {
+      try {
+        const record = captureSafetyUndo(kind);
+        return saveSafetyUndo(record);
+      } catch (error) {
+        console.warn("[daystack] Could not capture the safety Undo snapshot.", error);
+        return false;
+      }
+    },
+    [captureSafetyUndo, saveSafetyUndo],
+  );
+
+  const loadDemo = React.useCallback(
+    (options?: { replaceSafety?: boolean }): number => {
+      if (hasActiveSafetyCopy() && !options?.replaceSafety) return -1;
+      if (!saveSafetyBeforeAction("demo")) return -1;
+      return performLoadDemo();
+    },
+    [hasActiveSafetyCopy, saveSafetyBeforeAction, performLoadDemo],
+  );
+
+  const resetAll = React.useCallback(
+    (options?: { replaceSafety?: boolean }): boolean => {
+      if (hasActiveSafetyCopy() && !options?.replaceSafety) return false;
+      if (!saveSafetyBeforeAction("reset")) return false;
+      performResetAll();
+      return true;
+    },
+    [hasActiveSafetyCopy, saveSafetyBeforeAction, performResetAll],
+  );
 
   const value = React.useMemo<AppContextValue>(
     () => ({
@@ -936,9 +1102,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       itemHistory,
       shoppingState,
       shoppingExtras,
+      weekPlan,
       toggleResetStep,
       loadDemo,
       resetAll,
+      safetyUndo,
+      undoSafety,
+      getSafetyUndoToken,
       exportBackup,
       createRestoreSession,
       applyRestore,
@@ -977,9 +1147,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       itemHistory,
       shoppingState,
       shoppingExtras,
+      weekPlan,
       toggleResetStep,
       loadDemo,
       resetAll,
+      safetyUndo,
+      undoSafety,
+      getSafetyUndoToken,
       exportBackup,
       createRestoreSession,
       applyRestore,

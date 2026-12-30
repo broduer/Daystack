@@ -31,6 +31,18 @@ import type { ShoppingUndoToken } from "@/lib/shopping";
 import type { ManualShoppingExtra, ShoppingExtraInput } from "@/lib/shopping-extras";
 import { uid } from "@/lib/utils";
 import type { PantryActionDeps } from "@/components/pantry-action-types";
+import {
+  applyCardMerge,
+  type CardMergeOutcome,
+  type CardMergePreviewOk,
+} from "@/lib/card-merge";
+import {
+  applyAddWeekPlanMissing,
+  applyAssignWeekPlanItem,
+  applyPlanUseItUpWeek,
+  type PantryWeekPlanOutcome,
+} from "@/lib/pantry-week-plan";
+import type { PantryDataState } from "@/lib/pantry-actions";
 
 /** Auto shopping list row marks, Pantry offers, and shopping trip actions. */
 export function usePantryShoppingActions({
@@ -182,12 +194,54 @@ export function usePantryShoppingActions({
     [applyPantryData, readPantryData, keptUndo],
   );
 
+  const mergeCards = React.useCallback(
+    (preview: CardMergePreviewOk): CardMergeOutcome<PantryDataState> => {
+      const outcome = applyCardMerge(readPantryData(), preview, new Date(), uid);
+      if (!outcome.ok) return outcome;
+      applyPantryData(outcome.data);
+      keptUndo?.record("cardMerge", { change: outcome.change });
+      return outcome;
+    },
+    [applyPantryData, readPantryData, keptUndo],
+  );
+
+  const planPantryWeek = React.useCallback((): PantryWeekPlanOutcome<PantryDataState> => {
+    const outcome = applyPlanUseItUpWeek(readPantryData(), new Date(), uid);
+    if (!outcome.ok) return outcome;
+    applyPantryData(outcome.data);
+    keptUndo?.record("pantryWeekPlan", { change: outcome.change });
+    return outcome;
+  }, [applyPantryData, readPantryData, keptUndo]);
+
+  const assignPantryWeekItem = React.useCallback(
+    (itemId: string, dayKey: string): PantryWeekPlanOutcome<PantryDataState> => {
+      const outcome = applyAssignWeekPlanItem(readPantryData(), itemId, dayKey, new Date());
+      if (!outcome.ok) return outcome;
+      applyPantryData(outcome.data);
+      keptUndo?.record("pantryWeekPlan", { change: outcome.change });
+      return outcome;
+    },
+    [applyPantryData, readPantryData, keptUndo],
+  );
+
+  const addWeekPlanMissing = React.useCallback((): PantryWeekPlanOutcome<PantryDataState> => {
+    const outcome = applyAddWeekPlanMissing(readPantryData(), new Date(), uid);
+    if (!outcome.ok) return outcome;
+    applyPantryData(outcome.data);
+    keptUndo?.record("pantryWeekPlan", { change: outcome.change });
+    return outcome;
+  }, [applyPantryData, readPantryData, keptUndo]);
+
   return React.useMemo(
     () => ({
       addShoppingExtra,
       removeShoppingExtra,
       bulkEditPantryItems,
       mergePantryItems,
+      mergeCards,
+      planPantryWeek,
+      assignPantryWeekItem,
+      addWeekPlanMissing,
       gotShoppingItem,
       markShoppingNotFound,
       clearShoppingNotFound,
@@ -203,6 +257,10 @@ export function usePantryShoppingActions({
       removeShoppingExtra,
       bulkEditPantryItems,
       mergePantryItems,
+      mergeCards,
+      planPantryWeek,
+      assignPantryWeekItem,
+      addWeekPlanMissing,
       gotShoppingItem,
       markShoppingNotFound,
       clearShoppingNotFound,

@@ -27,6 +27,7 @@ import { WeekReviewPanel } from "@/components/week-review-panel";
 import { FocusHeatmap } from "@/components/focus-heatmap";
 import { CalendarReminderCard } from "@/components/calendar-settings";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { SafetyReplaceDialog } from "@/components/safety-replace-dialog";
 import { FieldLabel, Input } from "@/components/ui/input";
 import { ConnectorHelpers } from "@/components/connector-helpers";
 import { useApp } from "@/components/app-provider";
@@ -82,7 +83,7 @@ function weekRangeLabel(days: WeekDay[]): string {
 
 export function WeekView() {
   const router = useRouter();
-  const { items, reset, hydrated, toggleResetStep, loadDemo, undoKeptCopy } = useApp();
+  const { items, reset, hydrated, toggleResetStep, loadDemo, undoKeptCopy, safetyUndo } = useApp();
   const {
     history: focusHistory,
     focusHistoryUndo,
@@ -100,6 +101,7 @@ export function WeekView() {
   const [selectedKey, setSelectedKey] = React.useState<string | null>(null);
   const [goalDraft, setGoalDraft] = React.useState(String(goalMinutes));
   const [confirmClear, setConfirmClear] = React.useState(false);
+  const [replaceSafetyOpen, setReplaceSafetyOpen] = React.useState(false);
 
   const activeSelectedKey =
     selectedKey && days.some((day) => day.key === selectedKey) ? selectedKey : todayDateKey;
@@ -200,8 +202,41 @@ export function WeekView() {
   };
 
   const handleDemo = () => {
+    if (safetyUndo) {
+      setReplaceSafetyOpen(true);
+      return;
+    }
     const count = loadDemo();
+    if (count < 0) {
+      if (safetyUndo) setReplaceSafetyOpen(true);
+      else {
+        toast({
+          title: "Could not save a safety copy",
+          description: "Nothing changed. Free some browser storage and try again.",
+          tone: "danger",
+        });
+      }
+      return;
+    }
     toast({ title: "Demo mode loaded", description: `${count} cards are ready, with a full week to explore.`, tone: "success" });
+  };
+
+  const confirmReplaceSafety = () => {
+    const count = loadDemo({ replaceSafety: true });
+    setReplaceSafetyOpen(false);
+    if (count >= 0) {
+      toast({
+        title: "Demo mode loaded",
+        description: `${count} cards are ready, with a full week to explore. A safety copy of your previous data is kept for 24 hours.`,
+        tone: "success",
+      });
+    } else {
+      toast({
+        title: "Could not save a safety copy",
+        description: "Nothing changed. Free some browser storage and try again.",
+        tone: "danger",
+      });
+    }
   };
 
   if (!hydrated) return null;
@@ -665,6 +700,13 @@ export function WeekView() {
         description={`This removes ${focusHistory.length === 1 ? "1 finished focus session" : `${focusHistory.length} finished focus sessions`} from this device. Focus totals and the week chart start from zero. You can undo this for 24 hours after clearing.`}
         confirmLabel="Clear history"
         onConfirm={handleClearHistory}
+      />
+      <SafetyReplaceDialog
+        open={replaceSafetyOpen}
+        kind="demo"
+        savedAt={safetyUndo?.savedAt ?? null}
+        onClose={() => setReplaceSafetyOpen(false)}
+        onConfirm={confirmReplaceSafety}
       />
     </div>
   );

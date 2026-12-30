@@ -15,7 +15,13 @@ import {
 } from "./kept-undo";
 import { KEPT_UNDO_KEYS, type KeptUndoKeyName } from "./kept-undo-keys";
 import { undoShoppingTrip, type PantryDataState } from "./pantry-actions";
+import {
+  PANTRY_WEEK_PLAN_STORAGE_KEY,
+  emptyPantryWeekPlan,
+  parsePantryWeekPlan,
+} from "./pantry-week-plan";
 import { parseRestoreUndo, RESTORE_UNDO_STORAGE_KEY } from "./restore-undo";
+import { parseSafetyUndo, SAFETY_UNDO_STORAGE_KEY } from "./safety-undo";
 import {
   parseShoppingTripSummary,
   SHOPPING_TRIP_SUMMARY_STORAGE_KEY,
@@ -124,13 +130,14 @@ function cloneValue<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function toPantryData(local: BackupPreviewLocal): PantryDataState {
+function toPantryData(local: BackupPreviewLocal, weekPlan = emptyPantryWeekPlan()): PantryDataState {
   return {
     items: cloneValue(local.items),
     restockState: cloneValue(local.sections.restockState),
     itemHistory: cloneValue(local.sections.itemHistory),
     shoppingState: cloneValue(local.sections.shoppingState),
     shoppingExtras: cloneValue(local.sections.shoppingExtras),
+    weekPlan,
   };
 }
 
@@ -235,6 +242,29 @@ function applyKeptUndoCopy(input: KeptUndoPreviewInput): KeptUndoApplyResult {
     };
   }
 
+  if (id === "safety") {
+    const read = readRawValue(input.readRaw, SAFETY_UNDO_STORAGE_KEY);
+    if (!read.ok) return failure("unavailable");
+    if (read.raw === null) return failure("missing");
+    const record = parseSafetyUndo(read.raw, now);
+    if (!record) return failure("changed");
+    if (record.savedAt !== savedAt) return failure("replaced");
+    if (
+      input.fingerprint !== undefined &&
+      keptUndoContentFingerprint("safety", record) !== input.fingerprint
+    ) {
+      return failure("replaced");
+    }
+    return {
+      ok: true,
+      next: {
+        items: cloneValue(record.snapshot.items),
+        reset: cloneValue(record.snapshot.reset),
+        sections: cloneValue(record.snapshot.sections),
+      },
+    };
+  }
+
   if (id === "shoppingTrip") {
     const read = readRawValue(input.readRaw, SHOPPING_TRIP_SUMMARY_STORAGE_KEY);
     if (!read.ok) return failure("unavailable");
@@ -269,7 +299,11 @@ function applyKeptUndoCopy(input: KeptUndoPreviewInput): KeptUndoApplyResult {
 
   if (slot.kind === "action") {
     const payload = (record as KeptActionRecord<unknown>).payload;
-    const nextData = slot.apply(toPantryData(local), payload, now);
+    const weekPlanRead = readRawValue(input.readRaw, PANTRY_WEEK_PLAN_STORAGE_KEY);
+    const weekPlan = weekPlanRead.ok
+      ? parsePantryWeekPlan(weekPlanRead.raw)
+      : emptyPantryWeekPlan();
+    const nextData = slot.apply(toPantryData(local, weekPlan), payload, now);
     if (!nextData) return failure("changed");
     return { ok: true, next: fromPantryData(local, nextData) };
   }

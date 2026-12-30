@@ -8,11 +8,13 @@ import type {
   BulkSnoozeUndoEntry,
   CardCompleteUndoPayload,
   CardEditUndoPayload,
+  CardMergeUndoPayload,
   CardSnoozeUndoPayload,
   CardSplitUndoPayload,
   DeletedItemUndoPayload,
   PantryAddUndoPayload,
   PantryMergeUndoPayload,
+  PantryWeekPlanUndoPayload,
   RepeatUndoPayload,
   RestockUndoPayload,
   ReviewBulkMoveUndoEntry,
@@ -20,6 +22,7 @@ import type {
   ShoppingRowUndoPayload,
 } from "./kept-action-undo";
 import type { PantryDataState } from "./pantry-actions";
+import { isPantryWeekPlanChangeUsable } from "./pantry-week-plan";
 import { shoppingRowsEqual } from "./shopping";
 import { SHOPPING_EXTRA_LIMIT } from "./shopping-extras";
 import { isItemActive } from "./stack";
@@ -39,7 +42,9 @@ export type KeptActionRecoveryId =
   | "reviewBulkMove"
   | "shoppingExtra"
   | "bulkPantry"
-  | "pantryMerge";
+  | "pantryMerge"
+  | "cardMerge"
+  | "pantryWeekPlan";
 
 /** Compares every saved card field. Used for exact after-change snapshots. */
 export function itemSnapshotsEqual(left: Item, right: Item): boolean {
@@ -309,6 +314,26 @@ function isPantryMergeUndoUsable(data: PantryDataState, payload: PantryMergeUndo
   return change.removed.every((entry) => !data.items.some((item) => item.id === entry.item.id));
 }
 
+function isCardMergeUndoUsable(data: PantryDataState, payload: CardMergeUndoPayload): boolean {
+  const { change } = payload;
+  const survivor = data.items.find((item) => item.id === change.survivorId);
+  if (!survivor || !itemSnapshotsEqual(survivor, change.survivorAfter)) return false;
+  if (change.removed.some((entry) => data.items.some((item) => item.id === entry.item.id))) {
+    return false;
+  }
+  return change.retargetedSteps.every((step) => {
+    const current = data.items.find((item) => item.id === step.after.id);
+    return Boolean(current && itemSnapshotsEqual(current, step.after));
+  });
+}
+
+function isPantryWeekPlanUndoUsable(
+  data: PantryDataState,
+  payload: PantryWeekPlanUndoPayload,
+): boolean {
+  return isPantryWeekPlanChangeUsable(data, payload.change);
+}
+
 /** True when a kept copy for this action can still restore the saved result. */
 export function isKeptActionPayloadUsable(
   id: KeptActionRecoveryId,
@@ -345,5 +370,9 @@ export function isKeptActionPayloadUsable(
       return isBulkPantryUndoUsable(data, payload as BulkPantryUndoPayload, now);
     case "pantryMerge":
       return isPantryMergeUndoUsable(data, payload as PantryMergeUndoPayload);
+    case "cardMerge":
+      return isCardMergeUndoUsable(data, payload as CardMergeUndoPayload);
+    case "pantryWeekPlan":
+      return isPantryWeekPlanUndoUsable(data, payload as PantryWeekPlanUndoPayload);
   }
 }

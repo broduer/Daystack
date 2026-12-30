@@ -28,6 +28,7 @@ import { KeptUndoRecoveryNotice } from "@/components/kept-undo-recovery-notice";
 import { DueReminderRunner } from "@/components/due-reminder-runner";
 import { Logo, LogoMark } from "@/components/logo";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { SafetyReplaceDialog } from "@/components/safety-replace-dialog";
 import { useToast } from "@/components/ui/toast";
 import { useApp } from "@/components/app-provider";
 import { useShellDialogs } from "@/components/use-shell-dialogs";
@@ -85,7 +86,7 @@ const NAV_ITEMS: NavItem[] = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() || "/";
   const router = useRouter();
-  const { items, hydrated, loadDemo, resetAll } = useApp();
+  const { items, hydrated, loadDemo, resetAll, safetyUndo } = useApp();
   const { toast } = useToast();
   const { isStandalone, install, canInstall } = usePwa();
   const navRef = React.useRef<HTMLElement>(null);
@@ -96,11 +97,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const {
     demoDialogOpen,
     clearDialogOpen,
+    replaceSafetyDialogOpen,
+    replaceSafetyAction,
     closeDialog,
     loadDemoNow,
     handleDemoClick,
     openClearDialog,
     confirmClear,
+    confirmReplaceSafety,
   } = useShellDialogs({
     hydrated,
     hasData,
@@ -109,6 +113,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     loadDemo,
     resetAll,
     toast,
+    safetyUndo,
   });
 
   // Small global shortcuts: Ctrl/Cmd+K opens commands, ? shows keys, g then key navigates.
@@ -428,9 +433,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <ConfirmDialog
         open={demoDialogOpen}
-        onClose={closeDialog}
+        onClose={() => {
+          if (!replaceSafetyDialogOpen) closeDialog();
+        }}
         title="Load demo mode?"
-        description="This replaces the cards on this device with the Daystack demo stack. Your current items will be removed."
+        description="This replaces the cards on this device with the Daystack demo stack. A safety copy of your current cards and sections is kept for 24 hours so you can undo this."
         cancelLabel="Keep my data"
         confirmLabel="Load demo"
         confirmVariant="primary"
@@ -440,11 +447,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <ConfirmDialog
         open={clearDialogOpen}
-        onClose={closeDialog}
+        onClose={() => {
+          if (!replaceSafetyDialogOpen) closeDialog();
+        }}
         title="Clear all local data?"
-        description="This removes every card and checklist item saved in this browser. It cannot be undone."
+        description="This removes every card and checklist item saved in this browser. A safety copy of your cards and sections is kept for 24 hours so you can undo this."
         confirmLabel="Clear everything"
         onConfirm={confirmClear}
+      />
+
+      <SafetyReplaceDialog
+        open={replaceSafetyDialogOpen}
+        kind={replaceSafetyAction === "demo" ? "demo" : "reset"}
+        savedAt={safetyUndo?.savedAt ?? null}
+        onClose={closeDialog}
+        onConfirm={confirmReplaceSafety}
       />
     </div>
   );

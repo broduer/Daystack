@@ -5,7 +5,13 @@ import { createKeptUndoStore, type KeptUndoStore } from "./kept-undo-store";
 import { restockPurchaseSchema, type RestockPurchase } from "./pantry";
 import type { PantryAddUndoToken, RestockCompleted } from "./pantry-actions";
 import type { BulkPantryChange } from "./pantry-bulk";
+import type { CardMergeChange } from "./card-merge";
 import type { PantryMergeChange } from "./pantry-merge";
+import {
+  normalizePantryWeekPlan,
+  weekPlanChangeCounts,
+  type PantryWeekPlanChange,
+} from "./pantry-week-plan";
 import {
   shoppingRowSchema,
   type ShoppingRowMemory,
@@ -871,6 +877,140 @@ export function createPantryMergeUndoRecord(
   return { savedAt: now.toISOString(), title: pantryMergeUndoTitle(payload), payload };
 }
 
+/* ---------- Card merge ---------- */
+
+export const CARD_MERGE_UNDO_STORAGE_KEY = KEPT_UNDO_KEYS.cardMerge;
+
+export interface CardMergeUndoPayload {
+  change: CardMergeChange;
+}
+
+const cardMergeFoldedHistorySchema = z.object({
+  id: z.string().min(1).max(120),
+  itemId: z.string().min(1),
+  itemTitle: z.string().min(1).max(200),
+});
+
+const cardMergeRetargetedStepSchema = z.object({
+  before: itemSchema,
+  after: itemSchema,
+});
+
+const cardMergeChangeSchema = z.object({
+  survivorId: z.string().min(1),
+  survivorBefore: itemSchema,
+  survivorAfter: itemSchema,
+  removed: z
+    .array(
+      z.object({
+        item: itemSchema,
+        index: z.number().int().min(0),
+      }),
+    )
+    .min(1)
+    .max(99),
+  historyEntryIds: z.array(z.string().min(1).max(120)).max(100).default([]),
+  foldedHistory: z.array(cardMergeFoldedHistorySchema).max(500).default([]),
+  removedPurchases: z.array(restockPurchaseSchema).max(100).default([]),
+  retargetedSteps: z.array(cardMergeRetargetedStepSchema).max(100).default([]),
+});
+
+const cardMergePayloadSchema = z.object({
+  change: cardMergeChangeSchema,
+});
+
+export const cardMergeUndoStore = createActionUndoStore<CardMergeUndoPayload>(
+  KEPT_UNDO_KEYS.cardMerge,
+  (value) => {
+    const parsed = cardMergePayloadSchema.safeParse(value);
+    if (!parsed.success) return null;
+    const change = parsed.data.change as CardMergeChange;
+    if (
+      change.survivorId !== change.survivorBefore.id ||
+      change.survivorId !== change.survivorAfter.id
+    ) {
+      return null;
+    }
+    if (change.removed.some((entry) => entry.item.id === change.survivorId)) return null;
+    if (new Set(change.removed.map((entry) => entry.item.id)).size !== change.removed.length) {
+      return null;
+    }
+    return { change };
+  },
+);
+
+export function cardMergeItemCount(payload: CardMergeUndoPayload): number {
+  return payload.change.removed.length + 1;
+}
+
+export function cardMergeUndoTitle(payload: CardMergeUndoPayload): string {
+  const count = cardMergeItemCount(payload);
+  return `Card merge (${count} ${count === 1 ? "card" : "cards"})`;
+}
+
+export function createCardMergeUndoRecord(
+  payload: CardMergeUndoPayload,
+  now: Date = new Date(),
+): KeptActionRecord<CardMergeUndoPayload> {
+  return { savedAt: now.toISOString(), title: cardMergeUndoTitle(payload), payload };
+}
+
+/* ---------- Pantry use-it-up week plan ---------- */
+
+export const PANTRY_WEEK_PLAN_UNDO_STORAGE_KEY = KEPT_UNDO_KEYS.pantryWeekPlan;
+
+export interface PantryWeekPlanUndoPayload {
+  change: PantryWeekPlanChange;
+}
+
+const weekPlanFileSchema = z.object({
+  version: z.literal(1),
+  startKey: z.string().max(10),
+  days: z.record(z.string().max(10), z.array(z.string().min(1).max(120)).max(50)),
+});
+
+const pantryWeekPlanChangeSchema = z.object({
+  planBefore: weekPlanFileSchema,
+  planAfter: weekPlanFileSchema,
+  extrasBefore: z.array(shoppingExtraSchema).max(50),
+  extrasAfter: z.array(shoppingExtraSchema).max(50),
+  addedIngredients: z.array(z.string().min(1).max(80)).max(50).default([]),
+});
+
+const pantryWeekPlanPayloadSchema = z.object({
+  change: pantryWeekPlanChangeSchema,
+});
+
+export const pantryWeekPlanUndoStore = createActionUndoStore<PantryWeekPlanUndoPayload>(
+  KEPT_UNDO_KEYS.pantryWeekPlan,
+  (value) => {
+    const parsed = pantryWeekPlanPayloadSchema.safeParse(value);
+    if (!parsed.success) return null;
+    const change: PantryWeekPlanChange = {
+      planBefore: normalizePantryWeekPlan(parsed.data.change.planBefore),
+      planAfter: normalizePantryWeekPlan(parsed.data.change.planAfter),
+      extrasBefore: parsed.data.change.extrasBefore as ManualShoppingExtra[],
+      extrasAfter: parsed.data.change.extrasAfter as ManualShoppingExtra[],
+      addedIngredients: parsed.data.change.addedIngredients,
+    };
+    return { change };
+  },
+);
+
+export function pantryWeekPlanUndoTitle(payload: PantryWeekPlanUndoPayload): string {
+  const { rows, extras } = weekPlanChangeCounts(payload.change);
+  const rowText = `${rows} ${rows === 1 ? "row" : "rows"}`;
+  const extraText = extras > 0 ? `, ${extras} ${extras === 1 ? "extra" : "extras"}` : "";
+  return `Week plan (${rowText}${extraText})`;
+}
+
+export function createPantryWeekPlanUndoRecord(
+  payload: PantryWeekPlanUndoPayload,
+  now: Date = new Date(),
+): KeptActionRecord<PantryWeekPlanUndoPayload> {
+  return { savedAt: now.toISOString(), title: pantryWeekPlanUndoTitle(payload), payload };
+}
+
 /** Every kept action slot, keyed for typed table-driven record and undo calls. */
 export interface PantryKeptActionPayloadMap {
   deletedItem: DeletedItemUndoPayload;
@@ -887,6 +1027,8 @@ export interface PantryKeptActionPayloadMap {
   shoppingExtra: ShoppingExtraUndoPayload;
   bulkPantry: BulkPantryUndoPayload;
   pantryMerge: PantryMergeUndoPayload;
+  cardMerge: CardMergeUndoPayload;
+  pantryWeekPlan: PantryWeekPlanUndoPayload;
 }
 
 export type PantryKeptActionId = keyof PantryKeptActionPayloadMap;

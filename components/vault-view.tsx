@@ -18,6 +18,7 @@ import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CalendarExportButton } from "@/components/calendar-export-button";
+import { SafetyReplaceDialog } from "@/components/safety-replace-dialog";
 import { CardEditButton } from "@/components/card-edit-button";
 import { RepeatQuickMenu, RepeatSummaryLine } from "@/components/repeat-quick-menu";
 import { Modal } from "@/components/ui/modal";
@@ -58,11 +59,12 @@ function isRenewal(item: Pick<Item, "title" | "nextAction">): boolean {
 
 export function VaultView() {
   const router = useRouter();
-  const { items, hydrated, addItems, loadDemo } = useApp();
+  const { items, hydrated, addItems, loadDemo, safetyUndo } = useApp();
   const complete = useCompletion();
   const { toast } = useToast();
   const now = useNow();
   const [addOpen, setAddOpen] = React.useState(false);
+  const [replaceSafetyOpen, setReplaceSafetyOpen] = React.useState(false);
 
   const vault = React.useMemo(() => buildVault(items, now), [items, now]);
   const monthItems = React.useMemo(
@@ -92,8 +94,41 @@ export function VaultView() {
   };
 
   const handleDemo = () => {
+    if (safetyUndo) {
+      setReplaceSafetyOpen(true);
+      return;
+    }
     const count = loadDemo();
+    if (count < 0) {
+      if (safetyUndo) setReplaceSafetyOpen(true);
+      else {
+        toast({
+          title: "Could not save a safety copy",
+          description: "Nothing changed. Free some browser storage and try again.",
+          tone: "danger",
+        });
+      }
+      return;
+    }
     toast({ title: "Demo mode loaded", description: `${count} cards are ready, including bills and renewals.`, tone: "success" });
+  };
+
+  const confirmReplaceSafety = () => {
+    const count = loadDemo({ replaceSafety: true });
+    setReplaceSafetyOpen(false);
+    if (count >= 0) {
+      toast({
+        title: "Demo mode loaded",
+        description: `${count} cards are ready, including bills and renewals. A safety copy of your previous data is kept for 24 hours.`,
+        tone: "success",
+      });
+    } else {
+      toast({
+        title: "Could not save a safety copy",
+        description: "Nothing changed. Free some browser storage and try again.",
+        tone: "danger",
+      });
+    }
   };
 
   if (!hydrated) return null;
@@ -293,6 +328,14 @@ export function VaultView() {
             });
           }
         }}
+      />
+
+      <SafetyReplaceDialog
+        open={replaceSafetyOpen}
+        kind="demo"
+        savedAt={safetyUndo?.savedAt ?? null}
+        onClose={() => setReplaceSafetyOpen(false)}
+        onConfirm={confirmReplaceSafety}
       />
     </div>
   );

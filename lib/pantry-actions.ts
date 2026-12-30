@@ -70,6 +70,7 @@ import {
   type PantryMergeChange,
   type PantryMergePreviewOk,
 } from "./pantry-merge";
+import type { PantryWeekPlan } from "./pantry-week-plan";
 import { isItemActive } from "./stack";
 import type { Item, RepeatCycle } from "./types";
 import { uid } from "./utils";
@@ -81,6 +82,8 @@ export interface PantryDataState {
   itemHistory: ItemHistoryEntry[];
   shoppingState: ShoppingState;
   shoppingExtras: ShoppingExtrasState;
+  /** Offline use-it-up week plan; optional for older callers and fixtures. */
+  weekPlan?: PantryWeekPlan;
 }
 
 export interface CompleteResult {

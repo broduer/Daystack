@@ -48,6 +48,8 @@ export interface RestoreUndoKeptUndos {
   shoppingExtra: string | null;
   bulkPantry: string | null;
   pantryMerge: string | null;
+  cardMerge: string | null;
+  pantryWeekPlan: string | null;
   shoppingTrip: string | null;
 }
 
@@ -90,6 +92,8 @@ export const EMPTY_RESTORE_KEPT_UNDOS: RestoreUndoKeptUndos = {
   shoppingExtra: null,
   bulkPantry: null,
   pantryMerge: null,
+  cardMerge: null,
+  pantryWeekPlan: null,
   shoppingTrip: null,
 };
 
@@ -117,6 +121,8 @@ const keptUndosFileSchema = z.object({
   shoppingExtra: keptUndoRawSchema.optional(),
   bulkPantry: keptUndoRawSchema.optional(),
   pantryMerge: keptUndoRawSchema.optional(),
+  cardMerge: keptUndoRawSchema.optional(),
+  pantryWeekPlan: keptUndoRawSchema.optional(),
   shoppingTrip: keptUndoRawSchema.optional(),
 });
 
@@ -148,11 +154,13 @@ function normalizeKeptUndos(
     shoppingExtra: value?.shoppingExtra ?? null,
     bulkPantry: value?.bulkPantry ?? null,
     pantryMerge: value?.pantryMerge ?? null,
+    cardMerge: value?.cardMerge ?? null,
+    pantryWeekPlan: value?.pantryWeekPlan ?? null,
     shoppingTrip: value?.shoppingTrip ?? null,
   };
 }
 
-function fullSectionsFromBackup(parsed: ParsedBackup): LocalBackupState | null {
+export function fullSectionsFromBackup(parsed: ParsedBackup): LocalBackupState | null {
   if (
     parsed.focusHistory === null ||
     parsed.savedSearches === null ||

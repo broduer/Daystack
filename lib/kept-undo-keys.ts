@@ -17,7 +17,10 @@ export const KEPT_UNDO_KEYS = {
   shoppingExtra: "daystack:shopping-extra-undo:v1",
   bulkPantry: "daystack:bulk-pantry-undo:v1",
   pantryMerge: "daystack:pantry-merge-undo:v1",
+  cardMerge: "daystack:card-merge-undo:v1",
+  pantryWeekPlan: "daystack:pantry-week-plan-undo:v1",
   restore: "daystack:restore-undo:v1",
+  safety: "daystack:safety-undo:v1",
   shoppingTrip: "daystack:shopping-trip-summary:v1",
 } as const;
 

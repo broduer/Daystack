@@ -1,6 +1,7 @@
 import { keptUndoSlot } from "./kept-action-slots";
 import type { KeptUndoKeyName } from "./kept-undo-keys";
 import { serializeRestoreUndo, type RestoreUndoRecord } from "./restore-undo";
+import { serializeSafetyUndo, type SafetyUndoRecord } from "./safety-undo";
 import {
   serializeShoppingTripSummary,
   type ShoppingTripSummaryRecord,
@@ -22,6 +23,7 @@ function hashText(text: string): string {
  */
 export function keptUndoContentFingerprint(id: KeptUndoKeyName, record: unknown): string {
   if (id === "restore") return hashText(serializeRestoreUndo(record as RestoreUndoRecord));
+  if (id === "safety") return hashText(serializeSafetyUndo(record as SafetyUndoRecord));
   if (id === "shoppingTrip") {
     return hashText(serializeShoppingTripSummary(record as ShoppingTripSummaryRecord));
   }

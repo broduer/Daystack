@@ -19,6 +19,8 @@ import { PageHeader } from "@/components/page-header";
 import { ItemCard } from "@/components/item-card";
 import { CategoryIcon } from "@/components/category-icon";
 import { FocusPlanner } from "@/components/focus-planner";
+import { CardDuplicateTidy, MergeCardsDialog } from "@/components/card-merge";
+import { SafetyReplaceDialog } from "@/components/safety-replace-dialog";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { useKeptActionToast } from "@/components/use-kept-action-toast";
@@ -30,6 +32,7 @@ import { buildVault } from "@/lib/vault";
 import { foodSavedThisWeek, loopsClosedThisWeek } from "@/lib/week";
 import { focusMinutesOnDay } from "@/lib/focus-log";
 import { formatLongDate, formatMoney, formatShortDate, parseIso } from "@/lib/dates";
+import { findCardDuplicateGroups, type CardMergePreviewOk } from "@/lib/card-merge";
 import type { Item } from "@/lib/types";
 
 const SECTION_COPY: Record<StackBucket, { title: string; hint: string }> = {
@@ -39,7 +42,7 @@ const SECTION_COPY: Record<StackBucket, { title: string; hint: string }> = {
 };
 
 export function TodayView() {
-  const { items, hydrated, loadDemo, wakeItem } = useApp();
+  const { items, hydrated, loadDemo, wakeItem, mergeCards, itemHistory, safetyUndo } = useApp();
   const { history } = useFocus();
   const { toast } = useToast();
   const { runKeptAction } = useKeptActionToast();
@@ -50,6 +53,13 @@ export function TodayView() {
   const loops = React.useMemo(() => loopsClosedThisWeek(items, now), [items, now]);
   const saved = React.useMemo(() => foodSavedThisWeek(items, now), [items, now]);
   const focusToday = React.useMemo(() => focusMinutesOnDay(history, now), [history, now]);
+  const duplicateGroups = React.useMemo(
+    () => findCardDuplicateGroups(items, now, itemHistory),
+    [items, now, itemHistory],
+  );
+  const [mergePreview, setMergePreview] = React.useState<CardMergePreviewOk | null>(null);
+  const [mergeError, setMergeError] = React.useState<string | null>(null);
+  const [replaceSafetyOpen, setReplaceSafetyOpen] = React.useState(false);
 
   const snoozed = React.useMemo(
     () =>
@@ -63,8 +73,62 @@ export function TodayView() {
   const hasActive = stackCount > 0 || stack.later.length > 0;
 
   const handleDemo = () => {
+    if (safetyUndo) {
+      setReplaceSafetyOpen(true);
+      return;
+    }
     const count = loadDemo();
+    if (count < 0) {
+      if (safetyUndo) setReplaceSafetyOpen(true);
+      else {
+        toast({
+          title: "Could not save a safety copy",
+          description: "Nothing changed. Free some browser storage and try again.",
+          tone: "danger",
+        });
+      }
+      return;
+    }
     toast({ title: "Demo mode loaded", description: `${count} cards are ready to explore.`, tone: "success" });
+  };
+
+  const confirmReplaceSafety = () => {
+    const count = loadDemo({ replaceSafety: true });
+    setReplaceSafetyOpen(false);
+    if (count >= 0) {
+      toast({
+        title: "Demo mode loaded",
+        description: `${count} cards are ready to explore. A safety copy of your previous data is kept for 24 hours.`,
+        tone: "success",
+      });
+    } else {
+      toast({
+        title: "Could not save a safety copy",
+        description: "Nothing changed. Free some browser storage and try again.",
+        tone: "danger",
+      });
+    }
+  };
+
+  const handleMergeConfirm = () => {
+    if (!mergePreview) return;
+    const preview = mergePreview;
+    const { result: outcome, keptActions } = runKeptAction("cardMerge", () =>
+      mergeCards(preview),
+    );
+    if (!outcome.ok) {
+      setMergeError(outcome.error);
+      toast({ title: "Could not merge cards", description: outcome.error, tone: "danger" });
+      return;
+    }
+    setMergePreview(null);
+    setMergeError(null);
+    toast({
+      title: `Merged ${preview.count} cards into ${preview.title}`,
+      description: "One card keeps the details, repeat, and folded history.",
+      tone: "success",
+      ...keptActions,
+    });
   };
 
   const handleWake = (item: Item) => {
@@ -132,6 +196,18 @@ export function TodayView() {
           </div>
 
           {hasActive ? <FocusPlanner items={items} now={now} /> : null}
+
+          {duplicateGroups.length > 0 ? (
+            <div className="mt-6">
+              <CardDuplicateTidy
+                groups={duplicateGroups}
+                onPreview={(preview) => {
+                  setMergeError(null);
+                  setMergePreview(preview);
+                }}
+              />
+            </div>
+          ) : null}
 
           {stackCount === 0 ? (
             <div className="mt-8 animate-rise rounded-3xl border border-line bg-surface/80 p-6 text-center shadow-card sm:p-8">
@@ -251,6 +327,26 @@ export function TodayView() {
           </div>
         </>
       )}
+
+      {mergePreview ? (
+        <MergeCardsDialog
+          preview={mergePreview}
+          error={mergeError}
+          onClose={() => {
+            setMergePreview(null);
+            setMergeError(null);
+          }}
+          onConfirm={handleMergeConfirm}
+        />
+      ) : null}
+
+      <SafetyReplaceDialog
+        open={replaceSafetyOpen}
+        kind="demo"
+        savedAt={safetyUndo?.savedAt ?? null}
+        onClose={() => setReplaceSafetyOpen(false)}
+        onConfirm={confirmReplaceSafety}
+      />
     </div>
   );
 }
