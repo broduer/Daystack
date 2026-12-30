@@ -22,6 +22,8 @@ import {
   createPantryAddUndoRecord,
   createPantryMergeUndoRecord,
   createPantryWeekPlanUndoRecord,
+  createShoppingOrderUndoRecord,
+  createItemHistoryRestoreUndoRecord,
   createRepeatUndoRecord,
   createRestockUndoRecord,
   createReviewBulkMoveUndoRecord,
@@ -31,6 +33,8 @@ import {
   pantryAddUndoStore,
   pantryMergeUndoStore,
   pantryWeekPlanUndoStore,
+  shoppingOrderUndoStore,
+  itemHistoryRestoreUndoStore,
   repeatUndoStore,
   restockUndoStore,
   reviewBulkMoveUndoStore,
@@ -52,6 +56,8 @@ import {
 import { KEPT_UNDO_KEYS } from "../lib/kept-undo-keys";
 import { createSafetyUndoRecord, serializeSafetyUndo } from "../lib/safety-undo";
 import { emptyPantryWeekPlan } from "../lib/pantry-week-plan";
+import { buildPantryHistoryEntry } from "../lib/item-history";
+import { emptyShoppingOrder, normalizeShoppingOrder } from "../lib/shopping-order";
 import { formatShortDate, formatTime } from "../lib/dates";
 import { emptyRestockState } from "../lib/pantry";
 import {
@@ -482,6 +488,41 @@ function seedAll(storage: ReturnType<typeof fakeStorage>) {
       NOW,
     ),
   );
+  const orderAfter = normalizeShoppingOrder({
+    version: 1,
+    enabled: true,
+    sections: ["dairy", "produce", "frozen", "bakery", "pantry", "drinks", "household", "other"],
+    assignments: { milk: "dairy" },
+  });
+  shoppingOrderUndoStore.persist(
+    storage,
+    createShoppingOrderUndoRecord(
+      { change: { before: emptyShoppingOrder(), after: orderAfter } },
+      NOW,
+    ),
+  );
+  const deletedEntry = buildPantryHistoryEntry(
+    "deleted",
+    item(),
+    null,
+    NOW.toISOString(),
+    "hist-deleted-milk",
+  );
+  itemHistoryRestoreUndoStore.persist(
+    storage,
+    createItemHistoryRestoreUndoRecord(
+      {
+        change: {
+          entryId: deletedEntry.id,
+          entry: deletedEntry,
+          before: null,
+          after: item(),
+          historyEntryId: "hist-added-milk",
+        },
+      },
+      NOW,
+    ),
+  );
   storage.setItem(
     KEPT_UNDO_KEYS.safety,
     serializeSafetyUndo(
@@ -530,6 +571,8 @@ describe("kept Undo recovery catalog", () => {
         "pantryMerge",
         "cardMerge",
         "pantryWeekPlan",
+        "shoppingOrder",
+        "itemHistoryRestore",
         "safety",
         "shoppingTrip",
       ].sort(),
@@ -569,6 +612,14 @@ describe("kept Undo recovery catalog", () => {
     expect(byId.get("pantryWeekPlan")?.label).toBe("Use-it-up week plan");
     expect(byId.get("pantryWeekPlan")?.restores).toBe(
       "Week plan (1 row) assignments and added shopping ingredients",
+    );
+    expect(byId.get("shoppingOrder")?.label).toBe("Shop order");
+    expect(byId.get("shoppingOrder")?.restores).toBe(
+      "Shopping list section order and item sections",
+    );
+    expect(byId.get("itemHistoryRestore")?.label).toBe("Restored Pantry item");
+    expect(byId.get("itemHistoryRestore")?.restores).toBe(
+      "Pantry item “Milk” with its old stock and expiry",
     );
     expect(byId.get("safety")?.label).toBe("Safety undo");
     expect(byId.get("safety")?.restores).toContain("before the last Reset All or Load Demo");
@@ -698,6 +749,8 @@ describe("kept Undo recovery catalog", () => {
         KEPT_UNDO_KEYS.pantryMerge,
         KEPT_UNDO_KEYS.cardMerge,
         KEPT_UNDO_KEYS.pantryWeekPlan,
+        KEPT_UNDO_KEYS.shoppingOrder,
+        KEPT_UNDO_KEYS.itemHistoryRestore,
         KEPT_UNDO_KEYS.shoppingTrip,
       ].sort(),
     );

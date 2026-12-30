@@ -19,6 +19,12 @@ import {
   REMINDER_HISTORY_STORAGE_KEY,
 } from "../lib/reminder-history";
 import { parseReviewMoveLog, REVIEW_MOVE_LOG_STORAGE_KEY } from "../lib/review-log";
+import {
+  createSafetyUndoRecord,
+  parseSafetyUndo,
+  serializeSafetyUndo,
+} from "../lib/safety-undo";
+import { emptyShoppingOrder, normalizeShoppingOrder } from "../lib/shopping-order";
 import { parsePersisted, STORAGE_KEY } from "../lib/storage";
 import {
   ALL_KEPT_UNDO_KINDS,
@@ -91,6 +97,80 @@ describe("kept Undo read-only preview", () => {
       expect(JSON.stringify(scenario.storage)).toBe(storageBefore);
     });
   }
+
+  it("previews shop order section order and item section changes", () => {
+    const now = new Date();
+    const scenario = buildKeptUndoScenario("shoppingOrder", now);
+    const entry = scenarioEntry(scenario, now);
+    const result = buildKeptUndoPreview({
+      id: "shoppingOrder",
+      savedAt: entry.savedAt,
+      fingerprint: entry.fingerprint,
+      local: localFromScenario(scenario, now),
+      readRaw: (key) => scenario.storage[key] ?? null,
+      now,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const section = result.preview.sections.find((item) => item.id === "shoppingOrder");
+    expect(section?.label).toBe("Shop order");
+    expect(section?.total).toBe(2);
+    const order = section?.groups.find((group) => group.kind === "changed")?.items[0];
+    expect(order?.label).toBe("Section order");
+    expect(order?.detail).toContain("Sections on: Dairy · Produce · Frozen · Bakery …");
+    expect(order?.detail).toContain("Sections off: Produce · Dairy · Frozen · Bakery …");
+    const assignment = section?.groups.find((group) => group.kind === "removed")?.items[0];
+    expect(assignment).toMatchObject({
+      id: "section:milk",
+      label: "Milk",
+      detail: "Dairy → Automatic",
+    });
+  });
+
+  it("previews the saved shop order restored by a safety copy", () => {
+    const now = new Date();
+    const scenario = buildKeptUndoScenario("safety", now);
+    const original = parseSafetyUndo(scenario.storage[scenario.copyKey] ?? null, now);
+    if (!original) throw new Error("safety scenario did not parse");
+    const order = normalizeShoppingOrder({
+      ...emptyShoppingOrder(),
+      enabled: true,
+      sections: ["dairy", "produce", "frozen", "bakery", "pantry", "drinks", "household", "other"],
+      assignments: { milk: "dairy" },
+    });
+    const record = createSafetyUndoRecord(
+      original.kind,
+      { items: original.snapshot.items, reset: original.snapshot.reset },
+      original.snapshot.sections,
+      original.snapshot.weekPlan,
+      new Date(original.savedAt),
+      original.keptUndos,
+      order,
+    );
+    const storage = {
+      ...scenario.storage,
+      [scenario.copyKey]: serializeSafetyUndo(record),
+    };
+    const modified = { ...scenario, storage };
+    const entry = scenarioEntry(modified, now);
+    const result = buildKeptUndoPreview({
+      id: "safety",
+      savedAt: entry.savedAt,
+      fingerprint: entry.fingerprint,
+      local: localFromScenario(modified, now),
+      readRaw: (key) => storage[key] ?? null,
+      now,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const section = result.preview.sections.find((item) => item.id === "shoppingOrder");
+    expect(section?.label).toBe("Shop order");
+    expect(section?.total).toBe(2);
+    expect(section?.groups.find((group) => group.kind === "added")?.items[0]).toMatchObject({
+      id: "section:milk",
+      detail: "Automatic → Dairy",
+    });
+  });
 
   it("uses the same restore preview words for cards, logs, shopping marks, and restore snapshots", () => {
     const now = new Date();

@@ -5,6 +5,11 @@ import { emptyRestockState } from "../lib/pantry";
 import { emptyShoppingExtras } from "../lib/shopping-extras";
 import { emptyShoppingState } from "../lib/shopping";
 import {
+  emptyShoppingOrder,
+  normalizeShoppingOrder,
+  type ShoppingOrderState,
+} from "../lib/shopping-order";
+import {
   applySafetyUndoRecord,
   clearStoredSafetyUndo,
   createSafetyUndoRecord,
@@ -120,6 +125,8 @@ function emptyKeptUndos() {
     pantryMerge: null,
     cardMerge: null,
     pantryWeekPlan: null,
+    shoppingOrder: null,
+    itemHistoryRestore: null,
     shoppingTrip: null,
   };
 }
@@ -137,6 +144,44 @@ describe("safety Undo snapshot", () => {
     expect(parsed?.snapshot.weekPlan).toEqual(makeWeekPlan("safety-card"));
     expect(parsed?.keptUndos.reviewLog).toBe("{\"version\":1}");
     expect(backupExtrasFromLocal(record.snapshot.sections).calendarReminderMinutes).toBe(60);
+  });
+
+  it("captures and restores the shopping shop order, with an empty default for older copies", () => {
+    const { state } = makeRecord("reset");
+    const order: ShoppingOrderState = normalizeShoppingOrder({
+      ...emptyShoppingOrder(),
+      enabled: true,
+      sections: ["dairy", "produce", "frozen", "bakery", "pantry", "drinks", "household", "other"],
+      assignments: { milk: "dairy" },
+    });
+    const record = createSafetyUndoRecord(
+      "reset",
+      state,
+      makeSections(),
+      makeWeekPlan("safety-card"),
+      NOW,
+      emptyKeptUndos(),
+      order,
+    );
+    const raw = serializeSafetyUndo(record);
+    const parsed = parseSafetyUndo(raw, new Date(NOW.getTime() + HOUR));
+    expect(parsed?.snapshot.shoppingOrder).toEqual(order);
+
+    const applied: ShoppingOrderState[] = [];
+    applySafetyUndoRecord(parsed!, {
+      applyMain: () => undefined,
+      applySections: () => undefined,
+      applyWeekPlan: () => undefined,
+      applyShoppingOrder: (value) => applied.push(value),
+      writeStorage: () => undefined,
+      applyKeptUndos: () => undefined,
+    });
+    expect(applied).toEqual([order]);
+
+    const older = JSON.parse(raw) as Record<string, unknown>;
+    delete older.shoppingOrder;
+    const olderParsed = parseSafetyUndo(JSON.stringify(older), NOW);
+    expect(olderParsed?.snapshot.shoppingOrder).toEqual(emptyShoppingOrder());
   });
 
   it("says how long it lasts with a 24-hour expiry and refuses older copies", () => {

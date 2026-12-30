@@ -192,6 +192,8 @@ describe("kept Undo for bulk card changes", () => {
       "pantryMerge",
       "cardMerge",
       "pantryWeekPlan",
+      "shoppingOrder",
+      "itemHistoryRestore",
     ]);
     const keys = new Set<string>();
     for (const slot of KEPT_UNDO_SLOTS) {

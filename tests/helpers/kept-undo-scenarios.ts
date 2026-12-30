@@ -28,6 +28,8 @@ import {
   createPantryAddUndoRecord,
   createPantryMergeUndoRecord,
   createPantryWeekPlanUndoRecord,
+  createShoppingOrderUndoRecord,
+  createItemHistoryRestoreUndoRecord,
   createRepeatUndoRecord,
   createRestockUndoRecord,
   createReviewBulkMoveUndoRecord,
@@ -37,6 +39,8 @@ import {
   pantryAddUndoStore,
   pantryMergeUndoStore,
   pantryWeekPlanUndoStore,
+  shoppingOrderUndoStore,
+  itemHistoryRestoreUndoStore,
   repeatUndoStore,
   restockUndoStore,
   reviewBulkMoveUndoStore,
@@ -44,6 +48,17 @@ import {
   shoppingRowUndoStore,
 } from "../../lib/kept-action-undo";
 import { emptyShoppingExtras } from "../../lib/shopping-extras";
+import {
+  buildPantryHistoryEntry,
+  recordItemHistory,
+} from "../../lib/item-history";
+import { restorePantryItemFromHistory } from "../../lib/item-history-restore";
+import {
+  emptyShoppingOrder,
+  normalizeShoppingOrder,
+  serializeShoppingOrder,
+  SHOPPING_ORDER_STORAGE_KEY,
+} from "../../lib/shopping-order";
 import {
   emptyPantryWeekPlan,
   PANTRY_WEEK_PLAN_STORAGE_KEY,
@@ -126,6 +141,8 @@ export const ALL_KEPT_UNDO_KINDS: readonly KeptUndoKind[] = [
   "focusHistory",
   "cardMerge",
   "pantryWeekPlan",
+  "shoppingOrder",
+  "itemHistoryRestore",
   "safety",
   "restore",
   "shoppingTrip",
@@ -1006,6 +1023,100 @@ export function buildKeptUndoScenario(
         recoveryLabel: "Use-it-up week plan",
         recoveryRestores: "Week plan (1 row, 1 extra) assignments and added shopping ingredients",
         restoreExpectation: { shoppingExtrasCount: 0, weekPlanRowCount: 0 },
+      };
+    }
+
+    case "shoppingOrder": {
+      const after = normalizeShoppingOrder({
+        version: 1,
+        enabled: true,
+        sections: ["dairy", "produce", "frozen", "bakery", "pantry", "drinks", "household", "other"],
+        assignments: { milk: "dairy" },
+      });
+      const before = emptyShoppingOrder();
+      return {
+        id,
+        storage: {
+          ...buildKeptUndoBaseStorage(now, [milk], undefined, {
+            [SHOPPING_ORDER_STORAGE_KEY]: serializeShoppingOrder(after),
+          }),
+          [copyKey]: shoppingOrderUndoStore.serialize(
+            createShoppingOrderUndoRecord({ change: { before, after } }, savedAt),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Shop order is kept for Undo for 24 hours.",
+        noticeAction: "Undo shop order",
+        recoveryLabel: "Shop order",
+        recoveryRestores: "Shopping list section order and item sections",
+        restoreExpectation: {
+          shoppingOrderEnabled: false,
+          shoppingOrderSections: [
+            "produce",
+            "dairy",
+            "frozen",
+            "bakery",
+            "pantry",
+            "drinks",
+            "household",
+            "other",
+          ],
+        },
+      };
+    }
+
+    case "itemHistoryRestore": {
+      const yogurt = makeScenarioItem(now, {
+        id: "yogurt",
+        title: "Yogurt",
+        quantity: 2,
+        unit: "cup",
+        expiresAt: new Date(now.getTime() + 2 * DAY).toISOString(),
+      });
+      const deletedEntry = buildPantryHistoryEntry(
+        "deleted",
+        yogurt,
+        null,
+        savedAt.toISOString(),
+        "hist-yogurt-deleted",
+      );
+      const data: PantryDataState = {
+        items: [milk],
+        restockState: emptyRestockState(),
+        itemHistory: recordItemHistory([], deletedEntry),
+        shoppingState: emptyShoppingState(),
+        shoppingExtras: emptyShoppingExtras(),
+      };
+      const outcome = restorePantryItemFromHistory(
+        data,
+        deletedEntry.id,
+        savedAt,
+        () => "history-restore-added",
+      );
+      if (!outcome.ok) throw new Error("item history restore fixture failed");
+      return {
+        id,
+        storage: {
+          ...buildKeptUndoBaseStorage(now, outcome.data.items, {
+            itemHistory: outcome.data.itemHistory,
+            restockState: outcome.data.restockState,
+            shoppingState: emptyShoppingState(),
+            shoppingExtras: emptyShoppingExtras(),
+          }),
+          [copyKey]: itemHistoryRestoreUndoStore.serialize(
+            createItemHistoryRestoreUndoRecord({ change: outcome.change }, savedAt),
+          ),
+        },
+        copyKey,
+        noticeMessage: "Restore “Yogurt” from item history is kept for Undo for 24 hours.",
+        noticeAction: "Undo restore",
+        recoveryLabel: "Restored Pantry item",
+        recoveryRestores: "Pantry item “Yogurt” with its old stock and expiry",
+        restoreExpectation: {
+          exactItemIds: ["milk"],
+          items: [{ id: "milk" }],
+          itemHistoryCount: 1,
+        },
       };
     }
 

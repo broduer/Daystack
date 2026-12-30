@@ -21,6 +21,7 @@ import {
   type ReviewMoveLogEntry,
 } from "../../lib/review-log";
 import { STORAGE_KEY } from "../../lib/storage";
+import { parseShoppingOrder, SHOPPING_ORDER_STORAGE_KEY } from "../../lib/shopping-order";
 import type { Item } from "../../lib/types";
 
 /** Every localStorage key that a kept Undo restore can change. */
@@ -72,6 +73,12 @@ export interface KeptUndoRestoreExpectation {
   shoppingExtrasCount?: number;
   /** Expected number of assigned week plan rows. */
   weekPlanRowCount?: number;
+  /** Expected shop order on/off state after Undo. */
+  shoppingOrderEnabled?: boolean;
+  /** Expected section order after Undo. */
+  shoppingOrderSections?: readonly string[];
+  /** Expected item history row count after Undo. */
+  itemHistoryCount?: number;
 }
 
 function readItems(raw: KeptUndoRestoreSnapshot): Item[] {
@@ -207,6 +214,30 @@ export function keptUndoRestoreMismatch(
     const rows = weekPlanRowCount(parsePantryWeekPlan(raw[PANTRY_WEEK_PLAN_STORAGE_KEY] ?? null));
     if (rows !== expected.weekPlanRowCount) {
       return `expected ${expected.weekPlanRowCount} week plan rows, got ${rows}`;
+    }
+  }
+
+  if (expected.shoppingOrderEnabled !== undefined) {
+    const order = parseShoppingOrder(raw[SHOPPING_ORDER_STORAGE_KEY] ?? null);
+    if (order.enabled !== expected.shoppingOrderEnabled) {
+      return `expected shop order enabled ${String(expected.shoppingOrderEnabled)}, got ${String(order.enabled)}`;
+    }
+  }
+
+  if (expected.shoppingOrderSections) {
+    const order = parseShoppingOrder(raw[SHOPPING_ORDER_STORAGE_KEY] ?? null);
+    if (JSON.stringify(order.sections) !== JSON.stringify(expected.shoppingOrderSections)) {
+      return `expected shop order sections ${listText(expected.shoppingOrderSections)}, got ${listText(order.sections)}`;
+    }
+  }
+
+  if (expected.itemHistoryCount !== undefined) {
+    const history = parsePantrySection(
+      "itemHistory",
+      raw[pantrySectionStorageKey("itemHistory")],
+    );
+    if (history.length !== expected.itemHistoryCount) {
+      return `expected ${expected.itemHistoryCount} item history rows, got ${history.length}`;
     }
   }
 

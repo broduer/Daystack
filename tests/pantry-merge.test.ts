@@ -418,8 +418,10 @@ describe("Pantry merge kept Undo copy", () => {
       "pantryMerge",
       "cardMerge",
       "pantryWeekPlan",
+      "shoppingOrder",
+      "itemHistoryRestore",
     ]);
-    expect(KEPT_UNDO_SLOTS).toHaveLength(19);
+    expect(KEPT_UNDO_SLOTS).toHaveLength(21);
     expect(KEPT_UNDO_KEYS.pantryMerge).toBe("daystack:pantry-merge-undo:v1");
     expect(keptUndoSlot("bulkPantry").key).toBe("daystack:bulk-pantry-undo:v1");
     const bulk = keptUndoSlot("bulkPantry");

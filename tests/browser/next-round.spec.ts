@@ -1,5 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { addDays } from "../../lib/dates";
+import { addDays, endOfDay, toDateInputValue } from "../../lib/dates";
+import { buildPantryHistoryEntry, recordItemHistory } from "../../lib/item-history";
+import { emptyRestockState } from "../../lib/pantry";
+import { REVIEW_MOVE_LOG_STORAGE_KEY, serializeReviewMoveLog } from "../../lib/review-log";
+import { emptyShoppingState } from "../../lib/shopping";
+import { emptyShoppingExtras } from "../../lib/shopping-extras";
 import { buildKeptUndoBaseStorage, makeScenarioItem } from "../helpers/kept-undo-scenarios";
 
 async function seedPantry(page: Page): Promise<void> {
@@ -338,4 +343,296 @@ test("Pantry use-it-up week plan assigns days, adds missing ingredients, survive
   await page.getByRole("button", { name: "Undo week plan" }).click();
   await expect(page.getByText("Week at a glance")).toHaveCount(0);
   await expect(page.getByText("No food expires in the next 7 days.")).toHaveCount(0);
+});
+
+async function seedRaw(page: Page, storage: Record<string, string>, marker: string): Promise<void> {
+  await page.addInitScript(
+    ({ entries, flag }) => {
+      if (window.localStorage.getItem(flag) === "1") return;
+      window.localStorage.clear();
+      for (const [key, value] of Object.entries(entries)) {
+        window.localStorage.setItem(key, value);
+      }
+      window.localStorage.setItem(flag, "1");
+    },
+    { entries: storage, flag: marker },
+  );
+}
+
+async function storedIds(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const raw = JSON.parse(window.localStorage.getItem("daystack:v1") ?? "{}") as {
+      items?: Array<{ id: string }>;
+    };
+    return (raw.items ?? []).map((item) => item.id);
+  });
+}
+
+test("shop order saves sections, persists over reload, follows share and print, and undoes once at 390px", async ({
+  page,
+}) => {
+  const now = new Date();
+  await seedItemsAt(page, [
+    makeScenarioItem(now, {
+      id: "apple",
+      title: "Apple",
+      quantity: 0,
+      lowStockThreshold: 1,
+      unit: null,
+      expiresAt: addDays(now, 5).toISOString(),
+    }),
+    makeScenarioItem(now, {
+      id: "milk",
+      title: "Milk",
+      quantity: 0,
+      lowStockThreshold: 1,
+      unit: "L",
+      expiresAt: addDays(now, 5).toISOString(),
+    }),
+  ]);
+  await page.goto("/pantry");
+  const orderButton = page.getByRole("button", { name: "Shop order", exact: true });
+  await orderButton.scrollIntoViewIfNeeded();
+  await orderButton.click();
+  const dialog = page.locator("dialog[open]");
+  await expect(dialog.getByRole("heading", { name: "Shop order and sections" })).toBeVisible();
+  const sectionsToggle = dialog.getByLabel("Use sections on the shopping list");
+  await expect(sectionsToggle).not.toBeChecked();
+  await dialog.getByRole("button", { name: "Move Dairy up" }).click();
+  await expect(sectionsToggle).toBeChecked();
+  await dialog.getByLabel("Section for Apple").selectOption("bakery");
+  await dialog.getByRole("button", { name: "Save shop order" }).click();
+  await expect(toastCard(page, "Shop order saved")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo shop order" })).toBeVisible();
+
+  const sectionOrder = async () =>
+    page.locator("[data-shopping-section]").evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute("data-shopping-section")),
+    );
+  await expect.poll(sectionOrder).toEqual(["section-dairy", "section-bakery"]);
+  expect(await storedIds(page)).toEqual(["apple", "milk"]);
+  const storedOrder = await page.evaluate(() =>
+    JSON.parse(window.localStorage.getItem("daystack:shopping-order:v1") ?? "{}"),
+  );
+  expect(storedOrder.enabled).toBe(true);
+  expect(storedOrder.sections[0]).toBe("dairy");
+  expect(storedOrder.assignments.apple).toBe("bakery");
+
+  await page.getByRole("button", { name: "Share or print shopping list" }).click();
+  const share = page.locator("dialog[open]");
+  const shareText = await share.locator("#shopping-share-text").inputValue();
+  expect(shareText.indexOf("Dairy")).toBeLessThan(shareText.indexOf("Bakery"));
+  expect(shareText.indexOf("Milk")).toBeLessThan(shareText.indexOf("Apple"));
+  const printHeadings = await share
+    .locator("[data-print-shopping-list] h2")
+    .allTextContents();
+  expect(printHeadings).toEqual(["Dairy", "Bakery"]);
+  await share.getByRole("button", { name: "Close", exact: true }).click();
+
+  await page.reload();
+  await expect.poll(sectionOrder).toEqual(["section-dairy", "section-bakery"]);
+  expect(await storedIds(page)).toEqual(["apple", "milk"]);
+  await expect(page.getByRole("button", { name: "Undo shop order" })).toBeVisible();
+  await page.getByRole("button", { name: "Undo shop order" }).click();
+  await expect(toastCard(page, "Shop order undone")).toBeVisible();
+  await expect.poll(sectionOrder).toEqual(["group-low"]);
+  expect(await storedIds(page)).toEqual(["apple", "milk"]);
+});
+
+test("item history restore brings back old stock and expiry, refuses overwrite, and undoes once at 390px", async ({
+  page,
+}) => {
+  const now = new Date();
+  const usedAt = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
+  const deletedAt = new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString();
+  const milk = makeScenarioItem(now, {
+    id: "milk",
+    title: "Milk",
+    quantity: 3,
+    unit: "L",
+    expiresAt: addDays(now, 8).toISOString(),
+  });
+  const soupBefore = makeScenarioItem(now, {
+    id: "soup",
+    title: "Soup",
+    quantity: 2,
+    unit: "can",
+    expiresAt: addDays(now, 3).toISOString(),
+  });
+  const soupDone = { ...soupBefore, status: "done" as const, completedAt: usedAt, quantity: 0 };
+  const yogurt = makeScenarioItem(now, {
+    id: "yogurt",
+    title: "Yogurt",
+    quantity: 2,
+    unit: "cup",
+    expiresAt: addDays(now, 2).toISOString(),
+  });
+  const history = recordItemHistory([], [
+    buildPantryHistoryEntry("used", soupBefore, soupDone, usedAt, "hist-soup-used"),
+    buildPantryHistoryEntry("deleted", yogurt, null, deletedAt, "hist-yogurt-deleted"),
+    buildPantryHistoryEntry(
+      "deleted",
+      { ...milk, quantity: 9, expiresAt: addDays(now, 30).toISOString() },
+      null,
+      deletedAt,
+      "hist-milk-deleted",
+    ),
+  ]);
+  await seedRaw(
+    page,
+    buildKeptUndoBaseStorage(
+      now,
+      [milk, soupDone],
+      {
+        itemHistory: history,
+        restockState: emptyRestockState(),
+        shoppingState: emptyShoppingState(),
+        shoppingExtras: emptyShoppingExtras(),
+      },
+    ),
+    "__daystack_next_history_seeded",
+  );
+  await page.goto("/pantry");
+  await page.getByText("All item history", { exact: false }).click();
+  await expect(page.getByRole("button", { name: "Restore Yogurt from item history" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Restore Soup from item history" })).toBeVisible();
+  // Milk's deleted row cannot overwrite the active Milk row that came back since.
+  await expect(page.getByRole("button", { name: "Restore Milk from item history" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Restore Yogurt from item history" }).click();
+  await expect(toastCard(page, "Restored · Yogurt")).toContainText("Back in Pantry with 2 cup");
+  await expect.poll(() => storedIds(page)).toEqual(["yogurt", "milk", "soup"]);
+  const restored = await page.evaluate(() => {
+    const raw = JSON.parse(window.localStorage.getItem("daystack:v1") ?? "{}") as {
+      items?: Array<{ id: string; quantity: number; unit: string | null; expiresAt: string | null; completedAt: string | null; status: string }>;
+    };
+    const item = (raw.items ?? []).find((entry) => entry.id === "yogurt");
+    return item ?? null;
+  });
+  expect(restored).toMatchObject({
+    quantity: 2,
+    unit: "cup",
+    expiresAt: yogurt.expiresAt,
+    status: "open",
+    completedAt: null,
+  });
+  await expect(page.getByRole("button", { name: "Undo restore" })).toBeVisible();
+  await page.getByRole("button", { name: "Undo restore" }).click();
+  await expect(toastCard(page, "Item restore undone").filter({ hasText: "“Yogurt” is back" })).toBeVisible();
+  await expect.poll(() => storedIds(page)).toEqual(["milk", "soup"]);
+
+  await page.getByRole("button", { name: "Restore Soup from item history" }).click();
+  await expect(toastCard(page, "Restored · Soup")).toBeVisible();
+  const soup = await page.evaluate(() => {
+    const raw = JSON.parse(window.localStorage.getItem("daystack:v1") ?? "{}") as {
+      items?: Array<{ id: string; quantity: number; unit: string | null; expiresAt: string | null; completedAt: string | null; status: string }>;
+    };
+    return (raw.items ?? []).find((entry) => entry.id === "soup") ?? null;
+  });
+  expect(soup).toMatchObject({
+    status: "open",
+    quantity: 2,
+    unit: "can",
+    expiresAt: soupBefore.expiresAt,
+    completedAt: null,
+  });
+  await toastCard(page, "Restored · Soup").getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(toastCard(page, "Item restore undone").filter({ hasText: "“Soup” is back" })).toBeVisible();
+  const soupAfter = await page.evaluate(() => {
+    const raw = JSON.parse(window.localStorage.getItem("daystack:v1") ?? "{}") as {
+      items?: Array<{ id: string; quantity: number; status: string; completedAt: string | null }>;
+    };
+    return (raw.items ?? []).find((entry) => entry.id === "soup") ?? null;
+  });
+  expect(soupAfter).toMatchObject({ status: "done", quantity: 0, completedAt: usedAt });
+});
+
+test("week digest shows local overdue, due, loops, savings, and move log, and prints offline at 390px", async ({
+  page,
+}) => {
+  const now = new Date();
+  const yesterday = addDays(now, -1);
+  const items = [
+    makeScenarioItem(now, {
+      id: "overdue",
+      title: "Overdue bill",
+      category: "Money",
+      dueAt: yesterday.toISOString(),
+      expiresAt: null,
+    }),
+    makeScenarioItem(now, {
+      id: "today",
+      title: "Today call",
+      dueAt: endOfDay(now).toISOString(),
+      expiresAt: null,
+    }),
+    makeScenarioItem(now, {
+      id: "soup",
+      title: "Saved soup",
+      status: "done",
+      completedAt: now.toISOString(),
+      expiresAt: addDays(now, 2).toISOString(),
+      estimatedValue: 12.5,
+      quantity: 0,
+    }),
+  ];
+  const log = [
+    {
+      id: "move-1",
+      movedAt: now.toISOString(),
+      itemId: "overdue",
+      itemTitle: "Overdue bill",
+      fromDate: toDateInputValue(yesterday),
+      toDate: toDateInputValue(now),
+    },
+  ];
+  const storage = {
+    ...buildKeptUndoBaseStorage(now, items),
+    [REVIEW_MOVE_LOG_STORAGE_KEY]: serializeReviewMoveLog(log),
+  };
+  await seedRaw(page, storage, "daystack-next-digest-seeded");
+  await page.goto("/week");
+  const openDigest = page.getByRole("button", { name: "Open week digest print sheet" });
+  await expect(openDigest).toBeVisible();
+  await page.evaluate(() => {
+    const holder = window as Window & { __digestPrints?: number };
+    holder.__digestPrints = 0;
+    window.print = () => {
+      holder.__digestPrints = (holder.__digestPrints ?? 0) + 1;
+    };
+  });
+
+  // Wait for hydration and link prefetch to settle before going offline.
+  await page.waitForLoadState("networkidle");
+  await page.waitForTimeout(200);
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(request.url()));
+  await page.context().setOffline(true);
+  try {
+    await openDigest.click();
+    const dialog = page.locator("dialog[open]");
+    await expect(dialog.getByRole("heading", { name: "Week digest print sheet" })).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: "Overdue (1)" })).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: "Due this week (1)" })).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: "Loops closed (1)" })).toBeVisible();
+    await expect(dialog.getByText("$12.50 estimated food saved from waste.").first()).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: "Move log (1)" })).toBeVisible();
+    await expect(dialog.getByText("Overdue bill").first()).toBeVisible();
+    await expect(dialog.getByText("Today call").first()).toBeVisible();
+    await expect(dialog.getByText("Saved soup").first()).toBeVisible();
+    const sheet = dialog.locator("[data-print-week-digest]");
+    await expect(sheet).toHaveAttribute("data-print-sheet", "true");
+    await expect(sheet).toContainText("Daystack week digest");
+    await expect(sheet).toContainText("Overdue (1)");
+    await expect(sheet).toContainText("Move log (1)");
+    await page.emulateMedia({ media: "print" });
+    await expect(sheet).toBeVisible();
+    await page.emulateMedia({ media: "screen" });
+    await expect(sheet).toBeHidden();
+    await dialog.getByRole("button", { name: "Print digest" }).click();
+    expect(await page.evaluate(() => (window as Window & { __digestPrints?: number }).__digestPrints)).toBe(1);
+    expect(requests.filter((url) => url.startsWith("http"))).toEqual([]);
+  } finally {
+    await page.context().setOffline(false);
+  }
 });
