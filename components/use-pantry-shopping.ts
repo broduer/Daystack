@@ -40,6 +40,11 @@ import {
   resetStorageFullNotice,
   writeLocalStorageValue,
 } from "@/lib/storage-write";
+import {
+  SHOPPING_EXTRA_LIMIT,
+  validateShoppingExtraInput,
+  type ShoppingExtraInput,
+} from "@/lib/shopping-extras";
 import { shoppingTripKeptUndoCopyMeta } from "@/lib/kept-undo-catalog";
 
 export interface PantryOfferView {
@@ -115,6 +120,9 @@ export function usePantryShopping(now: Date) {
     hydrated,
     restockState,
     shoppingState,
+    shoppingExtras,
+    addShoppingExtra,
+    removeShoppingExtra,
     gotShoppingItem,
     markShoppingNotFound,
     clearShoppingNotFound,
@@ -136,8 +144,8 @@ export function usePantryShopping(now: Date) {
   tripDraftRef.current = tripDraft;
 
   const view = React.useMemo(
-    () => buildShoppingRows(items, now, restockState, shoppingState),
-    [items, now, restockState, shoppingState],
+    () => buildShoppingRows(items, now, restockState, shoppingState, shoppingExtras),
+    [items, now, restockState, shoppingState, shoppingExtras],
   );
   const shopping = view.list;
   const offers = React.useMemo<PantryOfferView[]>(() => {
@@ -260,6 +268,39 @@ export function usePantryShopping(now: Date) {
         tone: "danger",
       });
     }
+  };
+
+  const handleAddExtra = (input: ShoppingExtraInput): string | null => {
+    const checked = validateShoppingExtraInput(input);
+    if (!checked.ok) return checked.error;
+    if (shoppingExtras.extras.length >= SHOPPING_EXTRA_LIMIT) {
+      return `Keep at most ${SHOPPING_EXTRA_LIMIT} extras on the list.`;
+    }
+    const { result: added, keptActions } = runKeptAction("shoppingExtra", () =>
+      addShoppingExtra(input),
+    );
+    if (!added) return "Could not add this extra right now.";
+    toast({
+      title: `Added extra · ${added.extra.title}`,
+      description: "One-off item on your shopping list. Tick it in a trip or remove it when bought.",
+      tone: "success",
+      ...keptActions,
+    });
+    return null;
+  };
+
+  const handleRemoveExtra = (entry: ShoppingItem) => {
+    if (!entry.extraId) return;
+    const { result: removed, keptActions } = runKeptAction("shoppingExtra", () =>
+      removeShoppingExtra(entry.extraId!),
+    );
+    if (!removed) return;
+    toast({
+      title: `Removed extra · ${removed.extra.title}`,
+      description: "Removed from the shopping list.",
+      tone: "default",
+      ...keptActions,
+    });
   };
 
   const handleGotShopping = (entry: ShoppingItem) => {
@@ -410,6 +451,8 @@ export function usePantryShopping(now: Date) {
     today,
     copied,
     handleCopy,
+    handleAddExtra,
+    handleRemoveExtra,
     handleGotShopping,
     handlePantryAdd,
     handleDismissPantryOffer,

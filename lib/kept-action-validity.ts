@@ -1,6 +1,9 @@
 import type {
   BulkCardsUndoPayload,
   BulkCloseUndoEntry,
+  BulkPantryUndoEntry,
+  BulkPantryUndoPayload,
+  ShoppingExtraUndoPayload,
   BulkDeleteUndoEntry,
   BulkSnoozeUndoEntry,
   CardCompleteUndoPayload,
@@ -17,6 +20,7 @@ import type {
 } from "./kept-action-undo";
 import type { PantryDataState } from "./pantry-actions";
 import { shoppingRowsEqual } from "./shopping";
+import { SHOPPING_EXTRA_LIMIT } from "./shopping-extras";
 import { isItemActive } from "./stack";
 import type { Item } from "./types";
 
@@ -31,7 +35,9 @@ export type KeptActionRecoveryId =
   | "cardSnooze"
   | "pantryAdd"
   | "bulkCards"
-  | "reviewBulkMove";
+  | "reviewBulkMove"
+  | "shoppingExtra"
+  | "bulkPantry";
 
 /** Compares every saved card field. Used for exact after-change snapshots. */
 export function itemSnapshotsEqual(left: Item, right: Item): boolean {
@@ -248,6 +254,52 @@ export function isReviewBulkMoveUndoUsable(
   return payload.entries.some((entry) => isReviewBulkMoveEntryUsable(data, entry));
 }
 
+function shoppingExtraSnapshotsEqual(left: ShoppingExtraUndoPayload["extra"], right: ShoppingExtraUndoPayload["extra"]): boolean {
+  return (
+    left.id === right.id &&
+    left.title === right.title &&
+    left.quantity === right.quantity &&
+    (left.unit ?? null) === (right.unit ?? null) &&
+    left.createdAt === right.createdAt
+  );
+}
+
+export function isShoppingExtraUndoUsable(
+  data: PantryDataState,
+  payload: ShoppingExtraUndoPayload,
+): boolean {
+  const current = data.shoppingExtras.extras.find((extra) => extra.id === payload.extra.id);
+  if (payload.kind === "add") {
+    return Boolean(current && shoppingExtraSnapshotsEqual(current, payload.extra));
+  }
+  return !current && data.shoppingExtras.extras.length < SHOPPING_EXTRA_LIMIT;
+}
+
+function isBulkPantryEntryUsable(data: PantryDataState, entry: BulkPantryUndoEntry, now: Date): boolean {
+  const current = activeItem(data, entry.id, now);
+  if (!current) return false;
+  return (
+    current.quantity === entry.after.quantity &&
+    (current.expiresAt ?? null) === entry.after.expiresAt
+  );
+}
+
+export function usableBulkPantryEntries(
+  data: PantryDataState,
+  payload: BulkPantryUndoPayload,
+  now: Date,
+): BulkPantryUndoEntry[] {
+  return payload.entries.filter((entry) => isBulkPantryEntryUsable(data, entry, now));
+}
+
+export function isBulkPantryUndoUsable(
+  data: PantryDataState,
+  payload: BulkPantryUndoPayload,
+  now: Date,
+): boolean {
+  return usableBulkPantryEntries(data, payload, now).length > 0;
+}
+
 /** True when a kept copy for this action can still restore the saved result. */
 export function isKeptActionPayloadUsable(
   id: KeptActionRecoveryId,
@@ -278,5 +330,9 @@ export function isKeptActionPayloadUsable(
       return isBulkCardsUndoUsable(data, payload as BulkCardsUndoPayload);
     case "reviewBulkMove":
       return isReviewBulkMoveUndoUsable(data, payload as ReviewBulkMoveUndoPayload);
+    case "shoppingExtra":
+      return isShoppingExtraUndoUsable(data, payload as ShoppingExtraUndoPayload);
+    case "bulkPantry":
+      return isBulkPantryUndoUsable(data, payload as BulkPantryUndoPayload, now);
   }
 }

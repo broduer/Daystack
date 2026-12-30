@@ -49,15 +49,32 @@ import {
   type QuickRepeatPauseResult,
   type QuickRepeatResult,
 } from "./repeat-actions";
+import {
+  addShoppingExtra,
+  normalizeShoppingExtras,
+  removeShoppingExtra,
+  restoreShoppingExtra,
+  type ManualShoppingExtra,
+  type ShoppingExtraInput,
+  type ShoppingExtrasState,
+} from "./shopping-extras";
+import {
+  applyBulkPantryChanges,
+  validateBulkPantryEdit,
+  type BulkPantryChange,
+  type BulkPantryEditInput,
+} from "./pantry-bulk";
 import { isItemActive } from "./stack";
 import type { Item, RepeatCycle } from "./types";
+import { uid } from "./utils";
 
-/** The four Pantry-related slices that actions read and return. */
+/** The five Pantry-related slices that actions read and return. */
 export interface PantryDataState {
   items: Item[];
   restockState: RestockState;
   itemHistory: ItemHistoryEntry[];
   shoppingState: ShoppingState;
+  shoppingExtras: ShoppingExtrasState;
 }
 
 export interface CompleteResult {
@@ -155,13 +172,18 @@ export interface ShoppingTripUndoToken {
   /** Restock purchases removed by the trip, restored on Undo. */
   removedPurchases: RestockPurchase[];
   historyEntryIds: string[];
+  /** Manual extras before and after the trip, when the trip ticked any. */
+  extrasBefore?: ManualShoppingExtra[];
+  extrasAfter?: ManualShoppingExtra[];
 }
 
 export interface ShoppingTripCompleted {
   count: number;
-  /** Sum of the amounts added by every row, after any edits. */
+  /** Sum of the amounts added or bought on every row, after any edits. */
   totalQuantity: number;
   added: ShoppingTripAddedRow[];
+  /** Manual extras ticked and cleared by the trip. */
+  extrasRemoved: ManualShoppingExtra[];
   undo: ShoppingTripUndoToken;
 }
 
@@ -212,6 +234,7 @@ export function adjustPantryQuantity(
     restockState: pruneRestockState(data.restockState, items, now),
     itemHistory,
     shoppingState: data.shoppingState,
+    shoppingExtras: data.shoppingExtras,
   };
 }
 
@@ -262,6 +285,7 @@ export function completePantryItem(
       restockState: pruneRestockState(data.restockState, items, now),
       itemHistory,
       shoppingState: data.shoppingState,
+      shoppingExtras: data.shoppingExtras,
     },
     result: {
       title: target.title,
@@ -396,6 +420,7 @@ export function updatePantryItem(
       itemHistory:
         historyEntries.length > 0 ? recordItemHistory(data.itemHistory, historyEntries) : data.itemHistory,
       shoppingState: data.shoppingState,
+      shoppingExtras: data.shoppingExtras,
     },
     outcome: { ...outcome, historyEntryIds: historyEntries.map((entry) => entry.id) },
   };
@@ -517,6 +542,7 @@ export function completePantryRestock(
       restockState: pruneRestockState(outcome.state, items, now),
       itemHistory: recordItemHistory(data.itemHistory, entry),
       shoppingState: data.shoppingState,
+      shoppingExtras: data.shoppingExtras,
     },
     completed: {
       purchase,
@@ -562,6 +588,7 @@ export function undoPantryRestock(
       ),
       itemHistory: removeItemHistoryEntry(data.itemHistory, completed.historyEntryId),
       shoppingState: data.shoppingState,
+      shoppingExtras: data.shoppingExtras,
     },
     restored: true,
   };
@@ -694,7 +721,7 @@ export function changePantryQuickRepeatCycle(
 }
 
 function shoppingTarget(data: PantryDataState, entry: ShoppingItem): Item | null {
-  if (entry.group === "restock") return null;
+  if (entry.group === "restock" || entry.group === "manual") return null;
   return data.items.find((candidate) => candidate.id === entry.key) ?? null;
 }
 
@@ -792,6 +819,7 @@ export function addPantryShoppingItem(
     restockState,
     itemHistory: recordItemHistory(data.itemHistory, historyEntry),
     shoppingState: keepShoppingGotAfterPantryAdd(data.shoppingState, target, after, now),
+    shoppingExtras: data.shoppingExtras,
   };
   const rowBefore = data.shoppingState.rows[target.id] ?? null;
   const rowAfter = nextData.shoppingState.rows[target.id] ?? null;
@@ -860,6 +888,7 @@ export function undoPantryShoppingAdd(
       restockState: pruneRestockState(restockState, items, now),
       itemHistory: removeItemHistoryEntry(data.itemHistory, token.historyEntryId),
       shoppingState: normalizeShoppingState({ rows }),
+      shoppingExtras: data.shoppingExtras,
     },
     restored: true,
   };
@@ -878,9 +907,143 @@ export function dismissPantryShoppingOffer(
   return { data: { ...data, shoppingState }, dismissed: true };
 }
 
+export interface ShoppingExtraAddActionResult {
+  data: PantryDataState;
+  extra: ManualShoppingExtra;
+  index: number;
+}
+
+/** Adds a one-off manual extra to the shopping list. */
+export function addPantryShoppingExtra(
+  data: PantryDataState,
+  input: ShoppingExtraInput,
+  now: Date,
+  makeId: () => string,
+): ShoppingExtraAddActionResult | null {
+  const outcome = addShoppingExtra(data.shoppingExtras, input, now, makeId);
+  if (!outcome) return null;
+  return {
+    data: { ...data, shoppingExtras: outcome.state },
+    extra: outcome.extra,
+    index: outcome.index,
+  };
+}
+
+/** Removes one manual shopping extra and returns what Undo needs. */
+export function removePantryShoppingExtra(
+  data: PantryDataState,
+  extraId: string,
+): { data: PantryDataState; extra: ManualShoppingExtra; index: number } | null {
+  const outcome = removeShoppingExtra(data.shoppingExtras, extraId);
+  if (!outcome) return null;
+  return {
+    data: { ...data, shoppingExtras: outcome.state },
+    extra: outcome.extra,
+    index: outcome.index,
+  };
+}
+
+/** Puts a removed shopping extra back at its old place. */
+export function restorePantryShoppingExtra(
+  data: PantryDataState,
+  extra: ManualShoppingExtra,
+  index: number,
+): PantryDataState {
+  const next = restoreShoppingExtra(data.shoppingExtras, extra, index);
+  return next === data.shoppingExtras ? data : { ...data, shoppingExtras: next };
+}
+
+/** Bulk stock and expiry edit across active Food items. Validates every row first. */
+export type BulkPantryEditOutcome =
+  | { ok: true; data: PantryDataState; changes: BulkPantryChange[] }
+  | { ok: false; errors: string[] };
+
+export function bulkEditPantryItems(
+  data: PantryDataState,
+  input: BulkPantryEditInput,
+  now: Date,
+  makeId: () => string = uid,
+): BulkPantryEditOutcome {
+  const checked = validateBulkPantryEdit(data.items, input, now);
+  if (!checked.ok) return { ok: false, errors: checked.errors };
+  const applied = applyBulkPantryChanges(data, checked.changes);
+  let itemHistory = data.itemHistory;
+  const changes: BulkPantryChange[] = checked.changes.map((change) => {
+    const before = data.items.find((item) => item.id === change.id);
+    if (!before) return { ...change, historyEntryIds: [], removedPurchases: [] };
+    const after: Item = {
+      ...before,
+      quantity: change.after.quantity,
+      expiresAt: change.after.expiresAt,
+    };
+    const historyEntries = buildItemHistoryEntriesForEdit(
+      before,
+      after,
+      now.toISOString(),
+      makeId,
+    );
+    if (historyEntries.length > 0) itemHistory = recordItemHistory(itemHistory, historyEntries);
+    return {
+      ...change,
+      historyEntryIds: historyEntries.map((entry) => entry.id),
+      removedPurchases: [],
+    };
+  });
+  const restockState = pruneRestockState(data.restockState, applied.items, now);
+  for (const change of changes) {
+    change.removedPurchases = data.restockState.purchases.filter(
+      (purchase) =>
+        purchase.itemId === change.id &&
+        !restockState.purchases.some((kept) => kept.id === purchase.id),
+    );
+  }
+  return {
+    ok: true,
+    data: { ...applied, restockState, itemHistory },
+    changes,
+  };
+}
+
 /**
- * Shopping trip: adds each ticked row's amount to its matching Pantry item and
- * sets the chosen new expiry. Every row and stock value can be undone together.
+ * Puts stock and expiry back for entries that still match their after snapshot,
+ * removes their history rows, and brings back any restock purchase they pruned.
+ */
+export function undoBulkPantryChanges(
+  data: PantryDataState,
+  changes: BulkPantryChange[],
+  now: Date = new Date(),
+): PantryDataState {
+  const byId = new Map(changes.map((change) => [change.id, change]));
+  const items = data.items.map((item) => {
+    const change = byId.get(item.id);
+    if (!change) return item;
+    return {
+      ...item,
+      quantity: change.before.quantity,
+      expiresAt: change.before.expiresAt,
+    };
+  });
+  let itemHistory = data.itemHistory;
+  for (const change of changes) {
+    for (const entryId of change.historyEntryIds ?? []) {
+      itemHistory = removeItemHistoryEntry(itemHistory, entryId);
+    }
+  }
+  let restockState = data.restockState;
+  for (const change of changes) {
+    for (const purchase of change.removedPurchases ?? []) {
+      if (purchase.itemId !== change.id) continue;
+      if (restockState.purchases.some((entry) => entry.id === purchase.id)) continue;
+      restockState = addRestockPurchase(restockState, purchase);
+    }
+  }
+  restockState = pruneRestockState(restockState, items, now);
+  return { ...data, items, restockState, itemHistory };
+}
+
+/**
+ * Shopping trip: adds each ticked Pantry row's amount to stock with its new
+ * expiry, and clears any ticked manual extras. Everything can be undone together.
  */
 export function completeShoppingTrip(
   data: PantryDataState,
@@ -891,25 +1054,34 @@ export function completeShoppingTrip(
   if (entries.length === 0) return null;
   const seen = new Set<string>();
   const plans: Array<{ entry: ShoppingItem; before: Item; after: Item; quantity: number }> = [];
+  const extraPlans: Array<{ extra: ManualShoppingExtra; quantity: number }> = [];
   for (const input of entries) {
     const entry = input.entry;
     if (entry.group === "restock" || seen.has(entry.key)) return null;
     seen.add(entry.key);
-    const before = data.items.find((item) => item.id === entry.key);
-    if (!before || before.category !== "Food" || !isItemActive(before, now)) return null;
-    const expiry = fromDateInputValue(input.newExpiry);
-    if (!expiry || expiry.getTime() < startOfDay(now).getTime()) return null;
     const requested = input.quantity === undefined ? entry.quantity : input.quantity;
     if (typeof requested !== "number" || !Number.isFinite(requested) || requested <= 0 || requested > 999) {
       return null;
     }
     const quantity = Math.round(requested * 100) / 100;
     if (quantity <= 0) return null;
+    if (entry.group === "manual") {
+      const extraId = entry.extraId ?? entry.key.replace(/^extra:/, "");
+      const extra = data.shoppingExtras.extras.find((candidate) => candidate.id === extraId);
+      if (!extra) return null;
+      extraPlans.push({ extra, quantity });
+      continue;
+    }
+    const before = data.items.find((item) => item.id === entry.key);
+    if (!before || before.category !== "Food" || !isItemActive(before, now)) return null;
+    const expiry = fromDateInputValue(input.newExpiry);
+    if (!expiry || expiry.getTime() < startOfDay(now).getTime()) return null;
     const withStock = addShoppingQuantityToItem(before, quantity);
     if (!withStock) return null;
     const after: Item = { ...withStock, expiresAt: expiry.toISOString() };
     plans.push({ entry, before, after, quantity });
   }
+  if (plans.length === 0 && extraPlans.length === 0) return null;
 
   let items = data.items;
   let itemHistory = data.itemHistory;
@@ -958,6 +1130,17 @@ export function completeShoppingTrip(
       tripIds.has(purchase.itemId) &&
       !restockState.purchases.some((kept) => kept.id === purchase.id),
   );
+  const extrasBefore = data.shoppingExtras.extras;
+  const removedExtraIds = new Set(extraPlans.map((plan) => plan.extra.id));
+  const extrasRemoved = extraPlans.map((plan) => plan.extra);
+  const extrasAfter = extrasBefore.filter((extra) => !removedExtraIds.has(extra.id));
+  const shoppingExtras: ShoppingExtrasState = normalizeShoppingExtras({ extras: extrasAfter });
+  const totalQuantity =
+    Math.round(
+      (added.reduce((sum, row) => sum + row.quantityAdded, 0) +
+        extraPlans.reduce((sum, plan) => sum + plan.quantity, 0)) *
+        100,
+    ) / 100;
 
   return {
     data: {
@@ -965,11 +1148,13 @@ export function completeShoppingTrip(
       restockState,
       itemHistory,
       shoppingState,
+      shoppingExtras,
     },
     result: {
-      count: added.length,
-      totalQuantity: Math.round(added.reduce((sum, row) => sum + row.quantityAdded, 0) * 100) / 100,
+      count: added.length + extrasRemoved.length,
+      totalQuantity,
       added,
+      extrasRemoved,
       undo: {
         before: snapshotItems(plans.map((plan) => plan.before)),
         after: snapshotItems(plans.map((plan) => plan.after)),
@@ -977,6 +1162,8 @@ export function completeShoppingTrip(
         hiddenUntilBefore,
         removedPurchases,
         historyEntryIds: added.flatMap((row) => row.historyEntryIds),
+        extrasBefore: extrasBefore.map((extra) => ({ ...extra })),
+        extrasAfter: shoppingExtras.extras.map((extra) => ({ ...extra })),
       },
     },
   };
@@ -984,7 +1171,7 @@ export function completeShoppingTrip(
 
 /**
  * Undoes one shopping trip when every item still matches the trip result.
- * Restores every row, stock value, expiry, history, and pre-trip mark.
+ * Restores every row, stock value, expiry, history, pre-trip mark, and extra.
  */
 export function undoShoppingTrip(
   data: PantryDataState,
@@ -999,6 +1186,15 @@ export function undoShoppingTrip(
     ) {
       return { data, restored: false };
     }
+  }
+  let shoppingExtras = data.shoppingExtras;
+  if (token.extrasBefore && token.extrasAfter) {
+    const currentExtras = normalizeShoppingExtras(data.shoppingExtras).extras;
+    const expectedAfter = normalizeShoppingExtras({ extras: token.extrasAfter }).extras;
+    if (JSON.stringify(currentExtras) !== JSON.stringify(expectedAfter)) {
+      return { data, restored: false };
+    }
+    shoppingExtras = normalizeShoppingExtras({ extras: token.extrasBefore });
   }
   const beforeById = new Map(token.before.map((snapshot) => [snapshot.itemId, snapshot]));
   const items = data.items.map((item) => {
@@ -1030,6 +1226,7 @@ export function undoShoppingTrip(
       restockState: normalizeRestockState({ hiddenUntil, purchases }),
       itemHistory,
       shoppingState: normalizeShoppingState({ rows }),
+      shoppingExtras,
     },
     restored: true,
   };

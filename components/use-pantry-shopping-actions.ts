@@ -2,24 +2,30 @@
 
 import * as React from "react";
 import {
+  addPantryShoppingExtra,
   addPantryShoppingItem,
+  bulkEditPantryItems as applyBulkPantryEdit,
   clearPantryShoppingNotFound,
   completeShoppingTrip as applyShoppingTrip,
   dismissPantryShoppingOffer,
   gotPantryShoppingRow,
   markPantryShoppingNotFound,
   movePantryShoppingToNextWeek,
+  removePantryShoppingExtra,
   undoPantryShoppingChange,
   undoShoppingTrip as applyUndoTrip,
 } from "@/lib/pantry-actions";
 import type {
+  BulkPantryEditOutcome,
   PantryAddResult,
   ShoppingTripCompleted,
   ShoppingTripEntryInput,
   ShoppingTripUndoToken,
 } from "@/lib/pantry-actions";
+import type { BulkPantryEditInput } from "@/lib/pantry-bulk";
 import type { ShoppingItem } from "@/lib/pantry";
 import type { ShoppingUndoToken } from "@/lib/shopping";
+import type { ManualShoppingExtra, ShoppingExtraInput } from "@/lib/shopping-extras";
 import { uid } from "@/lib/utils";
 import type { PantryActionDeps } from "@/components/pantry-action-types";
 
@@ -121,8 +127,52 @@ export function usePantryShoppingActions({
     [applyPantryData, readPantryData],
   );
 
+  const addShoppingExtra = React.useCallback(
+    (input: ShoppingExtraInput): { extra: ManualShoppingExtra; index: number } | null => {
+      const outcome = addPantryShoppingExtra(readPantryData(), input, new Date(), uid);
+      if (!outcome) return null;
+      applyPantryData(outcome.data);
+      keptUndo?.record(
+        "shoppingExtra",
+        { kind: "add", extra: outcome.extra, index: outcome.index },
+        outcome.extra.title,
+      );
+      return { extra: outcome.extra, index: outcome.index };
+    },
+    [applyPantryData, readPantryData, keptUndo],
+  );
+
+  const removeShoppingExtra = React.useCallback(
+    (extraId: string): { extra: ManualShoppingExtra; index: number } | null => {
+      const outcome = removePantryShoppingExtra(readPantryData(), extraId);
+      if (!outcome) return null;
+      applyPantryData(outcome.data);
+      keptUndo?.record(
+        "shoppingExtra",
+        { kind: "remove", extra: outcome.extra, index: outcome.index },
+        outcome.extra.title,
+      );
+      return { extra: outcome.extra, index: outcome.index };
+    },
+    [applyPantryData, readPantryData, keptUndo],
+  );
+
+  const bulkEditPantryItems = React.useCallback(
+    (input: BulkPantryEditInput): BulkPantryEditOutcome => {
+      const outcome = applyBulkPantryEdit(readPantryData(), input, new Date(), uid);
+      if (!outcome.ok) return outcome;
+      applyPantryData(outcome.data);
+      keptUndo?.record("bulkPantry", { entries: outcome.changes });
+      return outcome;
+    },
+    [applyPantryData, readPantryData, keptUndo],
+  );
+
   return React.useMemo(
     () => ({
+      addShoppingExtra,
+      removeShoppingExtra,
+      bulkEditPantryItems,
       gotShoppingItem,
       markShoppingNotFound,
       clearShoppingNotFound,
@@ -134,6 +184,9 @@ export function usePantryShoppingActions({
       undoShoppingTrip,
     }),
     [
+      addShoppingExtra,
+      removeShoppingExtra,
+      bulkEditPantryItems,
       gotShoppingItem,
       markShoppingNotFound,
       clearShoppingNotFound,

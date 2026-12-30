@@ -33,6 +33,7 @@ export function usePantryDataAccess({
         restockState: next.restockState,
         itemHistory: next.itemHistory,
         shoppingState: next.shoppingState,
+        shoppingExtras: next.shoppingExtras,
       });
       // Every stock or status change drops kept copies that can no longer restore.
       keptUndo?.pruneStale(next);

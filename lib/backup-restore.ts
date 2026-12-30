@@ -35,6 +35,10 @@ import {
   type SavedSearch,
 } from "./saved-searches";
 import type { ShoppingState } from "./shopping";
+import {
+  normalizeShoppingExtras,
+  type ShoppingExtrasState,
+} from "./shopping-extras";
 import type { BackupExtras, ParsedBackup } from "./storage";
 
 export const BACKUP_SECTION_IDS = [
@@ -44,6 +48,7 @@ export const BACKUP_SECTION_IDS = [
   "reminderHistory",
   "restockState",
   "shoppingState",
+  "shoppingExtras",
   "reviewMoveLog",
   "focusGoalMinutes",
   "heatmapRange",
@@ -60,6 +65,7 @@ export const BACKUP_SECTION_LABELS: Record<BackupSectionId, string> = {
   reminderHistory: "Reminder history",
   restockState: "Restock cards",
   shoppingState: "Shopping marks",
+  shoppingExtras: "Shopping extras",
   reviewMoveLog: "Review move log",
   focusGoalMinutes: "Focus goal",
   heatmapRange: "Heatmap range",
@@ -76,6 +82,7 @@ export interface LocalBackupState {
   reminderHistory: ReminderHistoryEntry[];
   restockState: RestockState;
   shoppingState: ShoppingState;
+  shoppingExtras: ShoppingExtrasState;
   reviewMoveLog: ReviewMoveLogEntry[];
   focusGoalMinutes: number;
   heatmapRange: FocusHeatmapRange;
@@ -132,6 +139,7 @@ export function readLocalBackupState(
     reminderHistory: live.reminderHistory,
     restockState: live.pantry.restockState,
     shoppingState: live.pantry.shoppingState,
+    shoppingExtras: live.pantry.shoppingExtras,
     reviewMoveLog: live.reviewMoveLog,
     focusGoalMinutes: parseFocusGoal(safeRead(read, FOCUS_GOAL_STORAGE_KEY)),
     heatmapRange: parseFocusHeatmapRange(safeRead(read, FOCUS_HEATMAP_STORAGE_KEY)),
@@ -147,6 +155,7 @@ export function backupExtrasFromLocal(local: LocalBackupState): BackupExtras {
     reminderHistory: local.reminderHistory,
     restockState: local.restockState,
     shoppingState: local.shoppingState,
+    shoppingExtras: local.shoppingExtras,
     reviewMoveLog: local.reviewMoveLog,
     focusGoalMinutes: local.focusGoalMinutes,
     heatmapRange: local.heatmapRange,
@@ -208,11 +217,18 @@ export function resolveBackupRestore(
     choices.calendarReminderMinutes,
     normalizeReminderMinutes,
   );
+  const extras = decideSection(
+    parsed.shoppingExtras,
+    local.shoppingExtras,
+    choices.shoppingExtras,
+    normalizeShoppingExtras,
+  );
 
   const pantryChoices: PantrySectionChoices = {
     itemHistory: choices.itemHistory,
     restockState: choices.restockState,
     shoppingState: choices.shoppingState,
+    shoppingExtras: choices.shoppingExtras,
   };
   const pantry = resolvePantryBackupSections(
     parsed,
@@ -220,6 +236,7 @@ export function resolveBackupRestore(
       itemHistory: local.itemHistory,
       restockState: local.restockState,
       shoppingState: local.shoppingState,
+      shoppingExtras: local.shoppingExtras,
     },
     pantryChoices,
   );
@@ -231,6 +248,7 @@ export function resolveBackupRestore(
     reminderHistory: reminder.value,
     restockState: pantry.sections.restockState,
     shoppingState: pantry.sections.shoppingState,
+    shoppingExtras: extras.value,
     reviewMoveLog: review.value,
     focusGoalMinutes: goal.value,
     heatmapRange: heatmap.value,
@@ -244,6 +262,7 @@ export function resolveBackupRestore(
     reminderHistory: reminder.status,
     restockState: pantry.statuses.restockState,
     shoppingState: pantry.statuses.shoppingState,
+    shoppingExtras: extras.status,
     reviewMoveLog: review.status,
     focusGoalMinutes: goal.status,
     heatmapRange: heatmap.status,
@@ -366,6 +385,13 @@ export function backupSectionSummaries(parsed: ParsedBackup): BackupSectionSumma
       parsed.shoppingState === null ? null : Object.keys(parsed.shoppingState.rows).length,
       "mark",
       "marks",
+    ),
+    entry(
+      "shoppingExtras",
+      BACKUP_SECTION_LABELS.shoppingExtras,
+      parsed.shoppingExtras === null ? null : parsed.shoppingExtras.extras.length,
+      "extra",
+      "extras",
     ),
     entry(
       "reviewMoveLog",

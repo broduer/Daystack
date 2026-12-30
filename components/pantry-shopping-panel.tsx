@@ -28,6 +28,8 @@ export function PantryShoppingPanel({
   today,
   copied,
   handleCopy,
+  handleAddExtra,
+  handleRemoveExtra,
   handleGotShopping,
   handlePantryAdd,
   handleDismissPantryOffer,
@@ -52,6 +54,10 @@ export function PantryShoppingPanel({
   onEditRestock,
 }: PantryShoppingPanelProps) {
   const hasNormalRows = shopping.some((entry) => entry.group !== "restock");
+  const [extraTitle, setExtraTitle] = React.useState("");
+  const [extraQuantity, setExtraQuantity] = React.useState("");
+  const [extraUnit, setExtraUnit] = React.useState("");
+  const [extraError, setExtraError] = React.useState<string | null>(null);
   const undoRef = React.useRef<HTMLButtonElement>(null);
   React.useEffect(() => {
     if (tripSummary) undoRef.current?.focus();
@@ -86,9 +92,82 @@ export function PantryShoppingPanel({
           ) : null}
         </div>
         <p className="mt-2 text-sm leading-relaxed text-muted">
-          Built from bought restock cards, low stock, and food expiring within two days. It updates the moment
-          quantities or cards change.
+          Built from bought restock cards, low stock, and food expiring within two days. Add your own one-off
+          extras below.
         </p>
+
+        <form
+          aria-label="Add a shopping extra"
+          className="mt-3 rounded-2xl border border-line bg-canvas/45 p-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const error = handleAddExtra({ title: extraTitle, quantity: extraQuantity, unit: extraUnit });
+            setExtraError(error);
+            if (!error) {
+              setExtraTitle("");
+              setExtraQuantity("");
+              setExtraUnit("");
+            }
+          }}
+        >
+          <p className="text-[10.5px] font-bold uppercase tracking-[0.16em] text-faint">Add your own item</p>
+          <label htmlFor="shopping-extra-title" className="sr-only">
+            Extra item name
+          </label>
+          <Input
+            id="shopping-extra-title"
+            value={extraTitle}
+            onChange={(event) => {
+              setExtraTitle(event.target.value);
+              if (extraError) setExtraError(null);
+            }}
+            placeholder="e.g. Dish soap"
+            maxLength={80}
+            className="mt-2 h-11 rounded-xl py-0 text-sm"
+          />
+          <div className="mt-2 grid grid-cols-[1fr_1fr_auto] gap-2">
+            <div>
+              <label htmlFor="shopping-extra-quantity" className="sr-only">
+                Extra amount
+              </label>
+              <Input
+                id="shopping-extra-quantity"
+                type="number"
+                inputMode="decimal"
+                min={0.01}
+                max={999}
+                step="0.01"
+                value={extraQuantity}
+                onChange={(event) => setExtraQuantity(event.target.value)}
+                placeholder="Amount"
+                aria-label="Extra amount"
+                className="h-11 rounded-xl py-0 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="shopping-extra-unit" className="sr-only">
+                Extra unit
+              </label>
+              <Input
+                id="shopping-extra-unit"
+                value={extraUnit}
+                onChange={(event) => setExtraUnit(event.target.value)}
+                placeholder="Unit"
+                maxLength={16}
+                aria-label="Extra unit"
+                className="h-11 rounded-xl py-0 text-sm"
+              />
+            </div>
+            <Button type="submit" variant="secondary" size="sm" className="h-11 px-3 text-xs">
+              Add
+            </Button>
+          </div>
+          {extraError ? (
+            <p role="alert" className="mt-1.5 text-[11px] font-semibold text-danger">
+              {extraError}
+            </p>
+          ) : null}
+        </form>
 
         {tripSummary ? (
           <div
@@ -225,6 +304,7 @@ export function PantryShoppingPanel({
             shopping={shopping}
             onCompleteRestock={onCompleteRestock}
             onEditRestock={onEditRestock}
+            onRemoveExtra={handleRemoveExtra}
             onGotShopping={handleGotShopping}
             onNotFoundShopping={handleShoppingNotFound}
             onMoveShoppingNextWeek={handleMoveShoppingNextWeek}
@@ -276,6 +356,7 @@ function ShoppingGroups({
   shopping,
   onCompleteRestock,
   onEditRestock,
+  onRemoveExtra,
   onGotShopping,
   onNotFoundShopping,
   onMoveShoppingNextWeek,
@@ -289,6 +370,7 @@ function ShoppingGroups({
   shopping: ShoppingItem[];
   onCompleteRestock?: (entry: ShoppingItem) => void;
   onEditRestock?: (entry: ShoppingItem) => void;
+  onRemoveExtra?: (entry: ShoppingItem) => void;
   onGotShopping?: (entry: ShoppingItem) => void;
   onNotFoundShopping?: (entry: ShoppingItem) => void;
   onMoveShoppingNextWeek?: (entry: ShoppingItem) => void;
@@ -302,7 +384,9 @@ function ShoppingGroups({
   const restock = shopping.filter((entry) => entry.group === "restock");
   const low = shopping.filter((entry) => entry.group === "low");
   const useFirst = shopping.filter((entry) => entry.group === "use-first");
+  const manual = shopping.filter((entry) => entry.group === "manual");
   const normalRowProps = {
+    onRemoveExtra,
     onGotShopping,
     onNotFoundShopping,
     onMoveShoppingNextWeek,
@@ -350,6 +434,16 @@ function ShoppingGroups({
           ))}
         </div>
       ) : null}
+      {manual.length > 0 ? (
+        <div className="overflow-hidden rounded-2xl border border-line bg-canvas/45">
+          <p className="border-b border-line/70 px-3.5 py-2 text-[10.5px] font-bold uppercase tracking-[0.16em] text-faint">
+            Added by you
+          </p>
+          {manual.map((entry) => (
+            <ShoppingRow key={entry.key} entry={entry} {...normalRowProps} />
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -358,6 +452,7 @@ function ShoppingRow({
   entry,
   onCompleteRestock,
   onEditRestock,
+  onRemoveExtra,
   onGotShopping,
   onNotFoundShopping,
   onMoveShoppingNextWeek,
@@ -371,6 +466,7 @@ function ShoppingRow({
   entry: ShoppingItem;
   onCompleteRestock?: (entry: ShoppingItem) => void;
   onEditRestock?: (entry: ShoppingItem) => void;
+  onRemoveExtra?: (entry: ShoppingItem) => void;
   onGotShopping?: (entry: ShoppingItem) => void;
   onNotFoundShopping?: (entry: ShoppingItem) => void;
   onMoveShoppingNextWeek?: (entry: ShoppingItem) => void;
@@ -382,6 +478,7 @@ function ShoppingRow({
   onChangeTripAmount?: (key: string, value: string) => void;
 }) {
   const isRestock = entry.group === "restock";
+  const isManual = entry.group === "manual";
   const tripRow = !isRestock ? tripRows[entry.key] : undefined;
   const tripTicked = tripRow !== undefined;
   const tripQuantity = tripRow?.quantity ?? "";
@@ -417,7 +514,7 @@ function ShoppingRow({
           </span>
         </p>
         <p className="mt-0.5 text-[11px] leading-snug text-faint">{entry.reasons.join(" · ")}</p>
-        {!isRestock && entry.notFound ? (
+        {!isRestock && !isManual && entry.notFound ? (
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <Badge tone="warn" size="sm">
               Not found
@@ -462,7 +559,7 @@ function ShoppingRow({
                 />
               </div>
             ) : null}
-            {onChangeTripExpiry ? (
+            {onChangeTripExpiry && !isManual ? (
               <div className="flex min-w-0 flex-col gap-1">
                 <label
                   htmlFor={`trip-expiry-${entry.key}`}
@@ -511,7 +608,18 @@ function ShoppingRow({
           </button>
         </div>
       ) : null}
-      {!isRestock && !tripMode && onGotShopping && onNotFoundShopping ? (
+      {isManual && onRemoveExtra && !tripMode ? (
+        <button
+          type="button"
+          onClick={() => onRemoveExtra(entry)}
+          aria-label={`Remove extra ${entry.title}`}
+          title="Remove this extra from the shopping list"
+          className="flex min-h-11 shrink-0 items-center rounded-full border border-line px-3 text-[11px] font-bold text-muted transition hover:border-line-strong hover:text-ink"
+        >
+          Remove
+        </button>
+      ) : null}
+      {!isRestock && !isManual && !tripMode && onGotShopping && onNotFoundShopping ? (
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"

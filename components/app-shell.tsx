@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   CalendarDays,
+  Command,
   Download,
   Inbox,
   ListTodo,
@@ -18,6 +19,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { BackupControls } from "@/components/backup-controls";
+import { CommandPalette } from "@/components/command-palette";
 import { CardDeepLinkOpener } from "@/components/card-deep-link";
 import { KeptUndoNotices } from "@/components/kept-undo-notices";
 import { KeptUndoSkipNotice } from "@/components/kept-undo-skip-notice";
@@ -32,6 +34,7 @@ import { useShellDialogs } from "@/components/use-shell-dialogs";
 import { usePwa } from "@/components/pwa-provider";
 import { cn } from "@/lib/utils";
 import { pageHeadingForPath } from "@/lib/page-headings";
+import { isTypingTarget, navigationShortcutHref } from "@/lib/keyboard-shortcuts";
 
 interface NavItem {
   href: string;
@@ -86,6 +89,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { toast } = useToast();
   const { isStandalone, install, canInstall } = usePwa();
   const navRef = React.useRef<HTMLElement>(null);
+  const [paletteOpen, setPaletteOpen] = React.useState(false);
+  const [paletteShortcuts, setPaletteShortcuts] = React.useState(false);
   const hasData = items.length > 0;
   const push = React.useCallback((href: string) => router.push(href), [router]);
   const {
@@ -105,6 +110,47 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     resetAll,
     toast,
   });
+
+  // Small global shortcuts: Ctrl/Cmd+K opens commands, ? shows keys, g then key navigates.
+  React.useEffect(() => {
+    let gPressedAt = 0;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isTypingTarget(event.target)) return;
+      // Other open dialogs keep focus and keys; the palette handles its own close.
+      if (!paletteOpen && document.querySelector("dialog[open]")) return;
+      const key = event.key.toLowerCase();
+      if ((event.metaKey || event.ctrlKey) && key === "k") {
+        event.preventDefault();
+        setPaletteShortcuts(false);
+        setPaletteOpen(true);
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (paletteOpen) return;
+      if (event.key === "?") {
+        event.preventDefault();
+        setPaletteShortcuts(true);
+        setPaletteOpen(true);
+        gPressedAt = 0;
+        return;
+      }
+      const now = Date.now();
+      if (key === "g" && !event.shiftKey) {
+        gPressedAt = now;
+        return;
+      }
+      if (gPressedAt > 0 && now - gPressedAt <= 1500) {
+        gPressedAt = 0;
+        const href = navigationShortcutHref(key);
+        if (href) {
+          event.preventDefault();
+          router.push(href);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [paletteOpen, router]);
 
   // Move keyboard focus to the active tab in the bottom bar after navigation.
   React.useEffect(() => {
@@ -135,6 +181,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Logo />
           </Link>
           <div className="flex items-center gap-1.5">
+            <CommandPalette
+              open={paletteOpen}
+              showShortcuts={paletteShortcuts}
+              onOpen={() => {
+                setPaletteShortcuts(false);
+                setPaletteOpen(true);
+              }}
+              onClose={() => setPaletteOpen(false)}
+              onShowShortcuts={setPaletteShortcuts}
+            />
             <Link
               href="/settings"
               aria-label="Settings"
@@ -237,6 +293,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </Link>
 
         <div className="mt-auto space-y-2 pt-8">
+          <button
+            type="button"
+            onClick={() => {
+              setPaletteShortcuts(false);
+              setPaletteOpen(true);
+            }}
+            className="flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left text-muted transition hover:bg-white/[0.04] hover:text-ink"
+          >
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.05]">
+              <Command className="h-4 w-4" strokeWidth={1.9} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold">Commands</span>
+              <span className="block truncate text-[11px] text-faint">Jump with Ctrl or ⌘ + K</span>
+            </span>
+          </button>
           <button
             type="button"
             onClick={handleDemoClick}

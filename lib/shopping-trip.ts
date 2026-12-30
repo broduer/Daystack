@@ -2,6 +2,7 @@ import { z } from "zod";
 import { fromDateInputValue } from "./dates";
 import { restockPurchaseSchema, suggestedRestockExpiry, type ShoppingItem } from "./pantry";
 import { shoppingRowSchema } from "./shopping";
+import { shoppingExtraSchema } from "./shopping-extras";
 import type { ShoppingTripCompleted, ShoppingTripEntryInput } from "./pantry-actions";
 
 export const SHOPPING_TRIP_STORAGE_KEY = "daystack:shopping-trip:v1";
@@ -272,11 +273,12 @@ export function evaluateShoppingTripDraft(
     if (!row) continue;
     count += 1;
     const quantity = parseTripBoughtQuantity(row.quantity);
+    const isExtra = entry.group === "manual";
     const expiryValid = fromDateInputValue(row.newExpiry) !== null && row.newExpiry >= today;
     if (quantity === null) hasInvalidQuantity = true;
     else totalQuantity += quantity;
-    if (!expiryValid) hasInvalidExpiry = true;
-    if (quantity !== null && expiryValid) {
+    if (!expiryValid && !isExtra) hasInvalidExpiry = true;
+    if (quantity !== null && (expiryValid || isExtra)) {
       rows.push({ entry, newExpiry: row.newExpiry, quantity });
     }
   }
@@ -293,11 +295,24 @@ export function evaluateShoppingTripDraft(
 
 /** One summary line after a trip, with the edited total across added rows. */
 export function shoppingTripSummaryLine(
-  completed: Pick<ShoppingTripCompleted, "count" | "totalQuantity">,
+  completed: Pick<ShoppingTripCompleted, "count" | "totalQuantity"> & {
+    extrasRemoved?: readonly unknown[];
+    added?: readonly unknown[];
+  },
 ): string {
-  const rows = `${completed.count} ${completed.count === 1 ? "row" : "rows"}`;
   const total = formatTripQuantity(completed.totalQuantity);
   const items = `${total} ${completed.totalQuantity === 1 ? "item" : "items"}`;
+  const extras = completed.extrasRemoved ?? [];
+  if (extras.length > 0) {
+    const extraWord = extras.length === 1 ? "extra" : "extras";
+    const addedCount = completed.added?.length ?? Math.max(0, completed.count - extras.length);
+    if (addedCount === 0) {
+      return `Shopping trip cleared ${extras.length} ${extraWord} · ${items} total.`;
+    }
+    const rows = `${addedCount} ${addedCount === 1 ? "row" : "rows"}`;
+    return `Shopping trip added ${rows} to Pantry, cleared ${extras.length} ${extraWord} · ${items} total.`;
+  }
+  const rows = `${completed.count} ${completed.count === 1 ? "row" : "rows"}`;
   return `Shopping trip added ${rows} to Pantry · ${items} total.`;
 }
 
@@ -330,23 +345,26 @@ const tripAddedRowSchema = z.object({
 });
 
 const tripUndoTokenSchema = z.object({
-  before: z.array(tripItemSnapshotSchema).min(1).max(SHOPPING_TRIP_ROW_LIMIT),
-  after: z.array(tripItemSnapshotSchema).min(1).max(SHOPPING_TRIP_ROW_LIMIT),
+  before: z.array(tripItemSnapshotSchema).min(0).max(SHOPPING_TRIP_ROW_LIMIT),
+  after: z.array(tripItemSnapshotSchema).min(0).max(SHOPPING_TRIP_ROW_LIMIT),
   shoppingBefore: z.record(z.string().min(1), shoppingRowSchema.nullable()),
   hiddenUntilBefore: z.record(z.string().min(1), summaryIsoString.nullable()),
   removedPurchases: z.array(restockPurchaseSchema).max(100),
   historyEntryIds: z.array(z.string().min(1)).max(1000),
+  extrasBefore: z.array(shoppingExtraSchema).max(SHOPPING_TRIP_ROW_LIMIT).optional(),
+  extrasAfter: z.array(shoppingExtraSchema).max(SHOPPING_TRIP_ROW_LIMIT).optional(),
 });
 
 const completedTripSchema = z
   .object({
     count: z.number().int().min(1).max(SHOPPING_TRIP_ROW_LIMIT),
     totalQuantity: z.number().finite().positive().max(SHOPPING_TRIP_ROW_LIMIT * SHOPPING_TRIP_QUANTITY_MAX),
-    added: z.array(tripAddedRowSchema).min(1).max(SHOPPING_TRIP_ROW_LIMIT),
+    added: z.array(tripAddedRowSchema).max(SHOPPING_TRIP_ROW_LIMIT).default([]),
+    extrasRemoved: z.array(shoppingExtraSchema).max(SHOPPING_TRIP_ROW_LIMIT).default([]),
     undo: tripUndoTokenSchema,
   })
-  .refine((value) => value.count === value.added.length, {
-    message: "Count must match added rows",
+  .refine((value) => value.count === value.added.length + value.extrasRemoved.length, {
+    message: "Count must match added rows and cleared extras",
     path: ["count"],
   });
 

@@ -25,6 +25,11 @@ import {
   type ShoppingState,
 } from "./shopping";
 import {
+  normalizeShoppingExtras,
+  shoppingExtrasBackupSchema,
+  type ShoppingExtrasState,
+} from "./shopping-extras";
+import {
   DEFAULT_FOCUS_GOAL_MINS,
   focusGoalBackupSchema,
   normalizeFocusGoal,
@@ -138,6 +143,7 @@ const backupSchema = z
     reminderHistory: reminderHistoryEntriesSchema.optional(),
     restockState: restockStateBackupSchema.optional(),
     shoppingState: shoppingStateBackupSchema.optional(),
+    shoppingExtras: shoppingExtrasBackupSchema.optional(),
     reviewMoveLog: reviewMoveLogEntriesSchema.optional(),
     focusGoalMinutes: focusGoalBackupSchema.optional(),
     heatmapRange: focusHeatmapRangeBackupSchema.optional(),
@@ -254,6 +260,7 @@ export interface BackupExtras {
   reminderHistory?: ReminderHistoryEntry[];
   restockState?: RestockState;
   shoppingState?: ShoppingState;
+  shoppingExtras?: ShoppingExtrasState;
   reviewMoveLog?: ReviewMoveLogEntry[];
   focusGoalMinutes?: number;
   heatmapRange?: FocusHeatmapRange;
@@ -274,6 +281,8 @@ export interface ParsedBackup extends PersistedState {
   restockState: RestockState | null;
   /** null when the backup file predates shopping row marks, so local marks stay untouched. */
   shoppingState: ShoppingState | null;
+  /** null when the backup file predates manual shopping extras, so local extras stay untouched. */
+  shoppingExtras: ShoppingExtrasState | null;
   /** null when the backup file predates the review move log, so the local log stays untouched. */
   reviewMoveLog: ReviewMoveLogEntry[] | null;
   /** null when the backup file predates the focus goal, so the local goal stays untouched. */
@@ -304,6 +313,7 @@ export function serializeBackup(
       ),
       restockState: normalizeRestockState(extras.restockState ?? { hiddenUntil: {}, purchases: [] }),
       shoppingState: normalizeShoppingState(extras.shoppingState ?? { rows: {} }),
+      shoppingExtras: normalizeShoppingExtras(extras.shoppingExtras ?? { extras: [] }),
       reviewMoveLog: normalizeReviewMoveLog(extras.reviewMoveLog ?? []),
       focusGoalMinutes: normalizeFocusGoal(extras.focusGoalMinutes ?? DEFAULT_FOCUS_GOAL_MINS),
       heatmapRange: normalizeFocusHeatmapRange(
@@ -347,6 +357,10 @@ export function parseBackup(raw: string | null, now: Date = new Date()): ParsedB
       data.shoppingState === undefined
         ? null
         : normalizeShoppingState(data.shoppingState as ShoppingState);
+    const shoppingExtras =
+      data.shoppingExtras === undefined
+        ? null
+        : normalizeShoppingExtras(data.shoppingExtras as ShoppingExtrasState);
     const reviewMoveLog =
       data.reviewMoveLog === undefined
         ? null
@@ -369,6 +383,7 @@ export function parseBackup(raw: string | null, now: Date = new Date()): ParsedB
       reminderHistory,
       restockState,
       shoppingState,
+      shoppingExtras,
       reviewMoveLog,
       focusGoalMinutes,
       heatmapRange,
@@ -384,6 +399,7 @@ export interface LocalPantryBackupState {
   reminderHistory: ReminderHistoryEntry[];
   restockState: RestockState;
   shoppingState: ShoppingState;
+  shoppingExtras: ShoppingExtrasState;
 }
 
 /**
@@ -399,6 +415,7 @@ export function resolveImportedPantryState(
     reminderHistory: parsed.reminderHistory ?? local.reminderHistory,
     restockState: parsed.restockState ?? local.restockState,
     shoppingState: parsed.shoppingState ?? local.shoppingState,
+    shoppingExtras: parsed.shoppingExtras ?? local.shoppingExtras,
   };
 }
 

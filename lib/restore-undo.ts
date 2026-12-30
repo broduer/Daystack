@@ -45,6 +45,8 @@ export interface RestoreUndoKeptUndos {
   pantryAdd: string | null;
   bulkCards: string | null;
   reviewBulkMove: string | null;
+  shoppingExtra: string | null;
+  bulkPantry: string | null;
   shoppingTrip: string | null;
 }
 
@@ -84,6 +86,8 @@ export const EMPTY_RESTORE_KEPT_UNDOS: RestoreUndoKeptUndos = {
   pantryAdd: null,
   bulkCards: null,
   reviewBulkMove: null,
+  shoppingExtra: null,
+  bulkPantry: null,
   shoppingTrip: null,
 };
 
@@ -108,6 +112,8 @@ const keptUndosFileSchema = z.object({
   pantryAdd: keptUndoRawSchema.optional(),
   bulkCards: keptUndoRawSchema.optional(),
   reviewBulkMove: keptUndoRawSchema.optional(),
+  shoppingExtra: keptUndoRawSchema.optional(),
+  bulkPantry: keptUndoRawSchema.optional(),
   shoppingTrip: keptUndoRawSchema.optional(),
 });
 
@@ -136,6 +142,8 @@ function normalizeKeptUndos(
     pantryAdd: value?.pantryAdd ?? null,
     bulkCards: value?.bulkCards ?? null,
     reviewBulkMove: value?.reviewBulkMove ?? null,
+    shoppingExtra: value?.shoppingExtra ?? null,
+    bulkPantry: value?.bulkPantry ?? null,
     shoppingTrip: value?.shoppingTrip ?? null,
   };
 }
@@ -162,6 +170,8 @@ function fullSectionsFromBackup(parsed: ParsedBackup): LocalBackupState | null {
     reminderHistory: parsed.reminderHistory,
     restockState: parsed.restockState,
     shoppingState: parsed.shoppingState,
+    // Older snapshots kept before shopping extras existed load with an empty list.
+    shoppingExtras: parsed.shoppingExtras ?? { extras: [] },
     reviewMoveLog: parsed.reviewMoveLog,
     focusGoalMinutes: parsed.focusGoalMinutes,
     heatmapRange: parsed.heatmapRange,

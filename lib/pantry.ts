@@ -20,7 +20,7 @@ export interface ExpiryInfo {
   label: string;
 }
 
-export type ShoppingGroup = "restock" | "low" | "use-first";
+export type ShoppingGroup = "restock" | "low" | "use-first" | "manual";
 
 export interface ShoppingItem {
   key: string;
@@ -33,6 +33,8 @@ export interface ShoppingItem {
   purchaseId?: string;
   /** Set when the shopper marked this normal row Not found. */
   notFound?: boolean;
+  /** Set on a manual extra row; the id of the stored extra. */
+  extraId?: string;
 }
 
 export const RESTOCK_STATE_STORAGE_KEY = "daystack:pantry-restock:v1";
@@ -571,6 +573,7 @@ export function shoppingListText(list: ShoppingItem[]): string {
   const restock = list.filter((item) => item.group === "restock");
   const low = list.filter((item) => item.group === "low");
   const useFirst = list.filter((item) => item.group === "use-first");
+  const manual = list.filter((item) => item.group === "manual");
   const flag = (item: ShoppingItem) => (item.notFound ? " — Not found" : "");
   if (restock.length > 0) {
     lines.push("Restock");
@@ -589,6 +592,13 @@ export function shoppingListText(list: ShoppingItem[]): string {
     if (restock.length > 0 || low.length > 0) lines.push("");
     lines.push("Use first, or replace");
     for (const item of useFirst) {
+      lines.push(`- ${item.title} x${item.quantity}${item.unit ? ` ${item.unit}` : ""} (${item.reasons.join(", ")})${flag(item)}`);
+    }
+  }
+  if (manual.length > 0) {
+    if (restock.length > 0 || low.length > 0 || useFirst.length > 0) lines.push("");
+    lines.push("Added by you");
+    for (const item of manual) {
       lines.push(`- ${item.title} x${item.quantity}${item.unit ? ` ${item.unit}` : ""} (${item.reasons.join(", ")})${flag(item)}`);
     }
   }

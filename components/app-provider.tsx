@@ -103,6 +103,13 @@ import {
   type RestockState,
   type ShoppingItem,
 } from "@/lib/pantry";
+import type {
+  ManualShoppingExtra,
+  ShoppingExtraInput,
+  ShoppingExtrasState,
+} from "@/lib/shopping-extras";
+import type { BulkPantryEditInput } from "@/lib/pantry-bulk";
+import type { BulkPantryEditOutcome } from "@/lib/pantry-actions";
 import type { ItemHistoryEntry } from "@/lib/item-history";
 import type { ShoppingState, ShoppingUndoToken } from "@/lib/shopping";
 import type {
@@ -207,6 +214,13 @@ interface AppContextValue {
   restockState: RestockState;
   itemHistory: ItemHistoryEntry[];
   shoppingState: ShoppingState;
+  shoppingExtras: ShoppingExtrasState;
+  /** Adds a one-off manual extra to the shopping list. */
+  addShoppingExtra: (input: ShoppingExtraInput) => { extra: ManualShoppingExtra; index: number } | null;
+  /** Removes a manual shopping extra and returns it for Undo. */
+  removeShoppingExtra: (extraId: string) => { extra: ManualShoppingExtra; index: number } | null;
+  /** Applies a validated bulk stock and expiry edit across active Food items. */
+  bulkEditPantryItems: (input: BulkPantryEditInput) => BulkPantryEditOutcome;
   /** Got it on a normal shopping row: removes it and returns Undo state. */
   gotShoppingItem: (entry: ShoppingItem) => ShoppingUndoToken | null;
   /** Not found on a normal shopping row: keeps and marks it, with Undo state. */
@@ -277,6 +291,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     restockState,
     itemHistory,
     shoppingState,
+    shoppingExtras,
     hydrate: hydratePantry,
     getSections: getPantrySections,
     setSections: setPantrySections,
@@ -665,6 +680,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       restockState,
       itemHistory,
       shoppingState,
+      shoppingExtras,
     });
   }, [
     hydrated,
@@ -672,6 +688,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     restockState,
     itemHistory,
     shoppingState,
+    shoppingExtras,
     pantryKeptUndoRecorder,
   ]);
 
@@ -915,6 +932,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       restockState,
       itemHistory,
       shoppingState,
+      shoppingExtras,
       toggleResetStep,
       loadDemo,
       resetAll,
@@ -955,6 +973,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       restockState,
       itemHistory,
       shoppingState,
+      shoppingExtras,
       toggleResetStep,
       loadDemo,
       resetAll,

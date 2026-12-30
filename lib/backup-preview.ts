@@ -302,6 +302,13 @@ function sectionEntities(
         value: row,
       }));
     }
+    case "shoppingExtras":
+      return (value as LocalBackupState["shoppingExtras"]).extras.map((extra) => ({
+        id: extra.id,
+        label: extra.title,
+        detail: `${extra.quantity}${extra.unit ? ` ${extra.unit}` : ""}`,
+        value: extra,
+      }));
     case "reviewMoveLog":
       return (value as LocalBackupState["reviewMoveLog"]).map((entry) => ({
         id: entry.id,

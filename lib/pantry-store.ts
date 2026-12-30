@@ -21,17 +21,36 @@ import {
   serializeShoppingState,
   type ShoppingState,
 } from "./shopping";
+import {
+  SHOPPING_EXTRAS_STORAGE_KEY,
+  emptyShoppingExtras,
+  normalizeShoppingExtras,
+  parseShoppingExtras,
+  serializeShoppingExtras,
+  type ShoppingExtrasState,
+} from "./shopping-extras";
 import type { ParsedBackup } from "./storage";
 
-export { ITEM_HISTORY_STORAGE_KEY, RESTOCK_STATE_STORAGE_KEY, SHOPPING_STATE_STORAGE_KEY };
+export {
+  ITEM_HISTORY_STORAGE_KEY,
+  RESTOCK_STATE_STORAGE_KEY,
+  SHOPPING_EXTRAS_STORAGE_KEY,
+  SHOPPING_STATE_STORAGE_KEY,
+};
 
-export const PANTRY_SECTION_NAMES = ["itemHistory", "restockState", "shoppingState"] as const;
+export const PANTRY_SECTION_NAMES = [
+  "itemHistory",
+  "restockState",
+  "shoppingState",
+  "shoppingExtras",
+] as const;
 export type PantrySectionName = (typeof PANTRY_SECTION_NAMES)[number];
 
 export interface PantryStoredSections {
   itemHistory: ItemHistoryEntry[];
   restockState: RestockState;
   shoppingState: ShoppingState;
+  shoppingExtras: ShoppingExtrasState;
 }
 
 export interface PantryStoreSnapshot extends PantryStoredSections {
@@ -60,7 +79,8 @@ export interface CreatePantryStoreOptions {
 export type PantrySectionEvent =
   | { section: "itemHistory"; value: ItemHistoryEntry[] }
   | { section: "restockState"; value: RestockState }
-  | { section: "shoppingState"; value: ShoppingState };
+  | { section: "shoppingState"; value: ShoppingState }
+  | { section: "shoppingExtras"; value: ShoppingExtrasState };
 
 export interface PantryStore {
   getSnapshot(): PantryStoreSnapshot;
@@ -78,6 +98,7 @@ export function emptyPantrySections(): PantryStoredSections {
     itemHistory: [],
     restockState: emptyRestockState(),
     shoppingState: emptyShoppingState(),
+    shoppingExtras: emptyShoppingExtras(),
   };
 }
 
@@ -85,12 +106,14 @@ const PANTRY_SECTION_KEYS: Record<PantrySectionName, string> = {
   itemHistory: ITEM_HISTORY_STORAGE_KEY,
   restockState: RESTOCK_STATE_STORAGE_KEY,
   shoppingState: SHOPPING_STATE_STORAGE_KEY,
+  shoppingExtras: SHOPPING_EXTRAS_STORAGE_KEY,
 };
 
 const SAVE_MESSAGES: Record<PantrySectionName, string> = {
   itemHistory: "[daystack] Could not save item history.",
   restockState: "[daystack] Could not save restock cards.",
   shoppingState: "[daystack] Could not save shopping list marks.",
+  shoppingExtras: "[daystack] Could not save shopping extras.",
 };
 
 export function pantrySectionStorageKey(section: PantrySectionName): string {
@@ -103,6 +126,7 @@ export function parsePantrySection<K extends PantrySectionName>(
 ): PantryStoredSections[K] {
   if (section === "itemHistory") return parseItemHistory(raw) as PantryStoredSections[K];
   if (section === "restockState") return parseRestockState(raw) as PantryStoredSections[K];
+  if (section === "shoppingExtras") return parseShoppingExtras(raw) as PantryStoredSections[K];
   return parseShoppingState(raw) as PantryStoredSections[K];
 }
 
@@ -112,6 +136,7 @@ export function serializePantrySection<K extends PantrySectionName>(
 ): string {
   if (section === "itemHistory") return serializeItemHistory(value as ItemHistoryEntry[]);
   if (section === "restockState") return serializeRestockState(value as RestockState);
+  if (section === "shoppingExtras") return serializeShoppingExtras(value as ShoppingExtrasState);
   return serializeShoppingState(value as ShoppingState);
 }
 
@@ -123,12 +148,13 @@ function safeRead(read: (key: string) => string | null, key: string): string | n
   }
 }
 
-/** Reads all three Pantry sections from storage; bad values fall back to empty. */
+/** Reads all four Pantry sections from storage; bad values fall back to empty. */
 export function loadPantrySections(read: (key: string) => string | null): PantryStoredSections {
   return {
     itemHistory: parseItemHistory(safeRead(read, ITEM_HISTORY_STORAGE_KEY)),
     restockState: parseRestockState(safeRead(read, RESTOCK_STATE_STORAGE_KEY)),
     shoppingState: parseShoppingState(safeRead(read, SHOPPING_STATE_STORAGE_KEY)),
+    shoppingExtras: parseShoppingExtras(safeRead(read, SHOPPING_EXTRAS_STORAGE_KEY)),
   };
 }
 
@@ -142,6 +168,9 @@ export function pantrySectionSyncEvent(key: string | null, newValue: string | nu
   }
   if (key === SHOPPING_STATE_STORAGE_KEY) {
     return { section: "shoppingState", value: parseShoppingState(newValue) };
+  }
+  if (key === SHOPPING_EXTRAS_STORAGE_KEY) {
+    return { section: "shoppingExtras", value: parseShoppingExtras(newValue) };
   }
   return null;
 }
@@ -186,22 +215,30 @@ export function resolvePantryBackupSections(
     choices.shoppingState,
     normalizeShoppingState,
   );
+  const extras = decidePantrySection(
+    parsed.shoppingExtras,
+    local.shoppingExtras,
+    choices.shoppingExtras,
+    normalizeShoppingExtras,
+  );
   return {
     sections: {
       itemHistory: history.value,
       restockState: restock.value,
       shoppingState: shopping.value,
+      shoppingExtras: extras.value,
     },
     statuses: {
       itemHistory: history.status,
       restockState: restock.status,
       shoppingState: shopping.status,
+      shoppingExtras: extras.status,
     },
   };
 }
 
 /**
- * Small external store for Pantry data. It loads the three Pantry sections,
+ * Small external store for Pantry data. It loads the four Pantry sections,
  * saves every change, follows cross-tab storage events, and applies backup
  * choices. AppProvider binds it with usePantryStore.
  */
@@ -232,6 +269,7 @@ export function createPantryStore(options: CreatePantryStoreOptions = {}): Pantr
     itemHistory: snapshot.itemHistory,
     restockState: snapshot.restockState,
     shoppingState: snapshot.shoppingState,
+    shoppingExtras: snapshot.shoppingExtras,
   });
 
   const setSections = (next: Partial<PantryStoredSections>): boolean => {
@@ -239,15 +277,19 @@ export function createPantryStore(options: CreatePantryStoreOptions = {}): Pantr
       itemHistory: next.itemHistory ?? snapshot.itemHistory,
       restockState: next.restockState ?? snapshot.restockState,
       shoppingState: next.shoppingState ?? snapshot.shoppingState,
+      shoppingExtras: next.shoppingExtras ?? snapshot.shoppingExtras,
     };
     const changedHistory = next.itemHistory !== undefined && resolved.itemHistory !== snapshot.itemHistory;
     const changedRestock = next.restockState !== undefined && resolved.restockState !== snapshot.restockState;
     const changedShopping = next.shoppingState !== undefined && resolved.shoppingState !== snapshot.shoppingState;
-    if (!changedHistory && !changedRestock && !changedShopping) return false;
+    const changedExtras =
+      next.shoppingExtras !== undefined && resolved.shoppingExtras !== snapshot.shoppingExtras;
+    if (!changedHistory && !changedRestock && !changedShopping && !changedExtras) return false;
     snapshot = { ...resolved, hydrated: snapshot.hydrated };
     if (changedHistory) writeSection("itemHistory", resolved.itemHistory);
     if (changedRestock) writeSection("restockState", resolved.restockState);
     if (changedShopping) writeSection("shoppingState", resolved.shoppingState);
+    if (changedExtras) writeSection("shoppingExtras", resolved.shoppingExtras);
     notify();
     return true;
   };
@@ -265,6 +307,7 @@ export function createPantryStore(options: CreatePantryStoreOptions = {}): Pantr
       itemHistory: clearOptions?.keepItemHistory ? snapshot.itemHistory : [],
       restockState: emptyRestockState(),
       shoppingState: emptyShoppingState(),
+      shoppingExtras: emptyShoppingExtras(),
     });
   };
 
@@ -282,6 +325,7 @@ export function createPantryStore(options: CreatePantryStoreOptions = {}): Pantr
     if (!event) return null;
     if (event.section === "itemHistory") setSections({ itemHistory: event.value });
     else if (event.section === "restockState") setSections({ restockState: event.value });
+    else if (event.section === "shoppingExtras") setSections({ shoppingExtras: event.value });
     else setSections({ shoppingState: event.value });
     return event.section;
   };

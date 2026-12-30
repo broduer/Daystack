@@ -2,6 +2,9 @@ import {
   bulkCardsUndoFailureTitle,
   bulkCardsUndoStore,
   bulkCardsUndoTitle,
+  bulkPantryUndoStore,
+  bulkPantryUndoTitle,
+  createBulkPantryUndoRecord,
   cardCompleteUndoStore,
   cardEditUndoStore,
   cardSnoozeUndoStore,
@@ -16,6 +19,7 @@ import {
   createRepeatUndoRecord,
   createRestockUndoRecord,
   createReviewBulkMoveUndoRecord,
+  createShoppingExtraUndoRecord,
   createShoppingRowUndoRecord,
   deletedItemUndoStore,
   pantryAddUndoStore,
@@ -24,8 +28,11 @@ import {
   restockUndoTargetItemId,
   reviewBulkMoveUndoStore,
   reviewBulkMoveUndoTitle,
+  shoppingExtraUndoStore,
   shoppingRowUndoStore,
   type BulkCardsUndoPayload,
+  type BulkPantryUndoPayload,
+  type ShoppingExtraUndoPayload,
   type CardCompleteUndoPayload,
   type CardEditUndoPayload,
   type CardSnoozeUndoKind,
@@ -49,6 +56,7 @@ import {
   isKeptActionPayloadUsable,
   usableBulkCloseEntries,
   usableBulkDeleteEntries,
+  usableBulkPantryEntries,
   usableBulkSnoozeEntries,
   usableReviewBulkMoveEntries,
 } from "./kept-action-validity";
@@ -59,7 +67,10 @@ import {
 import { restoreFocusHistory, type FocusLogEntry } from "./focus-log";
 import { removeRestockPurchase } from "./pantry";
 import {
+  removePantryShoppingExtra,
   restorePantryItem,
+  restorePantryShoppingExtra,
+  undoBulkPantryChanges,
   undoCompletePantryItem,
   undoDeletePantryItem,
   undoPantryRestock,
@@ -931,6 +942,93 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
       if (entries.length === record.payload.entries.length) return record;
       const next: ReviewBulkMoveUndoPayload = { entries };
       return { ...record, title: reviewBulkMoveUndoTitle(next), payload: next };
+    },
+  }),
+  defineActionSlot<ShoppingExtraUndoPayload>({
+    id: "shoppingExtra",
+    store: shoppingExtraUndoStore,
+    buildRecord: (payload, title, now) =>
+      createShoppingExtraUndoRecord(payload, title ?? payload.extra.title, now),
+    apply: (data, payload, now) => {
+      if (!isKeptActionPayloadUsable("shoppingExtra", payload, data, now)) return null;
+      if (payload.kind === "add") {
+        const removed = removePantryShoppingExtra(data, payload.extra.id);
+        return removed ? removed.data : null;
+      }
+      const restored = restorePantryShoppingExtra(data, payload.extra, payload.index);
+      return restored === data ? null : restored;
+    },
+    recovery: (record) => ({
+      label: "Shopping extra",
+      restores:
+        record.payload.kind === "add"
+          ? `Shopping extra “${record.title}” removed from the list`
+          : `Shopping extra “${record.title}” back on the shopping list`,
+    }),
+    copy: (record) => ({
+      command: `Shopping extra “${record.title}”`,
+      notice: {
+        message: `Shopping extra “${record.title}” is kept for Undo for 24 hours.`,
+        actionLabel: "Undo extra",
+      },
+      success: {
+        title: "Shopping extra undone",
+        description: `“${record.title}” and the shopping list are back as they were.`,
+        tone: "success",
+      },
+      failureTitle: "Could not undo shopping extra",
+      failureChanged: "The shopping extra changed after the copy was made.",
+    }),
+  }),
+  defineActionSlot<BulkPantryUndoPayload>({
+    id: "bulkPantry",
+    store: bulkPantryUndoStore,
+    buildRecord: (payload, _title, now) => createBulkPantryUndoRecord(payload, now),
+    apply: (data, payload, now) => {
+      if (!isKeptActionPayloadUsable("bulkPantry", payload, data, now)) return null;
+      const entries = usableBulkPantryEntries(data, payload, now);
+      if (entries.length === 0) return null;
+      const next = undoBulkPantryChanges(data, entries, now);
+      return next === data ? null : next;
+    },
+    recovery: (record) => {
+      const count = record.payload.entries.length;
+      const items = count === 1 ? "item" : "items";
+      return {
+        label: `Bulk Pantry edit (${count} ${items})`,
+        restores: `${count} Pantry ${items} stock and expiry`,
+      };
+    },
+    copy: (record) => {
+      const count = record.payload.entries.length;
+      const items = count === 1 ? "item" : "items";
+      return {
+        command: `Bulk Pantry edit (${count} ${items})`,
+        notice: {
+          message: `Bulk Pantry edit (${count} ${items}) is kept for Undo for 24 hours.`,
+          actionLabel: "Undo bulk edit",
+        },
+        success: {
+          title: "Bulk Pantry edit undone",
+          description: "The selected stock and expiry values are back as they were.",
+          tone: "success",
+        },
+        failureTitle: "Could not undo bulk Pantry edit",
+        failureChanged: "Pantry stock or expiry changed after the bulk edit.",
+      };
+    },
+    pruneRecord: (record, data) => {
+      const entries = usableBulkPantryEntries(data, record.payload, new Date());
+      if (entries.length === record.payload.entries.length) return record;
+      if (entries.length === 0) return record;
+      const next: BulkPantryUndoPayload = { entries };
+      return { ...record, title: bulkPantryUndoTitle(next), payload: next };
+    },
+    afterRecord: (payload, getRecord, clearSlot) => {
+      const shopping = getRecord("shoppingRow");
+      if (!shopping) return;
+      const itemId = (shopping.payload as ShoppingRowUndoPayload).token.itemId;
+      if (payload.entries.some((entry) => entry.id === itemId)) clearSlot("shoppingRow");
     },
   }),
 ];

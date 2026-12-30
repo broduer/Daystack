@@ -94,6 +94,7 @@ export function PantryView() {
     laterRestock,
     editRestockPurchase,
     completeRestockPurchase,
+    bulkEditPantryItems,
   } = useApp();
   const complete = useCompletion();
   const { toast } = useToast();
@@ -104,6 +105,11 @@ export function PantryView() {
   const [editingRestock, setEditingRestock] = React.useState<RestockPurchase | null>(null);
   const [pantryQuery, setPantryQuery] = React.useState("");
   const [pantryFilter, setPantryFilter] = React.useState<PantryFilter>("all");
+  const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
+  const [bulkStock, setBulkStock] = React.useState("");
+  const [bulkExpiry, setBulkExpiry] = React.useState("");
+  const [bulkClearExpiry, setBulkClearExpiry] = React.useState(false);
+  const [bulkError, setBulkError] = React.useState<string | null>(null);
   const history = usePantryHistory(itemHistory);
   const shoppingPanel = usePantryShopping(now);
 
@@ -127,6 +133,63 @@ export function PantryView() {
     setPantryQuery("");
     setPantryFilter("all");
   }, [food.length, pantryFilter, pantryQuery]);
+  React.useEffect(() => {
+    const foodIds = new Set(food.map((item) => item.id));
+    setSelectedIds((current) => {
+      const next = current.filter((id) => foodIds.has(id));
+      return next.length === current.length ? current : next;
+    });
+  }, [food]);
+  const toggleSelected = (id: string) => {
+    setBulkError(null);
+    setSelectedIds((current) =>
+      current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id],
+    );
+  };
+  const toggleSelectAllVisible = () => {
+    setBulkError(null);
+    const visibleIds = visibleFood.map((item) => item.id);
+    setSelectedIds((current) => {
+      const allSelected = visibleIds.length > 0 && visibleIds.every((id) => current.includes(id));
+      if (allSelected) return current.filter((id) => !visibleIds.includes(id));
+      return [...new Set([...current, ...visibleIds])];
+    });
+  };
+  const clearBulkEdit = () => {
+    setSelectedIds([]);
+    setBulkStock("");
+    setBulkExpiry("");
+    setBulkClearExpiry(false);
+    setBulkError(null);
+  };
+  const handleBulkApply = () => {
+    const { result: outcome, keptActions } = runKeptAction("bulkPantry", () =>
+      bulkEditPantryItems({
+        ids: selectedIds,
+        stock: bulkStock,
+        expiry: bulkExpiry,
+        clearExpiry: bulkClearExpiry,
+      }),
+    );
+    if (!outcome.ok) {
+      const message = outcome.errors.join(" ");
+      setBulkError(message);
+      toast({ title: "Could not apply bulk edit", description: message, tone: "danger" });
+      return;
+    }
+    setSelectedIds([]);
+    setBulkStock("");
+    setBulkExpiry("");
+    setBulkClearExpiry(false);
+    setBulkError(null);
+    const count = outcome.changes.length;
+    toast({
+      title: `Bulk edit applied · ${count} ${count === 1 ? "item" : "items"}`,
+      description: `Updated stock or expiry for ${count} ${count === 1 ? "Pantry item" : "Pantry items"}.`,
+      tone: "success",
+      ...keptActions,
+    });
+  };
   const restockCards = React.useMemo(
     () => buildRestockCards(items, now, restockState),
     [items, now, restockState],
@@ -460,6 +523,115 @@ export function PantryView() {
                     </Button>
                   </div>
                 ) : (
+                  <>
+                  {visibleFood.length > 0 ? (
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={toggleSelectAllVisible}
+                        className="h-11 px-3 text-xs"
+                      >
+                        {visibleFood.every((item) => selectedIds.includes(item.id))
+                          ? "Clear shown selection"
+                          : "Select all shown"}
+                      </Button>
+                      <p className="text-[11px] text-muted" role="status">
+                        {selectedIds.length} selected for bulk edit
+                      </p>
+                    </div>
+                  ) : null}
+                  {selectedIds.length > 0 ? (
+                    <section
+                      aria-label="Bulk Pantry edit"
+                      className="mb-3 rounded-2xl border border-accent/25 bg-accent/[0.06] p-3"
+                    >
+                      <p className="text-xs font-bold text-ink">
+                        Bulk edit {selectedIds.length} {selectedIds.length === 1 ? "item" : "items"}
+                      </p>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                        Leave a field blank to keep it as it is. Expiry changes apply to every selected item.
+                      </p>
+                      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                        <div className="flex min-w-0 flex-col gap-1">
+                          <label htmlFor="bulk-stock" className="text-[10px] font-semibold uppercase tracking-[0.1em] text-faint">
+                            New stock
+                          </label>
+                          <Input
+                            id="bulk-stock"
+                            type="number"
+                            inputMode="decimal"
+                            min={0}
+                            max={999}
+                            step="0.01"
+                            value={bulkStock}
+                            onChange={(event) => {
+                              setBulkStock(event.target.value);
+                              if (bulkError) setBulkError(null);
+                            }}
+                            placeholder="e.g. 4"
+                            className="h-11 rounded-xl py-0 text-sm"
+                          />
+                        </div>
+                        <div className="flex min-w-0 flex-col gap-1">
+                          <label htmlFor="bulk-expiry" className="text-[10px] font-semibold uppercase tracking-[0.1em] text-faint">
+                            New expiry
+                          </label>
+                          <Input
+                            id="bulk-expiry"
+                            type="date"
+                            value={bulkExpiry}
+                            disabled={bulkClearExpiry}
+                            onChange={(event) => {
+                              setBulkExpiry(event.target.value);
+                              if (event.target.value) setBulkClearExpiry(false);
+                              if (bulkError) setBulkError(null);
+                            }}
+                            className="h-11 rounded-xl py-0 text-sm"
+                          />
+                        </div>
+                      </div>
+                      <label className="mt-2 flex min-h-11 items-center gap-2 text-xs text-muted">
+                        <input
+                          type="checkbox"
+                          checked={bulkClearExpiry}
+                          onChange={(event) => {
+                            setBulkClearExpiry(event.target.checked);
+                            if (event.target.checked) setBulkExpiry("");
+                            if (bulkError) setBulkError(null);
+                          }}
+                          className="h-5 w-5 rounded border-line accent-[#c9f26b]"
+                        />
+                        Clear expiry for selected items
+                      </label>
+                      {bulkError ? (
+                        <p role="alert" className="mt-1 text-[11px] font-semibold text-danger">
+                          {bulkError}
+                        </p>
+                      ) : null}
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={handleBulkApply}
+                          className="h-11 border-accent/25 bg-accent/[0.09] px-3 text-xs text-accent hover:border-accent/40"
+                        >
+                          Apply bulk edit
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={clearBulkEdit}
+                          className="h-11 px-3 text-xs"
+                        >
+                          Clear selection
+                        </Button>
+                      </div>
+                    </section>
+                  ) : null}
                   <div className="overflow-hidden rounded-3xl border border-line bg-surface/80 shadow-card">
                     {visibleFood.map((item) => (
                       <PantryRow
@@ -467,12 +639,15 @@ export function PantryView() {
                         item={item}
                         now={now}
                         history={history.forItem(item.id)}
+                        selected={selectedIds.includes(item.id)}
+                        onToggleSelected={() => toggleSelected(item.id)}
                         onAdjust={(delta) => adjustQuantity(item.id, delta)}
                         onDone={() => handleDone(item)}
                         onDelete={() => setDeletingItem(item)}
                       />
                     ))}
                   </div>
+                  </>
                 )}
               </section>
             </div>
@@ -574,6 +749,8 @@ export function PantryRow({
   onDone,
   onDelete,
   history = [],
+  selected = false,
+  onToggleSelected,
 }: {
   item: Item;
   now: Date;
@@ -581,6 +758,8 @@ export function PantryRow({
   onDone: () => void;
   onDelete?: () => void;
   history?: ItemHistoryEntry[];
+  selected?: boolean;
+  onToggleSelected?: () => void;
 }) {
   const info = expiryInfo(item, now);
   const low = isLowStock(item);
@@ -592,6 +771,17 @@ export function PantryRow({
     <div className="border-b border-line/60 last:border-b-0">
       <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:gap-4 sm:px-5">
       <div className="flex min-w-0 flex-1 items-start gap-3">
+        {onToggleSelected ? (
+          <label className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center">
+            <input
+              type="checkbox"
+              checked={selected}
+              onChange={onToggleSelected}
+              aria-label={`Select ${item.title}`}
+              className="h-5 w-5 cursor-pointer rounded border-line accent-[#c9f26b]"
+            />
+          </label>
+        ) : null}
         <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/[0.06] bg-white/[0.045] text-ink">
           <Utensils className="h-[18px] w-[18px]" strokeWidth={1.8} />
         </span>

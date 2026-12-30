@@ -106,6 +106,7 @@ export function useBackupTools({
             itemHistory: sections.itemHistory,
             restockState: sections.restockState,
             shoppingState: sections.shoppingState,
+            shoppingExtras: sections.shoppingExtras,
           });
         },
         writeStorage: restoreBrowserStorageValue,

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { addDays } from "./dates";
 import { buildShoppingList, type RestockState, type ShoppingItem } from "./pantry";
+import type { ShoppingExtrasState } from "./shopping-extras";
 import { isItemActive } from "./stack";
 import type { Item } from "./types";
 
@@ -187,6 +188,7 @@ export function buildShoppingRows(
   now: Date,
   restock: RestockState,
   state: ShoppingState,
+  extras: ShoppingExtrasState = { extras: [] },
 ): ShoppingView {
   const base = buildShoppingList(items, now, restock);
   const byId = new Map(items.map((item) => [item.id, item]));
@@ -225,6 +227,17 @@ export function buildShoppingRows(
     if (memory?.gotAt) continue;
     if (memory?.laterUntil && new Date(memory.laterUntil).getTime() > nowMs) continue;
     list.push(memory?.notFoundAt ? { ...entry, notFound: true } : entry);
+  }
+  for (const extra of extras.extras) {
+    list.push({
+      key: `extra:${extra.id}`,
+      title: extra.title,
+      quantity: extra.quantity,
+      unit: extra.unit,
+      group: "manual",
+      reasons: ["Added by you"],
+      extraId: extra.id,
+    });
   }
   return { list, state: { rows }, offers };
 }
@@ -333,7 +346,7 @@ export function buildPantryOffer(
   items: Item[],
   now: Date = new Date(),
 ): PantryOffer | null {
-  if (entry.group === "restock") return null;
+  if (entry.group === "restock" || entry.group === "manual") return null;
   const item = items.find((candidate) => candidate.id === entry.key);
   if (!item || item.category !== "Food" || !isItemActive(item, now)) return null;
   const quantity = cleanQuantity(entry.quantity);

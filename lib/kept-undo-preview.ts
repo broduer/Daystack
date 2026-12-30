@@ -111,6 +111,7 @@ export interface KeptUndoPreviewAppData {
   itemHistory: LocalBackupState["itemHistory"];
   restockState: LocalBackupState["restockState"];
   shoppingState: LocalBackupState["shoppingState"];
+  shoppingExtras: LocalBackupState["shoppingExtras"];
   reminderHistory: LocalBackupState["reminderHistory"];
   reviewLog: LocalBackupState["reviewMoveLog"];
 }
@@ -129,6 +130,7 @@ function toPantryData(local: BackupPreviewLocal): PantryDataState {
     restockState: cloneValue(local.sections.restockState),
     itemHistory: cloneValue(local.sections.itemHistory),
     shoppingState: cloneValue(local.sections.shoppingState),
+    shoppingExtras: cloneValue(local.sections.shoppingExtras),
   };
 }
 
@@ -141,6 +143,7 @@ function fromPantryData(local: BackupPreviewLocal, data: PantryDataState): Backu
       restockState: data.restockState,
       itemHistory: data.itemHistory,
       shoppingState: data.shoppingState,
+      shoppingExtras: data.shoppingExtras,
     },
   };
 }
@@ -175,6 +178,7 @@ export function readKeptUndoPreviewLocal(app: KeptUndoPreviewAppData): BackupPre
       itemHistory: app.itemHistory,
       restockState: app.restockState,
       shoppingState: app.shoppingState,
+      shoppingExtras: app.shoppingExtras,
     },
     reminderHistory: app.reminderHistory,
     reviewMoveLog: app.reviewLog,

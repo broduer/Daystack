@@ -69,11 +69,20 @@ export function shoppingTripKeptUndoCopyMeta(
   record: Pick<ShoppingTripSummaryRecord, "summary">,
 ): KeptUndoCopyMeta {
   const count = record.summary.count;
-  const rows = count === 1 ? "row" : "rows";
+  const extras = record.summary.extrasRemoved?.length ?? 0;
+  const added = record.summary.added?.length ?? Math.max(0, count - extras);
+  const rows = added === 1 ? "row" : "rows";
+  const extraWord = extras === 1 ? "extra" : "extras";
+  const label =
+    extras === 0
+      ? `${count} ${count === 1 ? "row" : "rows"}`
+      : added === 0
+        ? `${extras} ${extraWord}`
+        : `${added} ${rows}, ${extras} ${extraWord}`;
   return {
-    command: `Shopping trip (${count} ${rows})`,
+    command: `Shopping trip (${label})`,
     notice: {
-      message: `Shopping trip (${count} ${rows}) is kept for Undo for 24 hours.`,
+      message: `Shopping trip (${label}) is kept for Undo for 24 hours.`,
       actionLabel: "Undo trip",
     },
     success: {
@@ -82,7 +91,10 @@ export function shoppingTripKeptUndoCopyMeta(
       tone: "success",
     },
     failureTitle: "Could not undo shopping trip",
-    failureChanged: "Pantry stock changed after this trip.",
+    failureChanged:
+      extras > 0 && added === 0
+        ? "Shopping extras changed after this trip."
+        : "Pantry stock changed after this trip.",
   };
 }
 
@@ -123,6 +135,8 @@ export function emptyKeptUndos(): RestoreUndoKeptUndos {
     pantryAdd: null,
     bulkCards: null,
     reviewBulkMove: null,
+    shoppingExtra: null,
+    bulkPantry: null,
     shoppingTrip: null,
   };
 }

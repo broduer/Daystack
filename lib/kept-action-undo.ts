@@ -4,11 +4,13 @@ import { KEPT_UNDO_KEYS } from "./kept-undo-keys";
 import { createKeptUndoStore, type KeptUndoStore } from "./kept-undo-store";
 import { restockPurchaseSchema, type RestockPurchase } from "./pantry";
 import type { PantryAddUndoToken, RestockCompleted } from "./pantry-actions";
+import type { BulkPantryChange } from "./pantry-bulk";
 import {
   shoppingRowSchema,
   type ShoppingRowMemory,
   type ShoppingUndoToken,
 } from "./shopping";
+import { shoppingExtraSchema, type ManualShoppingExtra } from "./shopping-extras";
 import { itemSchema } from "./storage";
 import type { Item } from "./types";
 
@@ -710,6 +712,95 @@ export function bulkCardsUndoFailureTitle(kind?: "close" | "snooze" | "move" | "
   return kind ? `Could not undo ${kind}` : "Could not undo bulk change";
 }
 
+/* ---------- Manual shopping extra ---------- */
+
+export type ShoppingExtraUndoKind = "add" | "remove";
+
+export interface ShoppingExtraUndoPayload {
+  kind: ShoppingExtraUndoKind;
+  extra: ManualShoppingExtra;
+  index: number;
+}
+
+const shoppingExtraPayloadSchema = z.object({
+  kind: z.enum(["add", "remove"]),
+  extra: shoppingExtraSchema,
+  index: z.number().int().min(0).max(999),
+});
+
+export const shoppingExtraUndoStore = createActionUndoStore<ShoppingExtraUndoPayload>(
+  KEPT_UNDO_KEYS.shoppingExtra,
+  (value) => {
+    const parsed = shoppingExtraPayloadSchema.safeParse(value);
+    if (!parsed.success) return null;
+    return parsed.data as ShoppingExtraUndoPayload;
+  },
+);
+
+export function createShoppingExtraUndoRecord(
+  payload: ShoppingExtraUndoPayload,
+  title: string,
+  now: Date = new Date(),
+): KeptActionRecord<ShoppingExtraUndoPayload> {
+  return { savedAt: now.toISOString(), title, payload };
+}
+
+/* ---------- Bulk Pantry edit ---------- */
+
+export type BulkPantrySnapshot = BulkPantryChange["before"];
+export type BulkPantryUndoEntry = BulkPantryChange;
+
+export interface BulkPantryUndoPayload {
+  entries: BulkPantryUndoEntry[];
+}
+
+const bulkPantrySnapshotSchema = z.object({
+  quantity: z.number().finite().min(0).max(999),
+  expiresAt: isoString.nullable(),
+});
+
+const bulkPantryPayloadSchema = z.object({
+  entries: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        title: z.string().min(1).max(200),
+        before: bulkPantrySnapshotSchema,
+        after: bulkPantrySnapshotSchema,
+        historyEntryIds: z.array(z.string().min(1).max(120)).max(100).optional(),
+        removedPurchases: z.array(restockPurchaseSchema).max(100).optional(),
+      }),
+    )
+    .min(1)
+    .max(100),
+});
+
+export const bulkPantryUndoStore = createActionUndoStore<BulkPantryUndoPayload>(
+  KEPT_UNDO_KEYS.bulkPantry,
+  (value) => {
+    const parsed = bulkPantryPayloadSchema.safeParse(value);
+    if (!parsed.success) return null;
+    const seen = new Set<string>();
+    for (const entry of parsed.data.entries) {
+      if (seen.has(entry.id)) return null;
+      seen.add(entry.id);
+    }
+    return { entries: parsed.data.entries as BulkPantryUndoEntry[] };
+  },
+);
+
+export function bulkPantryUndoTitle(payload: BulkPantryUndoPayload): string {
+  const count = payload.entries.length;
+  return `Bulk Pantry edit (${count} ${count === 1 ? "item" : "items"})`;
+}
+
+export function createBulkPantryUndoRecord(
+  payload: BulkPantryUndoPayload,
+  now: Date = new Date(),
+): KeptActionRecord<BulkPantryUndoPayload> {
+  return { savedAt: now.toISOString(), title: bulkPantryUndoTitle(payload), payload };
+}
+
 /** Every kept action slot, keyed for typed table-driven record and undo calls. */
 export interface PantryKeptActionPayloadMap {
   deletedItem: DeletedItemUndoPayload;
@@ -723,6 +814,8 @@ export interface PantryKeptActionPayloadMap {
   pantryAdd: PantryAddUndoPayload;
   bulkCards: BulkCardsUndoPayload;
   reviewBulkMove: ReviewBulkMoveUndoPayload;
+  shoppingExtra: ShoppingExtraUndoPayload;
+  bulkPantry: BulkPantryUndoPayload;
 }
 
 export type PantryKeptActionId = keyof PantryKeptActionPayloadMap;
