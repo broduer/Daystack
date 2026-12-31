@@ -86,6 +86,7 @@ export const itemSchema = z.object({
   confidence: z.number().finite(),
   createdAt: isoString,
   completedAt: isoString.nullable().optional(),
+  lastDoneAt: isoString.nullable().optional(),
   snoozedUntil: isoString.nullable().optional(),
   unit: z.string().nullable().optional(),
   lowStockThreshold: z.number().finite().nullable().optional(),

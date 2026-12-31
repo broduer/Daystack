@@ -98,6 +98,7 @@ const ITEM_FIELD_LABELS: Record<string, string> = {
   status: "status",
   snoozedUntil: "snooze",
   completedAt: "completed",
+  lastDoneAt: "last done",
   source: "source",
   confidence: "confidence",
   createdAt: "created date",

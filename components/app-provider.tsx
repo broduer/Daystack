@@ -260,6 +260,14 @@ interface AppContextValue {
   weekPlan: PantryWeekPlan;
   planPantryWeek: () => PantryWeekPlanOutcome<PantryDataState>;
   assignPantryWeekItem: (itemId: string, dayKey: string) => PantryWeekPlanOutcome<PantryDataState>;
+  /** Swaps one planned row for another stocked Pantry item. */
+  replacePantryWeekItem: (itemId: string, replacementItemId: string) => PantryWeekPlanOutcome<PantryDataState>;
+  /** Swaps every row and the servings between two days. */
+  swapPantryWeekDays: (dayA: string, dayB: string) => PantryWeekPlanOutcome<PantryDataState>;
+  /** Sets servings (1 to 12) for one planned day and scales missing ingredients. */
+  setPantryWeekServings: (dayKey: string, servings: number) => PantryWeekPlanOutcome<PantryDataState>;
+  /** Copies this week's days and servings into next week. */
+  copyPantryWeekToNextWeek: () => PantryWeekPlanOutcome<PantryDataState>;
   addWeekPlanMissing: () => PantryWeekPlanOutcome<PantryDataState>;
   /** Got it on a normal shopping row: removes it and returns Undo state. */
   gotShoppingItem: (entry: ShoppingItem) => ShoppingUndoToken | null;

@@ -39,7 +39,11 @@ import {
 import {
   applyAddWeekPlanMissing,
   applyAssignWeekPlanItem,
+  applyCopyWeekPlanToNextWeek,
   applyPlanUseItUpWeek,
+  applyReplaceWeekPlanItem,
+  applySetWeekPlanServings,
+  applySwapWeekPlanDays,
   type PantryWeekPlanOutcome,
 } from "@/lib/pantry-week-plan";
 import type { PantryDataState } from "@/lib/pantry-actions";
@@ -220,7 +224,7 @@ export function usePantryShoppingActions({
 
   const assignPantryWeekItem = React.useCallback(
     (itemId: string, dayKey: string): PantryWeekPlanOutcome<PantryDataState> => {
-      const outcome = applyAssignWeekPlanItem(readPantryData(), itemId, dayKey, new Date());
+      const outcome = applyAssignWeekPlanItem(readPantryData(), itemId, dayKey, new Date(), uid);
       if (!outcome.ok) return outcome;
       applyPantryData(outcome.data);
       keptUndo?.record("pantryWeekPlan", { change: outcome.change });
@@ -228,6 +232,47 @@ export function usePantryShoppingActions({
     },
     [applyPantryData, readPantryData, keptUndo],
   );
+
+  const replacePantryWeekItem = React.useCallback(
+    (itemId: string, replacementItemId: string): PantryWeekPlanOutcome<PantryDataState> => {
+      const outcome = applyReplaceWeekPlanItem(readPantryData(), itemId, replacementItemId, new Date(), uid);
+      if (!outcome.ok) return outcome;
+      applyPantryData(outcome.data);
+      keptUndo?.record("pantryWeekPlan", { change: outcome.change });
+      return outcome;
+    },
+    [applyPantryData, readPantryData, keptUndo],
+  );
+
+  const swapPantryWeekDays = React.useCallback(
+    (dayA: string, dayB: string): PantryWeekPlanOutcome<PantryDataState> => {
+      const outcome = applySwapWeekPlanDays(readPantryData(), dayA, dayB, new Date());
+      if (!outcome.ok) return outcome;
+      applyPantryData(outcome.data);
+      keptUndo?.record("pantryWeekPlan", { change: outcome.change });
+      return outcome;
+    },
+    [applyPantryData, readPantryData, keptUndo],
+  );
+
+  const setPantryWeekServings = React.useCallback(
+    (dayKey: string, servings: number): PantryWeekPlanOutcome<PantryDataState> => {
+      const outcome = applySetWeekPlanServings(readPantryData(), dayKey, servings, new Date(), uid);
+      if (!outcome.ok) return outcome;
+      applyPantryData(outcome.data);
+      keptUndo?.record("pantryWeekPlan", { change: outcome.change });
+      return outcome;
+    },
+    [applyPantryData, readPantryData, keptUndo],
+  );
+
+  const copyPantryWeekToNextWeek = React.useCallback((): PantryWeekPlanOutcome<PantryDataState> => {
+    const outcome = applyCopyWeekPlanToNextWeek(readPantryData(), new Date());
+    if (!outcome.ok) return outcome;
+    applyPantryData(outcome.data);
+    keptUndo?.record("pantryWeekPlan", { change: outcome.change });
+    return outcome;
+  }, [applyPantryData, readPantryData, keptUndo]);
 
   const addWeekPlanMissing = React.useCallback((): PantryWeekPlanOutcome<PantryDataState> => {
     const outcome = applyAddWeekPlanMissing(readPantryData(), new Date(), uid);
@@ -257,6 +302,10 @@ export function usePantryShoppingActions({
       mergeCards,
       planPantryWeek,
       assignPantryWeekItem,
+      replacePantryWeekItem,
+      swapPantryWeekDays,
+      setPantryWeekServings,
+      copyPantryWeekToNextWeek,
       addWeekPlanMissing,
       gotShoppingItem,
       markShoppingNotFound,
@@ -277,6 +326,10 @@ export function usePantryShoppingActions({
       mergeCards,
       planPantryWeek,
       assignPantryWeekItem,
+      replacePantryWeekItem,
+      swapPantryWeekDays,
+      setPantryWeekServings,
+      copyPantryWeekToNextWeek,
       addWeekPlanMissing,
       gotShoppingItem,
       markShoppingNotFound,

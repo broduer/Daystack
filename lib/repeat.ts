@@ -117,6 +117,7 @@ export function buildNextRepeatOccurrence(item: Item, now: Date, id: string): It
     status: "open",
     createdAt: now.toISOString(),
     completedAt: null,
+    lastDoneAt: now.toISOString(),
     snoozedUntil: null,
     firstStepOf: null,
     repeatPaused: false,

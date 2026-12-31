@@ -1166,7 +1166,7 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
       const title = pantryWeekPlanUndoTitle(record.payload);
       return {
         label: "Use-it-up week plan",
-        restores: `${title} assignments and added shopping ingredients`,
+        restores: `${title} days, servings, and shopping ingredients`,
       };
     },
     copy: (record) => {

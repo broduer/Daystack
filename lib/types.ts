@@ -45,6 +45,8 @@ export interface Item {
   createdAt: string;
   /** Set when an item is marked done. */
   completedAt?: string | null;
+  /** When the previous copy of a repeating card was finished, so the new copy can show it. */
+  lastDoneAt?: string | null;
   /** Set when an item is snoozed. The item wakes up automatically after this time. */
   snoozedUntil?: string | null;
   unit?: string | null;

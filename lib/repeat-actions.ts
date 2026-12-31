@@ -1,4 +1,4 @@
-import { formatShortDate, fromDateInputValue, toDateInputValue } from "./dates";
+import { formatShortDate, fromDateInputValue, parseIso, toDateInputValue } from "./dates";
 import { applyCardEdit, cardEditInputFromItem } from "./card-edit";
 import {
   LOCAL_REPEAT_ACTOR,
@@ -138,6 +138,32 @@ export function repeatStatusLine(item: Item, now: Date): string | null {
     return `Paused by ${pausedBy} until ${formatShortDate(until)} · ${nextText}`;
   }
   return `Paused by ${pausedBy} · ${nextText}`;
+}
+
+/**
+ * The date this repeating card was last finished. A done card uses its own
+ * completion time first, falling back to lastDoneAt; an open copy uses the
+ * finish time saved by the copy that spawned it. Returns null when unknown.
+ */
+export function repeatLastDoneDate(
+  item: Pick<Item, "lastDoneAt" | "status" | "completedAt">,
+): Date | null {
+  if (item.status === "done") {
+    return parseIso(item.completedAt) ?? parseIso(item.lastDoneAt ?? null);
+  }
+  return parseIso(item.lastDoneAt ?? null);
+}
+
+/**
+ * Summary shown under repeating cards: when the last copy was finished, the
+ * pause state, and when the next copy lands. Non-repeating cards return null.
+ */
+export function repeatSummaryLine(item: Item, now: Date): string | null {
+  const schedule = repeatStatusLine(item, now);
+  if (!schedule) return null;
+  const lastDone = repeatLastDoneDate(item);
+  if (!lastDone) return schedule;
+  return `Last done: ${formatShortDate(lastDone)} · ${schedule}`;
 }
 
 function withoutPauseFields(item: Item): Item {

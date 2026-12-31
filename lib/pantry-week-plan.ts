@@ -21,6 +21,18 @@ import type { Item } from "./types";
 export const PANTRY_WEEK_PLAN_STORAGE_KEY = "daystack:pantry-week-plan:v1";
 export const WEEK_PLAN_DAYS = 7;
 export const WEEK_PLAN_MAX_ITEMS_PER_DAY = 50;
+export const WEEK_PLAN_MAX_SERVINGS = 12;
+
+export interface PantryWeekPlanWeek {
+  /** Local yyyy-mm-dd of the first day for this week. */
+  startKey: string;
+  /** Local yyyy-mm-dd day to assigned Food item ids. */
+  days: Record<string, string[]>;
+  /** Day key to servings from 2 to 12. Days not listed use 1 serving. */
+  servings?: Record<string, number>;
+  /** Plan-managed shopping extra ids carried with the copied week. */
+  addedExtras?: string[];
+}
 
 export interface PantryWeekPlan {
   version: 1;
@@ -28,12 +40,23 @@ export interface PantryWeekPlan {
   startKey: string;
   /** Local yyyy-mm-dd day to assigned Food item ids. */
   days: Record<string, string[]>;
+  /** Day key to servings from 2 to 12. Days not listed use 1 serving. */
+  servings?: Record<string, number>;
+  /** Manual shopping extra ids added by this plan, so swaps and servings can refresh them. */
+  addedExtras?: string[];
+  /** Plan copied for the following week. It becomes active when that week starts. */
+  nextWeek?: PantryWeekPlanWeek;
 }
 
 export const EMPTY_PANTRY_WEEK_PLAN: PantryWeekPlan = { version: 1, startKey: "", days: {} };
 
 export function emptyPantryWeekPlan(): PantryWeekPlan {
   return { version: 1, startKey: "", days: {} };
+}
+
+export interface MissingIngredientNeed {
+  title: string;
+  quantity: number;
 }
 
 export interface PantryWeekPlanDayView {
@@ -43,7 +66,26 @@ export interface PantryWeekPlanDayView {
   dateLabel: string;
   items: Item[];
   missing: string[];
+  missingNeeds: MissingIngredientNeed[];
   mealTitle: string;
+  servings: number;
+}
+
+export interface PantryWeekPlanNextDayView {
+  key: string;
+  index: number;
+  weekday: string;
+  dateLabel: string;
+  items: Item[];
+  mealTitle: string;
+  servings: number;
+}
+
+export interface PantryWeekPlanNextWeekView {
+  startKey: string;
+  rangeLabel: string;
+  assignedCount: number;
+  days: PantryWeekPlanNextDayView[];
 }
 
 export interface PantryWeekPlanView {
@@ -53,7 +95,9 @@ export interface PantryWeekPlanView {
   expiring: Item[];
   days: PantryWeekPlanDayView[];
   missingIngredients: string[];
+  missingNeeds: MissingIngredientNeed[];
   activePlan: PantryWeekPlan;
+  nextWeek: PantryWeekPlanNextWeekView | null;
 }
 
 export interface PantryWeekPlanChange {
@@ -62,6 +106,8 @@ export interface PantryWeekPlanChange {
   extrasBefore: ManualShoppingExtra[];
   extrasAfter: ManualShoppingExtra[];
   addedIngredients: string[];
+  updatedIngredients?: string[];
+  removedIngredients?: string[];
 }
 
 export interface PantryWeekPlanData {
@@ -77,6 +123,8 @@ export type PantryWeekPlanOutcome<T extends PantryWeekPlanData> =
       change: PantryWeekPlanChange;
       assignedCount: number;
       addedCount: number;
+      updatedCount?: number;
+      removedCount?: number;
     }
   | { ok: false; error: string };
 
@@ -84,27 +132,99 @@ const localDateKey = z
   .string()
   .refine((value) => fromDateInputValue(value) !== null, { message: "Invalid date key" });
 
+const weekDaysSchema = z.record(
+  localDateKey,
+  z.array(z.string().min(1).max(120)).max(WEEK_PLAN_MAX_ITEMS_PER_DAY),
+);
+
+const servingsSchema = z.record(localDateKey, z.number().finite());
+
+const nextWeekSchema = z.object({
+  startKey: localDateKey,
+  days: weekDaysSchema,
+  servings: servingsSchema.optional(),
+  addedExtras: z.array(z.string().min(1).max(120)).max(50).optional(),
+});
+
 const pantryWeekPlanFileSchema = z.object({
   version: z.literal(1),
   startKey: z.union([z.literal(""), localDateKey]),
-  days: z.record(localDateKey, z.array(z.string().min(1).max(120)).max(WEEK_PLAN_MAX_ITEMS_PER_DAY)),
+  days: weekDaysSchema,
+  servings: servingsSchema.optional(),
+  addedExtras: z.array(z.string().min(1).max(120)).max(50).optional(),
+  nextWeek: nextWeekSchema.optional(),
 });
 
-export function normalizePantryWeekPlan(value: unknown): PantryWeekPlan {
-  const parsed = pantryWeekPlanFileSchema.safeParse(value);
-  if (!parsed.success) return emptyPantryWeekPlan();
-  const days: Record<string, string[]> = {};
-  for (const key of Object.keys(parsed.data.days).sort()) {
+type WeekDays = Record<string, string[]>;
+
+function normalizeDays(raw: WeekDays): WeekDays {
+  const days: WeekDays = {};
+  for (const key of Object.keys(raw).sort()) {
     const seen = new Set<string>();
     const ids: string[] = [];
-    for (const id of parsed.data.days[key]) {
+    for (const id of raw[key]) {
       if (seen.has(id) || ids.length >= WEEK_PLAN_MAX_ITEMS_PER_DAY) continue;
       seen.add(id);
       ids.push(id);
     }
     if (ids.length > 0) days[key] = ids;
   }
-  return { version: 1, startKey: parsed.data.startKey, days };
+  return days;
+}
+
+function normalizeServings(raw: Record<string, number> | undefined, days: WeekDays): Record<string, number> | undefined {
+  if (!raw) return undefined;
+  const servings: Record<string, number> = {};
+  for (const key of Object.keys(raw).sort()) {
+    if (!days[key]) continue;
+    const value = raw[key];
+    if (!Number.isInteger(value) || value < 1 || value > WEEK_PLAN_MAX_SERVINGS) continue;
+    if (value > 1) servings[key] = value;
+  }
+  return Object.keys(servings).length > 0 ? servings : undefined;
+}
+
+function normalizeAddedExtras(raw: string[] | undefined): string[] | undefined {
+  if (!raw || raw.length === 0) return undefined;
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const id of raw) {
+    if (!id || seen.has(id) || ids.length >= 50) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  return ids.length > 0 ? ids : undefined;
+}
+
+function normalizeNextWeek(raw: z.infer<typeof nextWeekSchema> | undefined): PantryWeekPlanWeek | undefined {
+  if (!raw) return undefined;
+  const days = normalizeDays(raw.days);
+  if (Object.keys(days).length === 0) return undefined;
+  const servings = normalizeServings(raw.servings, days);
+  const addedExtras = normalizeAddedExtras(raw.addedExtras);
+  return {
+    startKey: raw.startKey,
+    days,
+    ...(servings ? { servings } : {}),
+    ...(addedExtras ? { addedExtras } : {}),
+  };
+}
+
+export function normalizePantryWeekPlan(value: unknown): PantryWeekPlan {
+  const parsed = pantryWeekPlanFileSchema.safeParse(value);
+  if (!parsed.success) return emptyPantryWeekPlan();
+  const days = normalizeDays(parsed.data.days);
+  const servings = normalizeServings(parsed.data.servings, days);
+  const addedExtras = normalizeAddedExtras(parsed.data.addedExtras);
+  const nextWeek = normalizeNextWeek(parsed.data.nextWeek);
+  return {
+    version: 1,
+    startKey: parsed.data.startKey,
+    days,
+    ...(servings ? { servings } : {}),
+    ...(addedExtras ? { addedExtras } : {}),
+    ...(nextWeek ? { nextWeek } : {}),
+  };
 }
 
 export function parsePantryWeekPlan(raw: string | null): PantryWeekPlan {
@@ -128,9 +248,14 @@ export function weekPlanStartKey(now: Date = new Date()): string {
   return toDateInputValue(startOfDay(now));
 }
 
-export function weekPlanDayKeys(now: Date = new Date()): string[] {
-  const start = startOfDay(now);
+export function weekPlanDayKeysForStart(startKey: string): string[] {
+  const start = dateKeyToDate(startKey);
+  if (!start) return [];
   return Array.from({ length: WEEK_PLAN_DAYS }, (_, index) => toDateInputValue(addDays(start, index)));
+}
+
+export function weekPlanDayKeys(now: Date = new Date()): string[] {
+  return weekPlanDayKeysForStart(weekPlanStartKey(now));
 }
 
 function dateKeyToDate(key: string): Date | null {
@@ -150,9 +275,52 @@ export function isWeekPlanDayKey(startKey: string, dayKey: string): boolean {
   return diff >= 0 && diff < WEEK_PLAN_DAYS;
 }
 
+export function weekPlanDayServings(
+  plan: Pick<PantryWeekPlan, "servings">,
+  dayKey: string,
+): number {
+  const value = plan.servings?.[dayKey];
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= WEEK_PLAN_MAX_SERVINGS
+    ? value
+    : 1;
+}
+
+function slicePlan(
+  startKey: string,
+  days: WeekDays,
+  servings: Record<string, number> | undefined,
+  addedExtras?: string[],
+  nextWeek?: PantryWeekPlanWeek,
+): PantryWeekPlan {
+  return normalizePantryWeekPlan({
+    version: 1,
+    startKey,
+    days,
+    ...(servings ? { servings } : {}),
+    ...(addedExtras ? { addedExtras } : {}),
+    ...(nextWeek ? { nextWeek } : {}),
+  });
+}
+
+function sliceFromWeek(week: PantryWeekPlanWeek, startKey: string): PantryWeekPlan {
+  return slicePlan(startKey, week.days, week.servings, week.addedExtras);
+}
+
+/**
+ * The plan for today: the current week when its start matches today, or the
+ * copied next-week plan once that week arrives. Returns an empty plan when
+ * neither slice starts today.
+ */
 export function activeWeekPlan(plan: PantryWeekPlan, now: Date = new Date()): PantryWeekPlan {
   const normalized = normalizePantryWeekPlan(plan);
-  return normalized.startKey === weekPlanStartKey(now) ? normalized : emptyPantryWeekPlan();
+  const startKey = weekPlanStartKey(now);
+  if (normalized.startKey === startKey) {
+    return slicePlan(startKey, normalized.days, normalized.servings, normalized.addedExtras);
+  }
+  if (normalized.nextWeek && normalized.nextWeek.startKey === startKey) {
+    return sliceFromWeek(normalized.nextWeek, startKey);
+  }
+  return emptyPantryWeekPlan();
 }
 
 /** Stocked Food rows that expire in the next seven days, including overdue rows. */
@@ -245,39 +413,107 @@ export function missingIngredientsForItems(
   return missing;
 }
 
+/** Missing ingredients for one day, with each amount scaled by that day's servings. */
+export function missingIngredientNeedsForDay(
+  pantryItems: readonly Item[],
+  assigned: readonly Item[],
+  servings: number,
+): MissingIngredientNeed[] {
+  const safeServings =
+    Number.isInteger(servings) && servings >= 1 && servings <= WEEK_PLAN_MAX_SERVINGS ? servings : 1;
+  return missingIngredientsForItems(pantryItems, assigned).map((title) => ({
+    title,
+    quantity: safeServings,
+  }));
+}
+
+/** Short label for one missing ingredient need, such as "Pasta sauce ×2". */
+export function missingNeedLabel(need: MissingIngredientNeed): string {
+  return need.quantity === 1 ? need.title : `${need.title} ×${need.quantity}`;
+}
+
 function mealTitleFor(assigned: readonly Item[]): string {
   if (assigned.length === 0) return "Nothing planned";
   const names = assigned.slice(0, 3).map((item) => item.title);
   return `Use-it-up ${names.join(", ")}`;
 }
 
-/** Active expiring rows, day assignments, and missing ingredients for the UI. */
+function assignedItemsForDay(
+  items: readonly Item[],
+  days: WeekDays,
+  dayKey: string,
+): Item[] {
+  return (days[dayKey] ?? [])
+    .map((id) => items.find((item) => item.id === id))
+    .filter((item): item is Item => Boolean(item && item.category === "Food" && item.quantity > 0));
+}
+
+function buildNextWeekView(
+  items: readonly Item[],
+  nextWeek: PantryWeekPlanWeek,
+): PantryWeekPlanNextWeekView | null {
+  const dayKeys = weekPlanDayKeysForStart(nextWeek.startKey);
+  if (dayKeys.length === 0) return null;
+  const start = dateKeyToDate(nextWeek.startKey);
+  if (!start) return null;
+  let assignedCount = 0;
+  const days = dayKeys.map((key, index) => {
+    const assigned = assignedItemsForDay(items, nextWeek.days, key);
+    assignedCount += assigned.length;
+    const date = addDays(start, index);
+    return {
+      key,
+      index,
+      weekday: WEEKDAY_SHORT[date.getDay()],
+      dateLabel: formatShortDate(date),
+      items: assigned,
+      mealTitle: mealTitleFor(assigned),
+      servings: weekPlanDayServings(nextWeek, key),
+    };
+  });
+  const first = dayKeys[0]!;
+  const last = dayKeys[dayKeys.length - 1]!;
+  const firstDate = dateKeyToDate(first)!;
+  const lastDate = dateKeyToDate(last)!;
+  return {
+    startKey: nextWeek.startKey,
+    rangeLabel: `${formatShortDate(firstDate)} – ${formatShortDate(lastDate)}`,
+    assignedCount,
+    days,
+  };
+}
+
+/** Active expiring rows, day assignments, servings, missing ingredients, and the next-week copy for the UI. */
 export function buildPantryWeekPlanView(
   items: readonly Item[],
   plan: PantryWeekPlan,
   now: Date,
 ): PantryWeekPlanView {
+  const normalized = normalizePantryWeekPlan(plan);
   const startKey = weekPlanStartKey(now);
-  const activePlan = activeWeekPlan(plan, now);
+  const activePlan = activeWeekPlan(normalized, now);
   const expiring = weekPlanExpiringItems(items, now);
   const dayKeys = weekPlanDayKeys(now);
   const start = startOfDay(now);
   const missingAll: string[] = [];
-  const missingSeen = new Set<string>();
+  const missingById = new Map<string, MissingIngredientNeed>();
   let assignedCount = 0;
 
   const days = dayKeys.map((key, index) => {
-    const ids = activePlan.days[key] ?? [];
-    const assigned = ids
-      .map((id) => items.find((item) => item.id === id))
-      .filter((item): item is Item => Boolean(item && item.category === "Food" && item.quantity > 0));
+    const assigned = assignedItemsForDay(items, activePlan.days, key);
     assignedCount += assigned.length;
-    const missing = missingIngredientsForItems(items, assigned);
-    for (const ingredient of missing) {
-      const normalized = canonicalIngredient(ingredient);
-      if (missingSeen.has(normalized)) continue;
-      missingSeen.add(normalized);
-      missingAll.push(ingredient);
+    const servings = weekPlanDayServings(activePlan, key);
+    const missingNeeds = missingIngredientNeedsForDay(items, assigned, servings);
+    for (const need of missingNeeds) {
+      const id = canonicalIngredient(need.title);
+      const current = missingById.get(id);
+      if (current) {
+        current.quantity = Math.round((current.quantity + need.quantity) * 100) / 100;
+      } else {
+        const entry = { ...need };
+        missingById.set(id, entry);
+        missingAll.push(need.title);
+      }
     }
     const date = addDays(start, index);
     return {
@@ -286,10 +522,17 @@ export function buildPantryWeekPlanView(
       weekday: WEEKDAY_SHORT[date.getDay()],
       dateLabel: formatShortDate(date),
       items: assigned,
-      missing,
+      missing: missingNeeds.map((need) => need.title),
+      missingNeeds,
       mealTitle: mealTitleFor(assigned),
+      servings,
     };
   });
+
+  const nextWeek =
+    normalized.startKey === startKey && normalized.nextWeek
+      ? buildNextWeekView(items, normalized.nextWeek)
+      : null;
 
   return {
     startKey,
@@ -298,7 +541,9 @@ export function buildPantryWeekPlanView(
     expiring,
     days,
     missingIngredients: missingAll,
+    missingNeeds: [...missingById.values()],
     activePlan,
+    nextWeek,
   };
 }
 
@@ -315,50 +560,122 @@ export function autoAssignWeekPlan(items: readonly Item[], now: Date): PantryWee
   return { version: 1, startKey, days };
 }
 
-function addWeekPlanExtras(
+interface WeekPlanExtrasRefresh {
+  extrasAfter: ManualShoppingExtra[];
+  added: string[];
+  updated: string[];
+  removed: string[];
+  managedIds: string[];
+}
+
+function aggregateMissingNeedsForPlan(
+  items: readonly Item[],
+  plan: PantryWeekPlan,
+  dayKeys: readonly string[],
+): MissingIngredientNeed[] {
+  const needs: MissingIngredientNeed[] = [];
+  const byId = new Map<string, MissingIngredientNeed>();
+  for (const dayKey of dayKeys) {
+    const assigned = assignedItemsForDay(items, plan.days, dayKey);
+    const dayNeeds = missingIngredientNeedsForDay(items, assigned, weekPlanDayServings(plan, dayKey));
+    for (const need of dayNeeds) {
+      const id = canonicalIngredient(need.title);
+      const current = byId.get(id);
+      if (current) {
+        current.quantity = Math.round((current.quantity + need.quantity) * 100) / 100;
+      } else {
+        const entry = { ...need };
+        byId.set(id, entry);
+        needs.push(entry);
+      }
+    }
+  }
+  return needs;
+}
+
+/**
+ * Rebuilds plan-managed shopping extras for the active plan days. Extras the
+ * user added by hand are kept and counted as covering a need, so a swap never
+ * removes or overwrites them. Managed extras update their amount with servings,
+ * leave the list when no planned day needs them, and new needs are added.
+ */
+function refreshWeekPlanExtras(
   data: PantryWeekPlanData,
   plan: PantryWeekPlan,
+  dayKeys: readonly string[],
   now: Date,
   makeId: () => string,
-): { extrasAfter: ManualShoppingExtra[]; added: string[] } {
-  const days = weekPlanDayKeys(now);
-  const missing: string[] = [];
-  const seen = new Set<string>();
-  for (const dayKey of days) {
-    const assigned = (plan.days[dayKey] ?? [])
-      .map((id) => data.items.find((item) => item.id === id))
-      .filter((item): item is Item => Boolean(item && item.category === "Food"));
-    for (const ingredient of missingIngredientsForItems(data.items, assigned)) {
-      const key = canonicalIngredient(ingredient);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      missing.push(ingredient);
+): WeekPlanExtrasRefresh {
+  const needs = aggregateMissingNeedsForPlan(data.items, plan, dayKeys);
+  const before = normalizeShoppingExtras(data.shoppingExtras).extras;
+  const managed = new Set(plan.addedExtras ?? []);
+  const needByKey = new Map<string, MissingIngredientNeed>();
+  for (const need of needs) needByKey.set(canonicalIngredient(need.title), need);
+  const extrasAfter: ManualShoppingExtra[] = [];
+  const managedIds: string[] = [];
+  const added: string[] = [];
+  const updated: string[] = [];
+  const removed: string[] = [];
+  const covered = new Set<string>();
+
+  for (const extra of before) {
+    if (!managed.has(extra.id)) {
+      extrasAfter.push(extra);
+      continue;
+    }
+    const key = canonicalIngredient(extra.title);
+    const need = needByKey.get(key);
+    if (!need) {
+      removed.push(extra.title);
+      continue;
+    }
+    managedIds.push(extra.id);
+    covered.add(key);
+    if (extra.quantity !== need.quantity || extra.unit !== null) {
+      extrasAfter.push({ ...extra, quantity: need.quantity, unit: null });
+      if (!updated.includes(extra.title)) updated.push(extra.title);
+    } else {
+      extrasAfter.push(extra);
     }
   }
 
-  const existingExtras = normalizeShoppingExtras(data.shoppingExtras).extras;
-  const existingTitles = new Set(existingExtras.map((extra) => canonicalIngredient(extra.title)));
-  let extrasState: ShoppingExtrasState = { extras: existingExtras };
-  const added: string[] = [];
-  for (const ingredient of missing) {
-    const key = canonicalIngredient(ingredient);
-    if (existingTitles.has(key)) continue;
-    const outcome = addShoppingExtra(extrasState, { title: ingredient }, now, makeId);
+  for (const need of needs) {
+    const key = canonicalIngredient(need.title);
+    if (covered.has(key)) continue;
+    if (extrasAfter.some((extra) => titleHasIngredient(extra.title, need.title))) {
+      covered.add(key);
+      continue;
+    }
+    const outcome = addShoppingExtra(
+      { extras: extrasAfter },
+      { title: need.title, quantity: String(need.quantity) },
+      now,
+      makeId,
+    );
     if (!outcome) break;
-    extrasState = outcome.state;
-    existingTitles.add(key);
-    added.push(ingredient);
+    extrasAfter.push(outcome.extra);
+    managedIds.push(outcome.extra.id);
+    added.push(need.title);
+    covered.add(key);
   }
-  return { extrasAfter: extrasState.extras, added };
+
+  return { extrasAfter, added, updated, removed, managedIds };
 }
 
-/** Number of assigned rows across every day in the plan. */
+/** Number of assigned rows across every stored week, including a copied next week. */
 export function weekPlanRowCount(plan: PantryWeekPlan): number {
-  return planRowCount(normalizePantryWeekPlan(plan));
+  const normalized = normalizePantryWeekPlan(plan);
+  return planRowCount(normalized) + (normalized.nextWeek ? planRowCount(normalized.nextWeek) : 0);
 }
 
-function planRowCount(plan: PantryWeekPlan): number {
+function planRowCount(plan: { days: WeekDays }): number {
   return Object.values(plan.days).reduce((total, ids) => total + ids.length, 0);
+}
+
+/** Copy of the next-week preview to keep when the current week is edited. */
+function preservedNextWeek(rawBefore: PantryWeekPlan, startKey: string): PantryWeekPlanWeek | undefined {
+  if (rawBefore.startKey !== startKey || !rawBefore.nextWeek) return undefined;
+  return rawBefore.nextWeek;
 }
 
 /**
@@ -370,15 +687,32 @@ export function applyPlanUseItUpWeek<T extends PantryWeekPlanData>(
   now: Date,
   makeId: () => string,
 ): PantryWeekPlanOutcome<T> {
-  const planBefore = weekPlanFromData(data);
-  const planAfter = autoAssignWeekPlan(data.items, now);
-  const assignedCount = planRowCount(planAfter);
+  const rawBefore = normalizePantryWeekPlan(weekPlanFromData(data));
+  const startKey = weekPlanStartKey(now);
+  const baseAfter = autoAssignWeekPlan(data.items, now);
+  const assignedCount = planRowCount(baseAfter);
   if (assignedCount === 0) {
     return { ok: false, error: "No food expires in the next 7 days." };
   }
   const extrasBefore = normalizeShoppingExtras(data.shoppingExtras).extras;
-  const { extrasAfter, added } = addWeekPlanExtras(data, planAfter, now, makeId);
-  if (deepEqual(planBefore, planAfter) && deepEqual(extrasBefore, extrasAfter)) {
+  const dayKeys = weekPlanDayKeys(now);
+  const activeBefore = activeWeekPlan(rawBefore, now);
+  const baseRefresh = slicePlan(
+    startKey,
+    baseAfter.days,
+    activeBefore.servings,
+    activeBefore.addedExtras,
+  );
+  const refresh = refreshWeekPlanExtras(data, baseRefresh, dayKeys, now, makeId);
+  const planAfter = slicePlan(
+    startKey,
+    baseAfter.days,
+    baseRefresh.servings,
+    refresh.managedIds,
+    preservedNextWeek(rawBefore, startKey),
+  );
+  const extrasAfter = normalizeShoppingExtras({ extras: refresh.extrasAfter }).extras;
+  if (deepEqual(rawBefore, planAfter) && deepEqual(extrasBefore, extrasAfter)) {
     return { ok: false, error: "The week plan is already up to date." };
   }
   return {
@@ -389,54 +723,219 @@ export function applyPlanUseItUpWeek<T extends PantryWeekPlanData>(
       shoppingExtras: normalizeShoppingExtras({ extras: extrasAfter }),
     },
     change: {
-      planBefore,
+      planBefore: rawBefore,
       planAfter,
       extrasBefore,
       extrasAfter,
-      addedIngredients: added,
+      addedIngredients: refresh.added,
+      updatedIngredients: refresh.updated,
+      removedIngredients: refresh.removed,
     },
     assignedCount,
-    addedCount: added.length,
+    addedCount: refresh.added.length,
+    updatedCount: refresh.updated.length,
+    removedCount: refresh.removed.length,
   };
 }
 
-/** Moves one expiring row to a day in the next seven days. */
+/**
+ * Plans one row on a chosen day. The row keeps its other planned siblings,
+ * carried servings follow a row into an empty day, and plan-managed shopping
+ * extras refresh to the new day's servings.
+ */
 export function applyAssignWeekPlanItem<T extends PantryWeekPlanData>(
   data: T,
   itemId: string,
   dayKey: string,
   now: Date,
+  makeId: () => string = () => "unused",
 ): PantryWeekPlanOutcome<T> {
   const item = data.items.find((entry) => entry.id === itemId);
   if (!item || !weekPlanExpiringItems(data.items, now).some((entry) => entry.id === itemId)) {
     return { ok: false, error: "Only food expiring in the next 7 days can be planned." };
   }
-  const rawBefore = weekPlanFromData(data);
+  const rawBefore = normalizePantryWeekPlan(weekPlanFromData(data));
   const startKey = weekPlanStartKey(now);
   if (!isWeekPlanDayKey(startKey, dayKey)) {
     return { ok: false, error: "Pick a day in the next 7 days." };
   }
   const dayKeys = weekPlanDayKeys(now);
-  const activeBefore = rawBefore.startKey === startKey ? normalizePantryWeekPlan(rawBefore) : null;
-  if ((activeBefore?.days[dayKey] ?? []).includes(itemId)) {
+  const activeBefore = activeWeekPlan(rawBefore, now);
+  if ((activeBefore.days[dayKey] ?? []).includes(itemId)) {
     return { ok: false, error: "This food is already planned for that day." };
   }
-  const targetCount = (activeBefore?.days[dayKey] ?? []).filter((id) => id !== itemId).length;
+  const targetCount = (activeBefore.days[dayKey] ?? []).filter((id) => id !== itemId).length;
   if (targetCount >= WEEK_PLAN_MAX_ITEMS_PER_DAY) {
     return {
       ok: false,
       error: `That day already has ${WEEK_PLAN_MAX_ITEMS_PER_DAY} planned rows. Pick another day.`,
     };
   }
+  const sourceKey = dayKeys.find((key) => (activeBefore.days[key] ?? []).includes(itemId)) ?? null;
   const days: Record<string, string[]> = {};
   for (const key of dayKeys) {
-    const ids = (activeBefore?.days[key] ?? []).filter((id) => id !== itemId);
+    const ids = (activeBefore.days[key] ?? []).filter((id) => id !== itemId);
     if (key === dayKey) ids.push(itemId);
     if (ids.length > 0) days[key] = ids;
   }
-  const planAfter: PantryWeekPlan = { version: 1, startKey, days };
+  const servings: Record<string, number> = { ...(activeBefore.servings ?? {}) };
+  // A row moved into an empty day carries the servings from its old day.
+  if (sourceKey && targetCount === 0 && dayKey !== sourceKey) {
+    const sourceServings = weekPlanDayServings(activeBefore, sourceKey);
+    if (sourceServings > 1) servings[dayKey] = sourceServings;
+    else delete servings[dayKey];
+  }
+  for (const key of Object.keys(servings)) {
+    if (!days[key]) delete servings[key];
+  }
+  const baseAfter = slicePlan(startKey, days, servings, activeBefore.addedExtras);
   const extrasBefore = normalizeShoppingExtras(data.shoppingExtras).extras;
-  const assignedCount = planRowCount(planAfter);
+  const refresh = refreshWeekPlanExtras(data, baseAfter, dayKeys, now, makeId);
+  const planAfter = slicePlan(
+    startKey,
+    baseAfter.days,
+    baseAfter.servings,
+    refresh.managedIds,
+    preservedNextWeek(rawBefore, startKey),
+  );
+  const extrasAfter = normalizeShoppingExtras({ extras: refresh.extrasAfter }).extras;
+  return {
+    ok: true,
+    data: {
+      ...data,
+      weekPlan: planAfter,
+      shoppingExtras: normalizeShoppingExtras({ extras: extrasAfter }),
+    },
+    change: {
+      planBefore: rawBefore,
+      planAfter,
+      extrasBefore,
+      extrasAfter,
+      addedIngredients: refresh.added,
+      updatedIngredients: refresh.updated,
+      removedIngredients: refresh.removed,
+    },
+    assignedCount: planRowCount(planAfter),
+    addedCount: refresh.added.length,
+    updatedCount: refresh.updated.length,
+    removedCount: refresh.removed.length,
+  };
+}
+
+/**
+ * Swaps one planned row for another stocked Pantry item on the same day.
+ * The old row leaves the plan, missing ingredients refresh, plan-managed
+ * shopping extras leave or join the list, and Undo restores both in one step.
+ */
+export function applyReplaceWeekPlanItem<T extends PantryWeekPlanData>(
+  data: T,
+  itemId: string,
+  replacementItemId: string,
+  now: Date,
+  makeId: () => string,
+): PantryWeekPlanOutcome<T> {
+  const rawBefore = normalizePantryWeekPlan(weekPlanFromData(data));
+  const startKey = weekPlanStartKey(now);
+  const dayKeys = weekPlanDayKeys(now);
+  const activeBefore = activeWeekPlan(rawBefore, now);
+  const currentDayKey = dayKeys.find((key) => (activeBefore.days[key] ?? []).includes(itemId));
+  if (!currentDayKey) {
+    return { ok: false, error: "Only planned food can be swapped." };
+  }
+  if (!replacementItemId || replacementItemId === itemId) {
+    return { ok: false, error: "Pick a different Pantry item." };
+  }
+  const replacement = data.items.find((entry) => entry.id === replacementItemId);
+  if (!replacement || replacement.category !== "Food" || replacement.status === "done" || replacement.quantity <= 0) {
+    return { ok: false, error: "Pick a stocked Pantry food item." };
+  }
+  if (dayKeys.some((key) => (activeBefore.days[key] ?? []).includes(replacementItemId))) {
+    return { ok: false, error: "That food is already planned this week." };
+  }
+  const days: Record<string, string[]> = {};
+  for (const key of dayKeys) {
+    const ids = [...(activeBefore.days[key] ?? [])];
+    if (key === currentDayKey) {
+      const nextIds = ids.map((id) => (id === itemId ? replacementItemId : id));
+      if (nextIds.length > 0) days[key] = nextIds;
+    } else if (ids.length > 0) {
+      days[key] = ids;
+    }
+  }
+  const baseAfter = slicePlan(startKey, days, activeBefore.servings, activeBefore.addedExtras);
+  const extrasBefore = normalizeShoppingExtras(data.shoppingExtras).extras;
+  const refresh = refreshWeekPlanExtras(data, baseAfter, dayKeys, now, makeId);
+  const planAfter = slicePlan(
+    startKey,
+    baseAfter.days,
+    baseAfter.servings,
+    refresh.managedIds,
+    preservedNextWeek(rawBefore, startKey),
+  );
+  const extrasAfter = normalizeShoppingExtras({ extras: refresh.extrasAfter }).extras;
+  return {
+    ok: true,
+    data: {
+      ...data,
+      weekPlan: planAfter,
+      shoppingExtras: normalizeShoppingExtras({ extras: extrasAfter }),
+    },
+    change: {
+      planBefore: rawBefore,
+      planAfter,
+      extrasBefore,
+      extrasAfter,
+      addedIngredients: refresh.added,
+      updatedIngredients: refresh.updated,
+      removedIngredients: refresh.removed,
+    },
+    assignedCount: planRowCount(planAfter),
+    addedCount: refresh.added.length,
+    updatedCount: refresh.updated.length,
+    removedCount: refresh.removed.length,
+  };
+}
+
+/** Swaps every planned row and the servings between two days in the active week. */
+export function applySwapWeekPlanDays<T extends PantryWeekPlanData>(
+  data: T,
+  dayA: string,
+  dayB: string,
+  now: Date,
+): PantryWeekPlanOutcome<T> {
+  const rawBefore = normalizePantryWeekPlan(weekPlanFromData(data));
+  const startKey = weekPlanStartKey(now);
+  if (!isWeekPlanDayKey(startKey, dayA) || !isWeekPlanDayKey(startKey, dayB)) {
+    return { ok: false, error: "Pick two days in the next 7 days." };
+  }
+  if (dayA === dayB) {
+    return { ok: false, error: "Pick two different days to swap." };
+  }
+  const activeBefore = activeWeekPlan(rawBefore, now);
+  const idsA = activeBefore.days[dayA] ?? [];
+  const idsB = activeBefore.days[dayB] ?? [];
+  if (idsA.length === 0 && idsB.length === 0) {
+    return { ok: false, error: "Both days are empty. Plan food before swapping." };
+  }
+  if (deepEqual(idsA, idsB) && weekPlanDayServings(activeBefore, dayA) === weekPlanDayServings(activeBefore, dayB)) {
+    return { ok: false, error: "Those days already have the same plan." };
+  }
+  const days: Record<string, string[]> = {};
+  for (const key of weekPlanDayKeys(now)) {
+    const ids = key === dayA ? idsB : key === dayB ? idsA : (activeBefore.days[key] ?? []);
+    if (ids.length > 0) days[key] = [...ids];
+  }
+  const servings: Record<string, number> = { ...(activeBefore.servings ?? {}) };
+  const servingsA = weekPlanDayServings(activeBefore, dayA);
+  const servingsB = weekPlanDayServings(activeBefore, dayB);
+  if (servingsB > 1 && idsB.length > 0) servings[dayA] = servingsB;
+  else delete servings[dayA];
+  if (servingsA > 1 && idsA.length > 0) servings[dayB] = servingsA;
+  else delete servings[dayB];
+  const extrasBefore = normalizeShoppingExtras(data.shoppingExtras).extras;
+  // A day swap moves whole meals, so missing needs by day are unchanged.
+  const extrasAfter = extrasBefore;
+  const planAfter = slicePlan(startKey, days, servings, activeBefore.addedExtras, preservedNextWeek(rawBefore, startKey));
   return {
     ok: true,
     data: {
@@ -445,14 +944,160 @@ export function applyAssignWeekPlanItem<T extends PantryWeekPlanData>(
       shoppingExtras: { extras: extrasBefore },
     },
     change: {
-      planBefore: activeBefore ?? rawBefore,
+      planBefore: rawBefore,
+      planAfter,
+      extrasBefore,
+      extrasAfter,
+      addedIngredients: [],
+      updatedIngredients: [],
+      removedIngredients: [],
+    },
+    assignedCount: planRowCount(planAfter),
+    addedCount: 0,
+    updatedCount: 0,
+    removedCount: 0,
+  };
+}
+
+/**
+ * Sets servings for one planned day (1 to 12). Missing ingredient amounts
+ * scale with servings, and plan-managed shopping extras update their amount.
+ */
+export function applySetWeekPlanServings<T extends PantryWeekPlanData>(
+  data: T,
+  dayKey: string,
+  servings: number,
+  now: Date,
+  makeId: () => string = () => "unused",
+): PantryWeekPlanOutcome<T> {
+  const rawBefore = normalizePantryWeekPlan(weekPlanFromData(data));
+  const startKey = weekPlanStartKey(now);
+  if (!isWeekPlanDayKey(startKey, dayKey)) {
+    return { ok: false, error: "Pick a day in the next 7 days." };
+  }
+  if (!Number.isInteger(servings) || servings < 1 || servings > WEEK_PLAN_MAX_SERVINGS) {
+    return { ok: false, error: `Pick servings from 1 to ${WEEK_PLAN_MAX_SERVINGS}.` };
+  }
+  const activeBefore = activeWeekPlan(rawBefore, now);
+  if ((activeBefore.days[dayKey] ?? []).length === 0) {
+    return { ok: false, error: "Plan food on that day before changing servings." };
+  }
+  const current = weekPlanDayServings(activeBefore, dayKey);
+  if (current === servings) {
+    return {
+      ok: false,
+      error: `That day already has ${servings} ${servings === 1 ? "serving" : "servings"}.`,
+    };
+  }
+  const nextServings: Record<string, number> = { ...(activeBefore.servings ?? {}) };
+  if (servings > 1) nextServings[dayKey] = servings;
+  else delete nextServings[dayKey];
+  const baseAfter = slicePlan(startKey, activeBefore.days, nextServings, activeBefore.addedExtras);
+  const dayKeys = weekPlanDayKeys(now);
+  const extrasBefore = normalizeShoppingExtras(data.shoppingExtras).extras;
+  const refresh = refreshWeekPlanExtras(data, baseAfter, dayKeys, now, makeId);
+  const planAfter = slicePlan(
+    startKey,
+    baseAfter.days,
+    baseAfter.servings,
+    refresh.managedIds,
+    preservedNextWeek(rawBefore, startKey),
+  );
+  const extrasAfter = normalizeShoppingExtras({ extras: refresh.extrasAfter }).extras;
+  return {
+    ok: true,
+    data: {
+      ...data,
+      weekPlan: planAfter,
+      shoppingExtras: normalizeShoppingExtras({ extras: extrasAfter }),
+    },
+    change: {
+      planBefore: rawBefore,
+      planAfter,
+      extrasBefore,
+      extrasAfter,
+      addedIngredients: refresh.added,
+      updatedIngredients: refresh.updated,
+      removedIngredients: refresh.removed,
+    },
+    assignedCount: planRowCount(planAfter),
+    addedCount: refresh.added.length,
+    updatedCount: refresh.updated.length,
+    removedCount: refresh.removed.length,
+  };
+}
+
+/**
+ * Copies the active week's days and servings into next week. The current week
+ * stays in place, shopping extras stay as they are, and the copied plan turns
+ * active when next week starts.
+ */
+export function applyCopyWeekPlanToNextWeek<T extends PantryWeekPlanData>(
+  data: T,
+  now: Date,
+): PantryWeekPlanOutcome<T> {
+  const rawBefore = normalizePantryWeekPlan(weekPlanFromData(data));
+  const startKey = weekPlanStartKey(now);
+  const active = activeWeekPlan(rawBefore, now);
+  const copiedRows = planRowCount(active);
+  if (copiedRows === 0) {
+    return { ok: false, error: "Plan some food before copying the week." };
+  }
+  const sourceDayKeys = weekPlanDayKeys(now);
+  const nextStartKey = weekPlanStartKey(addDays(startOfDay(now), WEEK_PLAN_DAYS));
+  const nextDayKeys = weekPlanDayKeysForStart(nextStartKey);
+  // Copy each day to the same weekday slot next week, with its own date key.
+  const remappedDays: WeekDays = {};
+  const remappedServings: Record<string, number> = {};
+  for (let index = 0; index < WEEK_PLAN_DAYS; index += 1) {
+    const fromKey = sourceDayKeys[index];
+    const toKey = nextDayKeys[index];
+    if (!fromKey || !toKey) continue;
+    const ids = active.days[fromKey] ?? [];
+    if (ids.length > 0) remappedDays[toKey] = [...ids];
+    const servings = weekPlanDayServings(active, fromKey);
+    if (servings > 1 && ids.length > 0) remappedServings[toKey] = servings;
+  }
+  const nextDays = normalizeDays(remappedDays);
+  const nextServings = normalizeServings(remappedServings, nextDays);
+  const nextAddedExtras = normalizeAddedExtras(active.addedExtras);
+  const nextWeek: PantryWeekPlanWeek = {
+    startKey: nextStartKey,
+    days: nextDays,
+    ...(nextServings ? { servings: nextServings } : {}),
+    ...(nextAddedExtras ? { addedExtras: nextAddedExtras } : {}),
+  };
+  if (rawBefore.startKey === startKey && deepEqual(rawBefore.nextWeek, nextWeek)) {
+    return { ok: false, error: "Next week is already copied from this week." };
+  }
+  const planAfter = slicePlan(
+    startKey,
+    active.days,
+    active.servings,
+    active.addedExtras,
+    nextWeek,
+  );
+  const extrasBefore = normalizeShoppingExtras(data.shoppingExtras).extras;
+  return {
+    ok: true,
+    data: {
+      ...data,
+      weekPlan: planAfter,
+      shoppingExtras: normalizeShoppingExtras({ extras: extrasBefore }),
+    },
+    change: {
+      planBefore: rawBefore,
       planAfter,
       extrasBefore,
       extrasAfter: extrasBefore,
       addedIngredients: [],
+      updatedIngredients: [],
+      removedIngredients: [],
     },
-    assignedCount,
+    assignedCount: copiedRows,
     addedCount: 0,
+    updatedCount: 0,
+    removedCount: 0,
   };
 }
 
@@ -462,32 +1107,47 @@ export function applyAddWeekPlanMissing<T extends PantryWeekPlanData>(
   now: Date,
   makeId: () => string,
 ): PantryWeekPlanOutcome<T> {
-  const planBefore = activeWeekPlan(weekPlanFromData(data), now);
-  const assignedCount = planRowCount(planBefore);
+  const rawBefore = normalizePantryWeekPlan(weekPlanFromData(data));
+  const startKey = weekPlanStartKey(now);
+  const active = activeWeekPlan(rawBefore, now);
+  const assignedCount = planRowCount(active);
   if (assignedCount === 0) {
     return { ok: false, error: "Assign food to a day first." };
   }
+  const dayKeys = weekPlanDayKeys(now);
   const extrasBefore = normalizeShoppingExtras(data.shoppingExtras).extras;
-  const { extrasAfter, added } = addWeekPlanExtras(data, planBefore, now, makeId);
-  if (added.length === 0) {
+  const refresh = refreshWeekPlanExtras(data, active, dayKeys, now, makeId);
+  if (refresh.added.length === 0 && refresh.updated.length === 0 && refresh.removed.length === 0) {
     return { ok: false, error: "No missing ingredients to add." };
   }
+  const planAfter = slicePlan(
+    startKey,
+    active.days,
+    active.servings,
+    refresh.managedIds,
+    preservedNextWeek(rawBefore, startKey),
+  );
+  const extrasAfter = normalizeShoppingExtras({ extras: refresh.extrasAfter }).extras;
   return {
     ok: true,
     data: {
       ...data,
-      weekPlan: planBefore,
+      weekPlan: planAfter,
       shoppingExtras: normalizeShoppingExtras({ extras: extrasAfter }),
     },
     change: {
-      planBefore: weekPlanFromData(data),
-      planAfter: planBefore,
+      planBefore: rawBefore,
+      planAfter,
       extrasBefore,
       extrasAfter,
-      addedIngredients: added,
+      addedIngredients: refresh.added,
+      updatedIngredients: refresh.updated,
+      removedIngredients: refresh.removed,
     },
     assignedCount,
-    addedCount: added.length,
+    addedCount: refresh.added.length,
+    updatedCount: refresh.updated.length,
+    removedCount: refresh.removed.length,
   };
 }
 
@@ -515,13 +1175,26 @@ export function isPantryWeekPlanChangeUsable(
   );
 }
 
+function extrasDiffer(before: ManualShoppingExtra, after: ManualShoppingExtra): boolean {
+  return before.title !== after.title || before.quantity !== after.quantity || before.unit !== after.unit;
+}
+
 export function weekPlanChangeCounts(change: PantryWeekPlanChange): {
   rows: number;
   extras: number;
 } {
+  const beforeById = new Map(change.extrasBefore.map((extra) => [extra.id, extra]));
+  const afterById = new Map(change.extrasAfter.map((extra) => [extra.id, extra]));
+  let extras = 0;
+  for (const [id, extra] of afterById) {
+    const before = beforeById.get(id);
+    if (!before || extrasDiffer(before, extra)) extras += 1;
+  }
+  for (const id of beforeById.keys()) {
+    if (!afterById.has(id)) extras += 1;
+  }
   return {
     rows: planRowCount(normalizePantryWeekPlan(change.planAfter)),
-    extras: Math.max(0, change.extrasAfter.length - change.extrasBefore.length),
+    extras,
   };
 }
-

@@ -15,6 +15,7 @@ import {
   previewQuickRepeatCycle,
   repeatPausedByLabel,
   repeatStatusLine,
+  repeatSummaryLine,
   type QuickRepeatAction,
 } from "@/lib/repeat-actions";
 import { REPEAT_LABELS, type Item, type RepeatCycle } from "@/lib/types";
@@ -580,7 +581,11 @@ export function RepeatQuickMenu({
   );
 }
 
-/** Short line under a repeating card: who paused it and the next date. */
+/**
+ * Lines under a repeating card: when the last copy was finished, who paused
+ * it, and when the next copy lands, plus a one-tap Skip this cycle action
+ * with one kept Undo copy through the shared repeat slot.
+ */
 export function RepeatSummaryLine({
   item,
   now,
@@ -590,18 +595,60 @@ export function RepeatSummaryLine({
   now: Date;
   className?: string;
 }) {
-  const line = repeatStatusLine(item, now);
+  const { quickRepeatAction } = useApp();
+  const { toast } = useToast();
+  const { runKeptAction } = useKeptActionToast();
+  const line = repeatSummaryLine(item, now);
   if (!line) return null;
+  const paused = isRepeatPaused(item, now);
+  const canSkip = item.status !== "done";
+
+  const handleSkip = () => {
+    const { result, keptActions } = runKeptAction("repeat", () =>
+      quickRepeatAction(item.id, "skip"),
+    );
+    if (!result || !result.changed) {
+      toast({
+        title: "Could not skip this cycle",
+        description: result?.reason ?? "The card may have changed. Try again.",
+        tone: "danger",
+      });
+      return;
+    }
+    toast({
+      title: "Skipped this cycle",
+      description: repeatSummaryLine(result.item, now) ?? `“${item.title}” moved to its next date.`,
+      tone: "success",
+      ...keptActions,
+    });
+  };
+
   return (
-    <p
-      data-repeat-summary
-      className={cn(
-        "text-[11px] font-semibold leading-relaxed",
-        isRepeatPaused(item, now) ? "text-warn" : "text-muted",
-        className,
-      )}
+    <div
+      data-repeat-summary-row
+      className={cn("flex flex-wrap items-center gap-x-2 gap-y-0.5", className)}
     >
-      {line}
-    </p>
+      <p
+        data-repeat-summary
+        className={cn(
+          "text-[11px] font-semibold leading-relaxed",
+          paused ? "text-warn" : "text-muted",
+        )}
+      >
+        {line}
+      </p>
+      {canSkip ? (
+        <button
+          type="button"
+          onClick={handleSkip}
+          disabled={paused}
+          aria-label={`Skip this cycle for ${item.title}`}
+          title={paused ? "Resume the repeat before skipping" : "Skip this cycle"}
+          className="inline-flex min-h-11 items-center rounded-full px-2.5 text-[11px] font-bold text-accent transition hover:bg-accent/10 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          Skip this cycle
+        </button>
+      ) : null}
+    </div>
   );
 }

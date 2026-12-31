@@ -971,10 +971,22 @@ export interface PantryWeekPlanUndoPayload {
   change: PantryWeekPlanChange;
 }
 
+const weekPlanServingsSchema = z.record(z.string().max(10), z.number().finite());
+
 const weekPlanFileSchema = z.object({
   version: z.literal(1),
   startKey: z.string().max(10),
   days: z.record(z.string().max(10), z.array(z.string().min(1).max(120)).max(50)),
+  servings: weekPlanServingsSchema.optional(),
+  addedExtras: z.array(z.string().min(1).max(120)).max(50).optional(),
+  nextWeek: z
+    .object({
+      startKey: z.string().max(10),
+      days: z.record(z.string().max(10), z.array(z.string().min(1).max(120)).max(50)),
+      servings: weekPlanServingsSchema.optional(),
+      addedExtras: z.array(z.string().min(1).max(120)).max(50).optional(),
+    })
+    .optional(),
 });
 
 const pantryWeekPlanChangeSchema = z.object({
@@ -983,6 +995,8 @@ const pantryWeekPlanChangeSchema = z.object({
   extrasBefore: z.array(shoppingExtraSchema).max(50),
   extrasAfter: z.array(shoppingExtraSchema).max(50),
   addedIngredients: z.array(z.string().min(1).max(80)).max(50).default([]),
+  updatedIngredients: z.array(z.string().min(1).max(80)).max(50).default([]),
+  removedIngredients: z.array(z.string().min(1).max(80)).max(50).default([]),
 });
 
 const pantryWeekPlanPayloadSchema = z.object({
@@ -1000,6 +1014,8 @@ export const pantryWeekPlanUndoStore = createActionUndoStore<PantryWeekPlanUndoP
       extrasBefore: parsed.data.change.extrasBefore as ManualShoppingExtra[],
       extrasAfter: parsed.data.change.extrasAfter as ManualShoppingExtra[],
       addedIngredients: parsed.data.change.addedIngredients,
+      updatedIngredients: parsed.data.change.updatedIngredients,
+      removedIngredients: parsed.data.change.removedIngredients,
     };
     return { change };
   },
