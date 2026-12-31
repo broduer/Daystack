@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { addDays, endOfDay, toDateInputValue } from "../../lib/dates";
+import { addDays, endOfDay, formatShortDate, toDateInputValue } from "../../lib/dates";
 import { buildPantryHistoryEntry, recordItemHistory } from "../../lib/item-history";
 import { emptyRestockState } from "../../lib/pantry";
 import { REVIEW_MOVE_LOG_STORAGE_KEY, serializeReviewMoveLog } from "../../lib/review-log";
@@ -635,4 +635,172 @@ test("week digest shows local overdue, due, loops, savings, and move log, and pr
   } finally {
     await page.context().setOffline(false);
   }
+});
+
+test("week plan swaps meals and days, scales servings, copies to next week, and undoes each change at 390px", async ({
+  page,
+}) => {
+  const now = new Date();
+  await seedItemsAt(page, [
+    makeScenarioItem(now, {
+      id: "pasta",
+      title: "Pasta",
+      locationHint: "Cupboard",
+      unit: "box",
+      quantity: 1,
+      expiresAt: addDays(now, 2).toISOString(),
+    }),
+    makeScenarioItem(now, {
+      id: "bread",
+      title: "Bread",
+      locationHint: "Cupboard",
+      unit: "loaf",
+      quantity: 1,
+      expiresAt: addDays(now, 4).toISOString(),
+    }),
+    makeScenarioItem(now, {
+      id: "rice",
+      title: "Rice",
+      locationHint: "Cupboard",
+      unit: "bag",
+      quantity: 2,
+      expiresAt: addDays(now, 20).toISOString(),
+    }),
+  ]);
+  await page.goto("/pantry");
+  const planButton = page.getByRole("button", { name: "Plan use-it-up week" });
+  await planButton.scrollIntoViewIfNeeded();
+  await planButton.click();
+  await expect(toastCard(page, "Use-it-up week planned · 2 rows")).toContainText(
+    "2 missing ingredients added to the shopping list.",
+  );
+  await expect(page.getByText("Pasta sauce · added", { exact: true })).toBeVisible();
+  await expect(page.getByText("Eggs · added", { exact: true })).toBeVisible();
+
+  const dayWithRow = (id: string) =>
+    page.locator("[data-week-plan-day]").filter({ has: page.locator(`[data-week-plan-row="${id}"]`) });
+  const pastaLabel = await dayWithRow("pasta").getAttribute("aria-label");
+  const breadLabel = await dayWithRow("bread").getAttribute("aria-label");
+  if (!pastaLabel || !breadLabel) throw new Error("missing planned day labels");
+
+  // More servings scales the missing ingredient on the card and in the shopping extra, then Undo restores it.
+  const more = page.getByRole("button", { name: `More servings for ${pastaLabel}` });
+  const moreBox = await more.boundingBox();
+  expect(moreBox?.height).toBeGreaterThanOrEqual(44);
+  await more.click();
+  await expect(toastCard(page, `Servings set · 2 for ${pastaLabel}`)).toContainText(
+    "1 ingredient updated on the shopping list",
+  );
+  await expect(dayWithRow("pasta")).toContainText("Needs Pasta sauce ×2");
+  await expect(page.getByText("Pasta sauce ×2 · added", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Undo week plan" }).click();
+  await expect(dayWithRow("pasta")).toContainText("Needs Pasta sauce");
+  await expect(dayWithRow("pasta")).not.toContainText("×2");
+  await expect(page.getByText("Pasta sauce · added", { exact: true })).toBeVisible();
+
+  // Swap the Pasta row for fresh Rice; the old extra leaves and the new one joins in one step.
+  await page.getByRole("button", { name: `Swap Pasta on ${pastaLabel}` }).click();
+  let dialog = page.locator("dialog[open]");
+  await expect(dialog.getByRole("heading", { name: "Swap Pasta", exact: true })).toBeVisible();
+  await dialog.getByLabel("Replace Pasta with").selectOption("rice");
+  await dialog.getByRole("button", { name: "Swap item", exact: true }).click();
+  await expect(toastCard(page, "Meal swapped · Pasta → Rice")).toContainText(
+    "1 ingredient added to the shopping list. 1 ingredient removed from the shopping list.",
+  );
+  await expect(page.locator('[data-week-plan-row="rice"]')).toBeVisible();
+  await expect(page.locator('[data-week-plan-row="pasta"]')).toHaveCount(0);
+  await expect(page.getByText("Frozen vegetables · added", { exact: true })).toBeVisible();
+  await expect(page.getByText("Pasta sauce · added", { exact: true })).toHaveCount(0);
+  await expect(dayWithRow("rice")).toContainText("Needs Frozen vegetables");
+  await page.getByRole("button", { name: "Undo week plan" }).click();
+  await expect(page.locator('[data-week-plan-row="pasta"]')).toBeVisible();
+  await expect(page.locator('[data-week-plan-row="rice"]')).toHaveCount(0);
+  await expect(page.getByText("Pasta sauce · added", { exact: true })).toBeVisible();
+
+  // Copy this week to next week, check the preview survives reload, then Undo once.
+  await page.getByRole("button", { name: "Copy this week to next week" }).click();
+  await expect(toastCard(page, "Week copied to next week")).toContainText(
+    "2 rows and their servings are copied.",
+  );
+  await expect(page.locator("[data-week-plan-next]")).toContainText("Next week is copied");
+  await expect(page.locator("[data-week-plan-next]")).toContainText("2 rows with servings");
+  await page.reload();
+  await expect(page.locator("[data-week-plan-next]")).toContainText("2 rows with servings");
+  await page.locator("[data-week-plan-next]").scrollIntoViewIfNeeded();
+  await expect(page.getByRole("button", { name: "Undo week plan" })).toBeVisible();
+  await page.getByRole("button", { name: "Undo week plan" }).click();
+  await expect(page.locator("[data-week-plan-next]")).toHaveCount(0);
+  await expect(page.locator('[data-week-plan-row="pasta"]')).toBeVisible();
+
+  // Swap two planned days, then Undo brings both rows back to their old days.
+  await page.getByRole("button", { name: `Swap ${pastaLabel} with another day` }).click();
+  dialog = page.locator("dialog[open]");
+  await expect(
+    dialog.getByRole("heading", { name: `Swap ${pastaLabel} with another day`, exact: true }),
+  ).toBeVisible();
+  await dialog.getByLabel(`Swap ${pastaLabel} with`).selectOption({ label: breadLabel });
+  await dialog.getByRole("button", { name: "Swap days", exact: true }).click();
+  await expect(toastCard(page, "Days swapped")).toContainText(
+    "traded their meals and servings",
+  );
+  await expect(dayWithRow("bread")).toHaveAttribute("aria-label", pastaLabel);
+  await expect(dayWithRow("pasta")).toHaveAttribute("aria-label", breadLabel);
+  await page.getByRole("button", { name: "Undo week plan" }).click();
+  await expect(dayWithRow("pasta")).toHaveAttribute("aria-label", pastaLabel);
+  await expect(dayWithRow("bread")).toHaveAttribute("aria-label", breadLabel);
+});
+
+test("recurring card shows last done and next due, skips this cycle by tap, and keeps one Undo copy at 390px", async ({
+  page,
+}) => {
+  const now = new Date();
+  const lastDoneAt = addDays(now, -7).toISOString();
+  const dueAt = endOfDay(now).toISOString();
+  await seedItemsAt(page, [
+    makeScenarioItem(now, {
+      id: "plants",
+      title: "Water the plants",
+      category: "Home",
+      repeatCycle: "weekly",
+      dueAt,
+      dueTime: "17:00",
+      lastDoneAt,
+    }),
+  ]);
+  await page.goto("/");
+  const summary = page.locator("[data-repeat-summary]").filter({ hasText: "Last done:" }).first();
+  await summary.scrollIntoViewIfNeeded();
+  await expect(summary).toContainText(`Last done: ${formatShortDate(addDays(now, -7))}`);
+  await expect(summary).toContainText("Next date:");
+
+  const skip = page.getByRole("button", { name: "Skip this cycle for Water the plants" });
+  await skip.scrollIntoViewIfNeeded();
+  const box = await skip.boundingBox();
+  expect(box?.height).toBeGreaterThanOrEqual(44);
+  await skip.click();
+  const skippedToast = toastCard(page, "Skipped this cycle");
+  await expect(skippedToast).toContainText(`Last done: ${formatShortDate(addDays(now, -7))}`);
+  await expect(skippedToast).toContainText("Next date:");
+  await expect(page.getByRole("button", { name: "Undo repeat" })).toBeVisible();
+
+  const storedItem = async () =>
+    page.evaluate(() => {
+      const raw = JSON.parse(window.localStorage.getItem("daystack:v1") ?? "{}") as {
+        items?: Array<{ id: string; dueAt: string | null; lastDoneAt?: string }>;
+      };
+      return (raw.items ?? []).find((item) => item.id === "plants") ?? null;
+    });
+  const afterSkip = await storedItem();
+  expect(toDateInputValue(new Date(afterSkip?.dueAt ?? ""))).toBe(
+    toDateInputValue(addDays(now, 7)),
+  );
+  expect(afterSkip?.lastDoneAt).toBe(lastDoneAt);
+
+  await skippedToast.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(toastCard(page, "Repeat change undone")).toBeVisible();
+  const afterUndo = await storedItem();
+  expect(afterUndo?.dueAt).toBe(dueAt);
+  expect(afterUndo?.lastDoneAt).toBe(lastDoneAt);
+  await expect(page.getByRole("button", { name: "Undo repeat" })).toHaveCount(0);
+  await expect(summary).toContainText(`Last done: ${formatShortDate(addDays(now, -7))}`);
 });

@@ -1021,7 +1021,7 @@ export function buildKeptUndoScenario(
         noticeMessage: "Week plan (1 row, 1 extra) is kept for Undo for 24 hours.",
         noticeAction: "Undo week plan",
         recoveryLabel: "Use-it-up week plan",
-        recoveryRestores: "Week plan (1 row, 1 extra) assignments and added shopping ingredients",
+        recoveryRestores: "Week plan (1 row, 1 extra) days, servings, and shopping ingredients",
         restoreExpectation: { shoppingExtrasCount: 0, weekPlanRowCount: 0 },
       };
     }

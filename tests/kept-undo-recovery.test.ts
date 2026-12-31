@@ -611,7 +611,7 @@ describe("kept Undo recovery catalog", () => {
     );
     expect(byId.get("pantryWeekPlan")?.label).toBe("Use-it-up week plan");
     expect(byId.get("pantryWeekPlan")?.restores).toBe(
-      "Week plan (1 row) assignments and added shopping ingredients",
+      "Week plan (1 row) days, servings, and shopping ingredients",
     );
     expect(byId.get("shoppingOrder")?.label).toBe("Shop order");
     expect(byId.get("shoppingOrder")?.restores).toBe(
