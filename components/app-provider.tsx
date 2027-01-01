@@ -78,7 +78,7 @@ import { usePantryStore } from "@/components/use-pantry-store";
 import { PANTRY_SECTION_NAMES, pantrySectionStorageKey } from "@/lib/pantry-store";
 import { useReviewStore } from "@/components/use-review-store";
 import { useReminderStore } from "@/components/use-reminder-store";
-import { useBackupTools } from "@/components/use-backup-tools";
+import { useBackupTools, type BackupExport } from "@/components/use-backup-tools";
 import { usePantryActions } from "@/components/use-pantry-actions";
 import { usePantryDataAccess } from "@/components/use-pantry-data-access";
 import { useKeptUndoSlots } from "@/components/use-kept-undo-slots";
@@ -336,7 +336,7 @@ interface AppContextValue {
   safetyUndo: SafetyUndoSummary | null;
   undoSafety: (expectedToken?: string) => boolean;
   getSafetyUndoToken: () => string | null;
-  exportBackup: () => string;
+  exportBackup: () => BackupExport;
   /** Snapshots local data with a parsed file for preview, confirm, and cancel. */
   createRestoreSession: (parsed: ParsedBackup, choices?: RestoreChoices) => BackupRestoreSession;
   /** Applies an open restore session once; returns the card count or null. */

@@ -23,14 +23,18 @@ import {
   type BackupSnoozeDays,
 } from "@/lib/backup-health";
 import { formatShortDate, parseIso, toDateInputValue } from "@/lib/dates";
-import { ShoppingTripMergePreview } from "@/components/shopping-trip-merge-preview";
+import { ShoppingTripMergePreview, WeekDigestMergePreview } from "@/components/restore-merge-preview";
 import { notifyBrowserStorageKey, readBrowserStorageValue } from "@/lib/browser-storage";
 import { emptyShoppingTripArchive } from "@/lib/shopping-trip-archive";
+import { emptyWeekDigestArchive } from "@/lib/week-digest-archive";
+import type { BackupExport } from "@/components/use-backup-tools";
 import { BACKUP_MAX_BYTES, backupFilename, parseBackup, type ParsedBackup } from "@/lib/storage";
 import { writeLocalStorageValue } from "@/lib/storage-write";
 import {
+  backupExportProblemText,
   backupSectionSummaries,
   restoreChoicesForSection,
+  type BackupExportProblem,
   type BackupSectionId,
   type RestoreChoice,
   type RestoreChoices,
@@ -95,7 +99,7 @@ function restoreOutcomeText(
 /**
  * Local-only backup and restore. Export downloads a JSON file. Restore checks
  * the file with the storage schema, shows counts and a Replace or Keep choice
- * for every section (trips can also be merged), and asks before replacing local data.
+ * for every section (saved trips and digests can also be merged), and asks before replacing local data.
  */
 export function BackupControls({ variant = "card" }: { variant?: "card" | "compact" }) {
   const {
@@ -118,6 +122,8 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
   const [, setHealthTick] = React.useState(0);
   // The date being picked for an active snooze; null shows the saved date.
   const [snoozeDraft, setSnoozeDraft] = React.useState<string | null>(null);
+  // What the last export from this card had to leave out.
+  const [exportProblems, setExportProblems] = React.useState<BackupExportProblem[]>([]);
   const snoozeDateId = React.useId();
 
   React.useEffect(() => {
@@ -161,14 +167,14 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
   const handleExport = () => {
     if (!hydrated) return;
     const filename = backupFilename();
-    let backup: string;
+    let backup: BackupExport;
     try {
       backup = exportBackup();
     } catch {
-      toast({ title: "Could not export backup", description: "Saved archives could not be read. Check browser storage and try again.", tone: "danger" });
+      toast({ title: "Could not export backup", description: "Your data could not be read. Check browser storage and try again.", tone: "danger" });
       return;
     }
-    const blob = new Blob([backup], { type: "application/json" });
+    const blob = new Blob([backup.text], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -188,6 +194,16 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       setBackupHealth(record);
       setBackupHealthLoaded(true);
       notifyBrowserStorageKey(BACKUP_HEALTH_STORAGE_KEY, saved);
+    }
+    setExportProblems(backup.problems);
+    if (backup.problems.length > 0) {
+      toast({
+        title: "Backup is missing some data",
+        description: `${cardCount(items.length)} saved to ${filename}. ${backup.problems.map(backupExportProblemText).join(" ")}`,
+        tone: "danger",
+        duration: 9000,
+      });
+      return;
     }
     toast({
       title: "Backup downloaded",
@@ -491,6 +507,12 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
                       backup={pending.session.parsed.shoppingTripArchive}
                     />
                   ) : null}
+                  {choice === "merge" && summary.id === "weekDigestArchive" && pending.session.parsed.weekDigestArchive ? (
+                    <WeekDigestMergePreview
+                      device={pending.session.local.sections.weekDigestArchive ?? emptyWeekDigestArchive()}
+                      backup={pending.session.parsed.weekDigestArchive}
+                    />
+                  ) : null}
                 </div>
               );
             })}
@@ -565,6 +587,15 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
               {healthStatus.title}
             </p>
             <p className="mt-1 text-[11px] leading-relaxed text-muted">{healthStatus.detail}</p>
+          </div>
+        ) : null}
+        {exportProblems.length > 0 ? (
+          <div role="group" aria-label="Missing from the last backup" className="mt-2.5 rounded-2xl border border-warn/30 bg-warn/[0.07] px-3.5 py-3">
+            <p className="text-xs font-bold text-warn">Missing from the last backup</p>
+            <ul className="mt-1 space-y-1 text-[11px] leading-relaxed text-muted">
+              {exportProblems.map((problem) => <li key={problem.id}>{backupExportProblemText(problem)}</li>)}
+            </ul>
+            <p className="mt-1 text-[11px] leading-relaxed text-muted">The export changed nothing on this device.</p>
           </div>
         ) : null}
         {healthStatus?.state === "due" ? (

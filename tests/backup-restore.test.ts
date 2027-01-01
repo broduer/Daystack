@@ -121,7 +121,7 @@ const SEARCHES = [
 ];
 
 describe("archive backup safety", () => {
-  it("refuses to export an invalid saved trip archive instead of an empty one", () => {
+  it("refuses to snapshot an invalid saved trip archive for Undo instead of saving an empty one", () => {
     expect(() => readLocalBackupState(
       (key) => key === SHOPPING_TRIP_ARCHIVE_STORAGE_KEY ? "not json" : null,
       { pantry: { itemHistory: [], restockState: normalizeRestockState({ hiddenUntil: {}, purchases: [] }), shoppingState: { rows: {} }, shoppingExtras: { extras: [] } }, reminderHistory: [], reviewMoveLog: [] },

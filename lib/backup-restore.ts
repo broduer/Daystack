@@ -54,7 +54,7 @@ import {
 } from "./shopping-order";
 import type { BackupExtras, ParsedBackup } from "./storage";
 import { SHOPPING_TRIP_ARCHIVE_LIMIT, SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, emptyShoppingTripArchive, mergeShoppingTripArchives, normalizeShoppingTripArchive, serializeShoppingTripArchive, type ShoppingTripArchive } from "./shopping-trip-archive";
-import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, emptyWeekDigestArchive, normalizeWeekDigestArchive, parseWeekDigestArchive, serializeWeekDigestArchive, type WeekDigestArchive } from "./week-digest-archive";
+import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, emptyWeekDigestArchive, mergeWeekDigestArchives, normalizeWeekDigestArchive, parseWeekDigestArchive, serializeWeekDigestArchive, type WeekDigestArchive } from "./week-digest-archive";
 
 export const BACKUP_SECTION_IDS = [
   "focusHistory",
@@ -95,14 +95,14 @@ export const BACKUP_SECTION_LABELS: Record<BackupSectionId, string> = {
   shoppingTripArchive: "Shopping trip archive",
 };
 export type RestoreChoice = "replace" | "keep" | "merge";
-/** Only the shopping trip archive can be merged. */
-export type RestoreChoices = Partial<Record<Exclude<BackupSectionId, "shoppingTripArchive">, "replace" | "keep">> & {
-  shoppingTripArchive?: RestoreChoice;
-};
+/** Saved archives can be merged; other sections are replaced or kept whole. */
+export type MergeableSectionId = "shoppingTripArchive" | "weekDigestArchive";
+export type RestoreChoices = Partial<Record<Exclude<BackupSectionId, MergeableSectionId>, "replace" | "keep">> &
+  Partial<Record<MergeableSectionId, RestoreChoice>>;
 export type RestoreStatus = "replaced" | "merged" | "kept" | "absent";
 
 export function restoreChoicesForSection(id: BackupSectionId): readonly RestoreChoice[] {
-  return id === "shoppingTripArchive" ? ["replace", "merge", "keep"] : ["replace", "keep"];
+  return id === "shoppingTripArchive" || id === "weekDigestArchive" ? ["replace", "merge", "keep"] : ["replace", "keep"];
 }
 
 export interface LocalBackupState {
@@ -197,6 +197,65 @@ export function readLocalBackupState(
     weekDigestArchive: parseWeekDigestArchive(read(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)),
     shoppingTripArchive: readTripArchiveForBackup(read(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)),
   };
+}
+
+/** Saved rows that an export could not read and had to leave out. */
+export interface BackupExportProblem {
+  id: MergeableSectionId;
+  /** Rows that are in the file. */
+  readable: number;
+  /** Rows left out, or null when the whole archive could not be read. */
+  missing: number | null;
+}
+
+function readArchiveForExport<T extends { entries: unknown[] }>(
+  id: MergeableSectionId,
+  key: string,
+  read: (key: string) => string | null,
+  normalize: (value: unknown) => T,
+): { archive: T | undefined; problem: BackupExportProblem | null } {
+  const unreadable = { archive: undefined, problem: { id, readable: 0, missing: null } };
+  try {
+    const raw = read(key);
+    if (raw === null) return { archive: normalize({ version: 1, entries: [] }), problem: null };
+    const value = JSON.parse(raw) as { version?: unknown; entries?: unknown } | null;
+    if (value?.version !== 1 || !Array.isArray(value.entries)) return unreadable;
+    // Check rows one at a time, so an over-long or repeated list is not called damaged.
+    const good = value.entries.filter((entry) => normalize({ version: 1, entries: [entry] }).entries.length === 1);
+    const missing = value.entries.length - good.length;
+    if (missing > 0 && good.length === 0) return { archive: undefined, problem: { id, readable: 0, missing } };
+    const archive = normalize({ version: 1, entries: good });
+    return { archive, problem: missing > 0 ? { id, readable: archive.entries.length, missing } : null };
+  } catch {
+    return unreadable;
+  }
+}
+
+/**
+ * Local state for an export. A damaged saved archive does not stop the backup:
+ * its readable rows go in the file and the rest is reported. An archive with no
+ * readable rows is left out, so restoring the file keeps the copy on the device.
+ */
+export function readLocalBackupForExport(
+  read: (key: string) => string | null,
+  live: LocalBackupLiveState,
+): { sections: LocalBackupState; problems: BackupExportProblem[] } {
+  const isArchive = (key: string) => key === WEEK_DIGEST_ARCHIVE_STORAGE_KEY || key === SHOPPING_TRIP_ARCHIVE_STORAGE_KEY;
+  const sections = readLocalBackupState((key) => (isArchive(key) ? null : read(key)), live);
+  const digests = readArchiveForExport("weekDigestArchive", WEEK_DIGEST_ARCHIVE_STORAGE_KEY, read, normalizeWeekDigestArchive);
+  const trips = readArchiveForExport("shoppingTripArchive", SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, read, normalizeShoppingTripArchive);
+  return {
+    sections: { ...sections, weekDigestArchive: digests.archive, shoppingTripArchive: trips.archive },
+    problems: [trips.problem, digests.problem].filter((problem) => problem !== null),
+  };
+}
+
+/** One sentence naming what an export left out. */
+export function backupExportProblemText(problem: BackupExportProblem): string {
+  const [one, many] = problem.id === "shoppingTripArchive" ? ["shopping trip", "shopping trips"] : ["week digest", "week digests"];
+  if (problem.missing === null) return `Saved ${many} could not be read, so none are in the file.`;
+  const left = `${problem.missing} saved ${problem.missing === 1 ? one : many} could not be read and ${problem.missing === 1 ? "is" : "are"} not in the file`;
+  return problem.readable > 0 ? `${left}. The other ${problem.readable} ${problem.readable === 1 ? "is" : "are"}.` : `${left}.`;
 }
 
 export function backupExtrasFromLocal(local: LocalBackupState): BackupExtras {
@@ -299,6 +358,7 @@ export function resolveBackupRestore(
     local.weekDigestArchive ?? emptyWeekDigestArchive(),
     choices.weekDigestArchive,
     normalizeWeekDigestArchive,
+    (device, backup) => mergeWeekDigestArchives(device, backup).archive,
   );
 
   const tripArchive = decideSection(

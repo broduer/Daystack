@@ -3,7 +3,9 @@
 import * as React from "react";
 import {
   backupExtrasFromLocal,
+  readLocalBackupForExport,
   readLocalBackupState,
+  type BackupExportProblem,
   type RestoreChoices,
 } from "@/lib/backup-restore";
 import {
@@ -45,6 +47,12 @@ interface UseBackupToolsOptions {
   saveRestoreUndo: (record: RestoreUndoRecord) => void;
 }
 
+export interface BackupExport {
+  text: string;
+  /** Saved rows that could not be read and are not in the file. */
+  problems: BackupExportProblem[];
+}
+
 /**
  * Backup export, restore session snapshot, and restore apply wiring. AppProvider
  * binds the stores and state here so backup orchestration stays out of the
@@ -65,16 +73,16 @@ export function useBackupTools({
   captureRestoreUndo,
   saveRestoreUndo,
 }: UseBackupToolsOptions) {
-  const exportBackup = React.useCallback((): string => {
+  const exportBackup = React.useCallback((): BackupExport => {
     const now = new Date();
     const current = stateRef.current;
     const reset = current.reset.weekKey === weekKey(now) ? current.reset : emptyReset(now);
-    const local = readLocalBackupState(readBrowserStorageValueStrict, {
+    const { sections, problems } = readLocalBackupForExport(readBrowserStorageValueStrict, {
       pantry: getPantrySections(),
       reminderHistory: getReminderEntries(),
       reviewMoveLog: getReviewEntries(),
     });
-    return serializeBackup({ items: current.items, reset }, now, backupExtrasFromLocal(local));
+    return { text: serializeBackup({ items: current.items, reset }, now, backupExtrasFromLocal(sections)), problems };
   }, [stateRef, getPantrySections, getReminderEntries, getReviewEntries]);
 
   const createRestoreSession = React.useCallback(

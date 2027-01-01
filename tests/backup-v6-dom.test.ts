@@ -202,7 +202,7 @@ describe("backup version 6 with shop order and week plan", () => {
     window.localStorage.setItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, rawArchive);
     const captured = { api: null as ReturnType<typeof useApp> | null };
     const container = await mountBackup(captured);
-    const exported = captured.api!.exportBackup();
+    const exported = captured.api!.exportBackup().text;
     expect(parseBackup(exported)?.shoppingTripArchive).toEqual(archive);
     await React.act(async () => { expect(captured.api!.resetAll()).toBe(true); });
     expect(window.localStorage.getItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).toBeNull();

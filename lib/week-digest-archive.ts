@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { deepEqual } from "./deep-equal";
 import type { WeekDigest } from "./week-digest";
 
 export const WEEK_DIGEST_ARCHIVE_STORAGE_KEY = "daystack:week-digest-archive:v1";
@@ -119,6 +120,52 @@ export function saveWeekDigestToArchive(
     archive: { version: 1, entries: [entry, ...rest].slice(0, WEEK_DIGEST_ARCHIVE_LIMIT) },
     entry,
     replaced: existing,
+  };
+}
+
+export interface WeekDigestMergeRow {
+  entry: WeekDigestArchiveEntry;
+  source: "device" | "backup" | "both";
+  /** Set when both places hold different digests for the week: whose copy is used. */
+  copy?: "device" | "backup";
+}
+
+export interface WeekDigestArchiveMerge {
+  archive: WeekDigestArchive;
+  /** Digests kept after the merge, newest first. */
+  kept: WeekDigestMergeRow[];
+  /** Older digests that do not fit in the four places. */
+  dropped: WeekDigestMergeRow[];
+}
+
+/**
+ * Combines device and backup digests. Each week keeps one digest, like saving
+ * does: the newest copy is used, and the device copy wins a tie.
+ */
+export function mergeWeekDigestArchives(device: WeekDigestArchive, backup: WeekDigestArchive): WeekDigestArchiveMerge {
+  const all = [
+    ...normalizeWeekDigestArchive(device).entries.map((entry) => ({ entry, from: "device" as const })),
+    ...normalizeWeekDigestArchive(backup).entries.map((entry) => ({ entry, from: "backup" as const })),
+  ].sort((left, right) => new Date(right.entry.savedAt).getTime() - new Date(left.entry.savedAt).getTime());
+  const rows: WeekDigestMergeRow[] = [];
+  const firstFrom: Array<"device" | "backup"> = [];
+  for (const { entry, from } of all) {
+    const index = rows.findIndex((row) => row.entry.digest.rangeLabel === entry.digest.rangeLabel || row.entry.id === entry.id);
+    if (index === -1) {
+      rows.push({ entry, source: from });
+      firstFrom.push(from);
+      continue;
+    }
+    const row = rows[index]!;
+    if (row.source !== "both" && firstFrom[index] !== from) {
+      rows[index] = { entry: row.entry, source: "both", ...(deepEqual(row.entry, entry) ? {} : { copy: firstFrom[index] }) };
+    }
+  }
+  const kept = rows.slice(0, WEEK_DIGEST_ARCHIVE_LIMIT);
+  return {
+    archive: { version: 1, entries: kept.map((row) => row.entry) },
+    kept,
+    dropped: rows.slice(WEEK_DIGEST_ARCHIVE_LIMIT),
   };
 }
 

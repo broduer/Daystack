@@ -76,8 +76,9 @@ describe("merging trip archives", () => {
     expect(section.groups.map((group) => [group.kind, group.count])).toEqual([["added", 3], ["removed", 1], ["changed", 0]]);
   });
 
-  it("offers Merge for trips only", () => {
+  it("offers Merge for saved trips and digests only", () => {
     expect(restoreChoicesForSection("shoppingTripArchive")).toEqual(["replace", "merge", "keep"]);
-    expect(restoreChoicesForSection("weekDigestArchive")).toEqual(["replace", "keep"]);
+    expect(restoreChoicesForSection("weekDigestArchive")).toEqual(["replace", "merge", "keep"]);
+    expect(restoreChoicesForSection("weekPlan")).toEqual(["replace", "keep"]);
   });
 });
