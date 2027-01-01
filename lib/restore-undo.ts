@@ -20,6 +20,8 @@ import {
   type ResetState,
 } from "./storage";
 import type { Item } from "./types";
+import { emptyPantryWeekPlan } from "./pantry-week-plan";
+import { emptyShoppingOrder } from "./shopping-order";
 
 export const RESTORE_UNDO_STORAGE_KEY = "daystack:restore-undo:v1";
 
@@ -196,6 +198,9 @@ export function fullSectionsFromBackup(parsed: ParsedBackup): LocalBackupState |
     focusGoalMinutes: parsed.focusGoalMinutes,
     heatmapRange: parsed.heatmapRange,
     calendarReminderMinutes: parsed.calendarReminderMinutes,
+    // Older restore snapshots kept before these sections load with empty copies.
+    weekPlan: parsed.weekPlan ?? emptyPantryWeekPlan(),
+    shoppingOrder: parsed.shoppingOrder ?? emptyShoppingOrder(),
   };
 }
 

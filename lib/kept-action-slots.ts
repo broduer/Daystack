@@ -83,7 +83,7 @@ import {
   focusClearUndoStore,
 } from "./focus-clear-undo";
 import { undoCardMerge } from "./card-merge";
-import { undoPantryWeekPlanChange } from "./pantry-week-plan";
+import { cookedCountForChange, undoPantryWeekPlanChange } from "./pantry-week-plan";
 import { undoShoppingOrderChange } from "./shopping-order";
 import { undoItemHistoryRestoreChange } from "./item-history-restore";
 import { restoreFocusHistory, type FocusLogEntry } from "./focus-log";
@@ -1164,13 +1164,17 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
     },
     recovery: (record) => {
       const title = pantryWeekPlanUndoTitle(record.payload);
+      const cooked = cookedCountForChange(record.payload.change) > 0;
       return {
         label: "Use-it-up week plan",
-        restores: `${title} days, servings, and shopping ingredients`,
+        restores: cooked
+          ? `${title}: stock, history, days, and shopping ingredients`
+          : `${title} days, servings, and shopping ingredients`,
       };
     },
     copy: (record) => {
       const title = pantryWeekPlanUndoTitle(record.payload);
+      const cooked = cookedCountForChange(record.payload.change) > 0;
       return {
         command: title,
         notice: {
@@ -1179,11 +1183,15 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
         },
         success: {
           title: "Week plan undone",
-          description: "The week plan and shopping list are back as they were.",
+          description: cooked
+            ? "The week plan, stock, history, and shopping list are back as they were."
+            : "The week plan and shopping list are back as they were.",
           tone: "success",
         },
         failureTitle: "Could not undo week plan",
-        failureChanged: "The week plan or shopping list changed after the copy was made.",
+        failureChanged: cooked
+          ? "The week plan, stock, or shopping list changed after the copy was made."
+          : "The week plan or shopping list changed after the copy was made.",
       };
     },
   }),
@@ -1197,7 +1205,7 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
     },
     recovery: () => ({
       label: "Shop order",
-      restores: "Shopping list section order and item sections",
+      restores: "Shopping list section order, row order, and item sections",
     }),
     copy: () => ({
       command: "Shop order",
@@ -1207,7 +1215,7 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
       },
       success: {
         title: "Shop order undone",
-        description: "The shopping list order and sections are back as they were.",
+        description: "The shopping list order, row order, and sections are back as they were.",
         tone: "success",
       },
       failureTitle: "Could not undo shop order",

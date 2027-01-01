@@ -997,6 +997,11 @@ const pantryWeekPlanChangeSchema = z.object({
   addedIngredients: z.array(z.string().min(1).max(80)).max(50).default([]),
   updatedIngredients: z.array(z.string().min(1).max(80)).max(50).default([]),
   removedIngredients: z.array(z.string().min(1).max(80)).max(50).default([]),
+  cooked: z.number().int().min(1).max(50).optional(),
+  itemsBefore: z.array(itemSchema).max(1000).optional(),
+  itemsAfter: z.array(itemSchema).max(1000).optional(),
+  historyBefore: z.array(itemHistoryEntrySchema).max(5000).optional(),
+  historyAfter: z.array(itemHistoryEntrySchema).max(5000).optional(),
 });
 
 const pantryWeekPlanPayloadSchema = z.object({
@@ -1016,15 +1021,27 @@ export const pantryWeekPlanUndoStore = createActionUndoStore<PantryWeekPlanUndoP
       addedIngredients: parsed.data.change.addedIngredients,
       updatedIngredients: parsed.data.change.updatedIngredients,
       removedIngredients: parsed.data.change.removedIngredients,
+      ...(parsed.data.change.cooked !== undefined
+        ? {
+            cooked: parsed.data.change.cooked,
+            itemsBefore: parsed.data.change.itemsBefore as Item[] | undefined,
+            itemsAfter: parsed.data.change.itemsAfter as Item[] | undefined,
+            historyBefore: parsed.data.change.historyBefore as ItemHistoryEntry[] | undefined,
+            historyAfter: parsed.data.change.historyAfter as ItemHistoryEntry[] | undefined,
+          }
+        : {}),
     };
     return { change };
   },
 );
 
 export function pantryWeekPlanUndoTitle(payload: PantryWeekPlanUndoPayload): string {
-  const { rows, extras } = weekPlanChangeCounts(payload.change);
+  const { rows, extras, cooked } = weekPlanChangeCounts(payload.change);
   const rowText = `${rows} ${rows === 1 ? "row" : "rows"}`;
   const extraText = extras > 0 ? `, ${extras} ${extras === 1 ? "extra" : "extras"}` : "";
+  if (cooked) {
+    return `Cooked day (${cooked} ${cooked === 1 ? "row" : "rows"}${extraText})`;
+  }
   return `Week plan (${rowText}${extraText})`;
 }
 
@@ -1048,6 +1065,7 @@ const shoppingOrderFileSchema = z.object({
   enabled: z.boolean(),
   sections: z.array(z.string()).max(20),
   assignments: z.record(z.string(), z.string()).default({}),
+  rowOrder: z.record(z.string(), z.array(z.string())).optional(),
 });
 
 const shoppingOrderChangeSchema = z.object({
@@ -1065,6 +1083,7 @@ function normalizeOrderFile(value: z.infer<typeof shoppingOrderFileSchema>) {
     enabled: value.enabled,
     sections: normalizeShoppingSections(value.sections),
     assignments: normalizeShoppingAssignments(value.assignments),
+    rowOrder: value.rowOrder,
   });
 }
 

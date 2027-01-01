@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { deepEqual } from "./deep-equal";
 import type { PantryDataState } from "./pantry-actions";
 import type { ShoppingItem } from "./pantry";
@@ -24,6 +25,8 @@ const SECTION_IDS = new Set<string>(DEFAULT_SHOPPING_SECTION_ORDER);
 const MAX_ASSIGNMENTS = 500;
 const MAX_KEY_LENGTH = 160;
 
+export type ShoppingRowOrder = Partial<Record<ShoppingSectionId, string[]>>;
+
 export interface ShoppingOrderState {
   version: 1;
   enabled: boolean;
@@ -31,7 +34,18 @@ export interface ShoppingOrderState {
   sections: ShoppingSectionId[];
   /** Optional per-row section overrides, keyed by shopping row key. */
   assignments: Record<string, ShoppingSectionId>;
+  /** Optional row order inside each section, keyed by shopping row key. */
+  rowOrder?: ShoppingRowOrder;
 }
+
+/** Backup schema for the local shop order and row order. */
+export const shoppingOrderBackupSchema = z.object({
+  version: z.literal(1),
+  enabled: z.boolean(),
+  sections: z.array(z.string().max(40)).max(20),
+  assignments: z.record(z.string(), z.string()).optional(),
+  rowOrder: z.record(z.string(), z.array(z.string())).optional(),
+});
 
 export interface ShoppingOrderChange {
   before: ShoppingOrderState;
@@ -259,6 +273,7 @@ export function emptyShoppingOrder(): ShoppingOrderState {
     enabled: false,
     sections: [...DEFAULT_SHOPPING_SECTION_ORDER],
     assignments: {},
+    rowOrder: {},
   };
 }
 
@@ -295,12 +310,36 @@ export function normalizeShoppingAssignments(
   return result;
 }
 
+export function normalizeShoppingRowOrder(value: unknown): ShoppingRowOrder {
+  const result: ShoppingRowOrder = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return result;
+  let total = 0;
+  for (const id of DEFAULT_SHOPPING_SECTION_ORDER) {
+    const raw = (value as Record<string, unknown>)[id];
+    if (!Array.isArray(raw)) continue;
+    const seen = new Set<string>();
+    const keys: string[] = [];
+    for (const entry of raw) {
+      if (total >= MAX_ASSIGNMENTS) break;
+      if (typeof entry !== "string") continue;
+      const key = entry.trim();
+      if (!key || key.length > MAX_KEY_LENGTH || seen.has(key)) continue;
+      seen.add(key);
+      keys.push(key);
+      total += 1;
+    }
+    if (keys.length > 0) result[id] = keys;
+  }
+  return result;
+}
+
 export function normalizeShoppingOrder(state: ShoppingOrderState): ShoppingOrderState {
   return {
     version: 1,
     enabled: state.enabled === true,
     sections: normalizeShoppingSections(state.sections),
     assignments: normalizeShoppingAssignments(state.assignments),
+    rowOrder: normalizeShoppingRowOrder(state.rowOrder),
   };
 }
 
@@ -316,6 +355,7 @@ export function parseShoppingOrderValue(value: unknown): ShoppingOrderState {
     enabled: record.enabled === true,
     sections: normalizeShoppingSections(record.sections),
     assignments: normalizeShoppingAssignments(record.assignments),
+    rowOrder: normalizeShoppingRowOrder(record.rowOrder),
   });
 }
 
@@ -354,7 +394,24 @@ export function shoppingSectionForItem(
   return classifyShoppingTitle(item.title);
 }
 
-/** Non-empty groups in the saved shop order. Rows keep their order inside each group. */
+/** Applies saved row order to one section's rows, then keeps the rest in source order. */
+function orderSectionRows(items: ShoppingItem[], keys: string[] | undefined): ShoppingItem[] {
+  if (!keys || keys.length === 0) return items;
+  const rank = new Map(keys.map((key, index) => [key, index]));
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((left, right) => {
+      const leftRank = rank.get(left.item.key);
+      const rightRank = rank.get(right.item.key);
+      if (leftRank === undefined && rightRank === undefined) return left.index - right.index;
+      if (leftRank === undefined) return 1;
+      if (rightRank === undefined) return -1;
+      return leftRank - rightRank;
+    })
+    .map((entry) => entry.item);
+}
+
+/** Non-empty groups in the saved shop order, with row order inside each group. */
 export function buildShoppingSectionGroups(
   list: readonly ShoppingItem[],
   order: ShoppingOrderState,
@@ -368,10 +425,35 @@ export function buildShoppingSectionGroups(
   }
   const groups: ShoppingSectionGroup[] = [];
   for (const id of normalized.sections) {
-    const items = grouped.get(id) ?? [];
+    const items = orderSectionRows(grouped.get(id) ?? [], normalized.rowOrder?.[id]);
     if (items.length > 0) groups.push({ id, title: shoppingSectionTitle(id), items });
   }
   return groups;
+}
+
+/** Moves one row one step up or down inside its section and returns a normalized copy. */
+export function moveShoppingRow(
+  order: ShoppingOrderState,
+  list: readonly ShoppingItem[],
+  sectionId: ShoppingSectionId,
+  rowKey: string,
+  direction: -1 | 1,
+): ShoppingOrderState {
+  const normalized = normalizeShoppingOrder(order);
+  if (!isSectionId(sectionId)) return normalized;
+  const sectionItems = orderSectionRows(
+    list.filter((item) => shoppingSectionForItem(item, normalized.assignments) === sectionId),
+    normalized.rowOrder?.[sectionId],
+  );
+  const index = sectionItems.findIndex((item) => item.key === rowKey);
+  const target = index + direction;
+  if (index < 0 || target < 0 || target >= sectionItems.length) return normalized;
+  const keys = sectionItems.map((item) => item.key);
+  [keys[index], keys[target]] = [keys[target], keys[index]];
+  return normalizeShoppingOrder({
+    ...normalized,
+    rowOrder: { ...(normalized.rowOrder ?? {}), [sectionId]: keys },
+  });
 }
 
 /** Moves one section one step up or down and returns a normalized copy. */

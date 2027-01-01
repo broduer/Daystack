@@ -17,6 +17,8 @@ import {
 } from "@/lib/browser-storage";
 import { weekKey } from "@/lib/dates";
 import type { PantryStoredSections } from "@/lib/pantry-store";
+import type { PantryWeekPlan } from "@/lib/pantry-week-plan";
+import type { ShoppingOrderState } from "@/lib/shopping-order";
 import type { ReminderHistoryEntry } from "@/lib/reminder-history";
 import type { RestoreUndoRecord } from "@/lib/restore-undo";
 import type { ReviewMoveLogEntry } from "@/lib/review-log";
@@ -28,6 +30,8 @@ interface UseBackupToolsOptions {
   commit: (next: PersistedState) => void;
   getPantrySections: () => PantryStoredSections;
   setPantrySections: (sections: PantryStoredSections) => void;
+  setWeekPlan: (next: PantryWeekPlan) => void;
+  setShoppingOrder: (next: ShoppingOrderState) => void;
   getReminderEntries: () => ReminderHistoryEntry[];
   setReminderEntries: (next: ReminderHistoryEntry[]) => void;
   getReviewEntries: () => ReviewMoveLogEntry[];
@@ -47,6 +51,8 @@ export function useBackupTools({
   commit,
   getPantrySections,
   setPantrySections,
+  setWeekPlan,
+  setShoppingOrder,
   getReminderEntries,
   setReminderEntries,
   getReviewEntries,
@@ -108,6 +114,8 @@ export function useBackupTools({
             shoppingState: sections.shoppingState,
             shoppingExtras: sections.shoppingExtras,
           });
+          setWeekPlan(sections.weekPlan);
+          setShoppingOrder(sections.shoppingOrder);
         },
         writeStorage: restoreBrowserStorageValue,
       });
@@ -123,6 +131,8 @@ export function useBackupTools({
       setReviewEntries,
       setReminderEntries,
       setPantrySections,
+      setWeekPlan,
+      setShoppingOrder,
     ],
   );
 

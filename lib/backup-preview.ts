@@ -16,6 +16,12 @@ import type { ShoppingRowMemory } from "./shopping";
 import type { ParsedBackup, ResetState } from "./storage";
 import type { Item } from "./types";
 import { SUNDAY_RESET_STEPS } from "./week";
+import { weekPlanDayServings, type PantryWeekPlan } from "./pantry-week-plan";
+import {
+  shoppingSectionTitle,
+  type ShoppingOrderState,
+  type ShoppingSectionId,
+} from "./shopping-order";
 
 export type BackupChangeKind = "added" | "removed" | "changed";
 export type BackupPreviewSectionId = "cards" | "reset" | "shoppingOrder" | BackupSectionId;
@@ -323,6 +329,55 @@ function sectionEntities(
       return [];
     case "calendarReminderMinutes":
       return [];
+    case "weekPlan": {
+      const plan = value as PantryWeekPlan;
+      const entities: PreviewEntity[] = [];
+      const addDays = (prefix: string, source: PantryWeekPlan) => {
+        for (const [dayKey, ids] of Object.entries(source.days)) {
+          const servings = weekPlanDayServings(source, dayKey);
+          entities.push({
+            id: `${prefix}${dayKey}`,
+            label: dayKey,
+            detail: `${prefix ? "Next week · " : ""}${ids.length} ${ids.length === 1 ? "row" : "rows"} · ${servings} ${servings === 1 ? "serving" : "servings"}`,
+            value: { ids, servings },
+          });
+        }
+      };
+      addDays("", plan);
+      if (plan.nextWeek) addDays("next:", { ...plan.nextWeek, version: 1 });
+      return entities;
+    }
+    case "shoppingOrder": {
+      const order = value as ShoppingOrderState;
+      const entities: PreviewEntity[] = [];
+      const sectionNames = order.sections.map(shoppingSectionTitle);
+      entities.push({
+        id: "order",
+        label: "Sections and order",
+        detail: `${order.enabled ? "On" : "Off"} · ${sectionNames.slice(0, 4).join(" · ")}${
+          sectionNames.length > 4 ? " …" : ""
+        }`,
+        value: { enabled: order.enabled, sections: order.sections },
+      });
+      for (const [key, section] of Object.entries(order.assignments)) {
+        entities.push({
+          id: `section:${key}`,
+          label: itemTitles.get(key) ?? key,
+          detail: shoppingSectionTitle(section),
+          value: section,
+        });
+      }
+      for (const [sectionId, keys] of Object.entries(order.rowOrder ?? {})) {
+        if (!keys || keys.length === 0) continue;
+        entities.push({
+          id: `row-order:${sectionId}`,
+          label: `${shoppingSectionTitle(sectionId as ShoppingSectionId)} row order`,
+          detail: keys.map((key) => itemTitles.get(key) ?? key).join(" → "),
+          value: keys,
+        });
+      }
+      return entities;
+    }
   }
 }
 

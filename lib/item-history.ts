@@ -150,6 +150,22 @@ export function buildPantryHistoryEntry(
 }
 
 /**
+ * Builds one Used row for part of a food item, such as a cooked week plan day.
+ * The amount after the change is the stock left, not always zero.
+ */
+export function buildUsedHistoryEntry(
+  before: Item,
+  after: Item,
+  changedAt: string,
+  id: string,
+): ItemHistoryEntry {
+  return {
+    ...buildPantryHistoryEntry("used", before, after, changedAt, id),
+    quantityAfter: after.quantity,
+  };
+}
+
+/**
  * Builds the history rows caused by one card edit. Expiry changes and stock
  * edits are logged separately when both happen together. Moving a Food item
  * out of Pantry counts as a delete; moving one into Pantry counts as an add.

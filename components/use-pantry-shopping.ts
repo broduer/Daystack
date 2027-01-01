@@ -48,8 +48,11 @@ import {
 import { shoppingTripKeptUndoCopyMeta } from "@/lib/kept-undo-catalog";
 import { buildShoppingShareText } from "@/lib/shopping-share";
 import {
+  moveShoppingRow,
   shoppingListTextForOrder,
+  shoppingSectionTitle,
   type ShoppingOrderState,
+  type ShoppingSectionId,
 } from "@/lib/shopping-order";
 
 export interface PantryOfferView {
@@ -459,6 +462,24 @@ export function usePantryShopping(now: Date) {
     return true;
   };
 
+  const handleMoveShoppingRow = (
+    entry: ShoppingItem,
+    direction: -1 | 1,
+    sectionId: ShoppingSectionId,
+  ) => {
+    const next = moveShoppingRow(shoppingOrder, shopping, sectionId, entry.key, direction);
+    const { result: change, keptActions } = runKeptAction("shoppingOrder", () =>
+      saveShoppingOrder(next),
+    );
+    if (!change) return;
+    toast({
+      title: `Moved ${entry.title} ${direction < 0 ? "up" : "down"}`,
+      description: `Row order in ${shoppingSectionTitle(sectionId)} saved.`,
+      tone: "success",
+      ...keptActions,
+    });
+  };
+
   const handleShareCopy = async (): Promise<boolean> => {
     const ok = await copyToClipboard(shareText);
     if (ok) {
@@ -560,6 +581,7 @@ export function usePantryShopping(now: Date) {
     openOrder,
     closeOrder,
     handleSaveOrder,
+    handleMoveShoppingRow,
     shareText,
     shareDateLabel,
     handleShareCopy,

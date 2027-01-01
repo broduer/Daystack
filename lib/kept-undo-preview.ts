@@ -140,8 +140,8 @@ function cloneValue<T>(value: T): T {
 
 function toPantryData(
   local: BackupPreviewLocal,
-  weekPlan = emptyPantryWeekPlan(),
-  shoppingOrder: ShoppingOrderState = emptyShoppingOrder(),
+  weekPlan = local.sections.weekPlan,
+  shoppingOrder: ShoppingOrderState = local.sections.shoppingOrder,
 ): PantryDataState {
   return {
     items: cloneValue(local.items),
@@ -164,6 +164,8 @@ function fromPantryData(local: BackupPreviewLocal, data: PantryDataState): Backu
       itemHistory: data.itemHistory,
       shoppingState: data.shoppingState,
       shoppingExtras: data.shoppingExtras,
+      weekPlan: data.weekPlan ?? local.sections.weekPlan,
+      shoppingOrder: data.shoppingOrder ?? local.sections.shoppingOrder,
     },
   };
 }
@@ -232,6 +234,25 @@ function buildShoppingOrderPreviewSection(
     if (!left) added.push(entity);
     else if (!right) removed.push(entity);
     else changed.push(entity);
+  }
+  const rowLabel = (key: string): string => items.find((item) => item.id === key)?.title ?? key;
+  const rowOrderText = (keys: string[] | undefined): string =>
+    keys && keys.length > 0 ? keys.map(rowLabel).join(" · ") : "Automatic";
+  const rowSections = new Set([
+    ...Object.keys(before.rowOrder ?? {}),
+    ...Object.keys(after.rowOrder ?? {}),
+  ]);
+  for (const sectionId of [...rowSections].sort()) {
+    const id = sectionId as keyof typeof before.rowOrder;
+    const left = before.rowOrder?.[id];
+    const right = after.rowOrder?.[id];
+    if (JSON.stringify(left ?? []) === JSON.stringify(right ?? [])) continue;
+    changed.push({
+      id: `row-order:${sectionId}`,
+      label: `${shoppingSectionTitle(sectionId as Parameters<typeof shoppingSectionTitle>[0])} row order`,
+      detail: `${rowOrderText(left)} → ${rowOrderText(right)}`,
+      value: right ?? null,
+    });
   }
   const groups = [
     { kind: "added" as const, count: added.length, items: added },

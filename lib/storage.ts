@@ -47,10 +47,22 @@ import {
   reviewMoveLogEntriesSchema,
   type ReviewMoveLogEntry,
 } from "./review-log";
+import {
+  emptyPantryWeekPlan,
+  normalizePantryWeekPlan,
+  pantryWeekPlanBackupSchema,
+  type PantryWeekPlan,
+} from "./pantry-week-plan";
+import {
+  emptyShoppingOrder,
+  normalizeShoppingOrder,
+  shoppingOrderBackupSchema,
+  type ShoppingOrderState,
+} from "./shopping-order";
 
 export const STORAGE_KEY = "daystack:v1";
 export const STORAGE_VERSION = 1;
-export const BACKUP_VERSION = 5;
+export const BACKUP_VERSION = 6;
 export const BACKUP_MAX_BYTES = 5_000_000;
 
 const isoString = z.string().refine((value) => !Number.isNaN(new Date(value).getTime()), {
@@ -134,6 +146,7 @@ const backupSchema = z
       z.literal(2),
       z.literal(3),
       z.literal(4),
+      z.literal(5),
       z.literal(BACKUP_VERSION),
     ]),
     exportedAt: isoString.optional(),
@@ -149,6 +162,8 @@ const backupSchema = z
     focusGoalMinutes: focusGoalBackupSchema.optional(),
     heatmapRange: focusHeatmapRangeBackupSchema.optional(),
     calendarReminderMinutes: calendarReminderBackupSchema.optional(),
+    weekPlan: pantryWeekPlanBackupSchema.optional(),
+    shoppingOrder: shoppingOrderBackupSchema.optional(),
   })
   .superRefine((data, ctx) => {
     if (data.version >= 3 && data.itemHistory === undefined) {
@@ -225,6 +240,22 @@ const backupSchema = z
         });
       }
     }
+    if (data.version >= 6) {
+      if (data.weekPlan === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Version 6 backups need the week plan",
+          path: ["weekPlan"],
+        });
+      }
+      if (data.shoppingOrder === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Version 6 backups need the shop order",
+          path: ["shoppingOrder"],
+        });
+      }
+    }
   });
 
 export function emptyReset(now: Date = new Date()): ResetState {
@@ -266,10 +297,12 @@ export interface BackupExtras {
   focusGoalMinutes?: number;
   heatmapRange?: FocusHeatmapRange;
   calendarReminderMinutes?: ReminderOffset;
+  weekPlan?: PantryWeekPlan;
+  shoppingOrder?: ShoppingOrderState;
 }
 
 export interface ParsedBackup extends PersistedState {
-  version: 1 | 2 | 3 | 4 | typeof BACKUP_VERSION;
+  version: 1 | 2 | 3 | 4 | 5 | typeof BACKUP_VERSION;
   /** null when the backup file predates focus history, so local history stays untouched. */
   focusHistory: FocusLogEntry[] | null;
   /** null when the backup file predates saved searches, so local searches stay untouched. */
@@ -292,9 +325,13 @@ export interface ParsedBackup extends PersistedState {
   heatmapRange: FocusHeatmapRange | null;
   /** null when the backup file predates the calendar reminder, so the local setting stays untouched. */
   calendarReminderMinutes: ReminderOffset | null;
+  /** null when the backup file predates the week plan, so the local plan stays untouched. */
+  weekPlan: PantryWeekPlan | null;
+  /** null when the backup file predates the shop order, so the local order stays untouched. */
+  shoppingOrder: ShoppingOrderState | null;
 }
 
-/** Human-readable JSON file for manual backup, version 5 with all saved sections. */
+/** Human-readable JSON file for manual backup, version 6 with all saved sections. */
 export function serializeBackup(
   state: PersistedState,
   now: Date = new Date(),
@@ -321,13 +358,15 @@ export function serializeBackup(
         extras.heatmapRange ?? DEFAULT_FOCUS_HEATMAP_RANGE,
       ),
       calendarReminderMinutes: normalizeReminderMinutes(extras.calendarReminderMinutes ?? 0),
+      weekPlan: normalizePantryWeekPlan(extras.weekPlan ?? emptyPantryWeekPlan()),
+      shoppingOrder: normalizeShoppingOrder(extras.shoppingOrder ?? emptyShoppingOrder()),
     },
     null,
     2,
   );
 }
 
-/** Restores backup version 5 and still accepts older version 1 to 4 files. */
+/** Restores backup version 6 and still accepts older version 1 to 5 files. */
 export function parseBackup(raw: string | null, now: Date = new Date()): ParsedBackup | null {
   if (!raw) return null;
   try {
@@ -374,6 +413,12 @@ export function parseBackup(raw: string | null, now: Date = new Date()): ParsedB
       data.calendarReminderMinutes === undefined
         ? null
         : normalizeReminderMinutes(data.calendarReminderMinutes);
+    const weekPlan =
+      data.weekPlan === undefined ? null : normalizePantryWeekPlan(data.weekPlan);
+    const shoppingOrder =
+      data.shoppingOrder === undefined
+        ? null
+        : normalizeShoppingOrder(data.shoppingOrder as unknown as ShoppingOrderState);
     return {
       version: data.version,
       items: data.items as Item[],
@@ -389,6 +434,8 @@ export function parseBackup(raw: string | null, now: Date = new Date()): ParsedB
       focusGoalMinutes,
       heatmapRange,
       calendarReminderMinutes,
+      weekPlan,
+      shoppingOrder,
     };
   } catch {
     return null;

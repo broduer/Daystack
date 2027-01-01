@@ -39,6 +39,7 @@ import {
 import {
   applyAddWeekPlanMissing,
   applyAssignWeekPlanItem,
+  applyCookWeekPlanDay,
   applyCopyWeekPlanToNextWeek,
   applyPlanUseItUpWeek,
   applyReplaceWeekPlanItem,
@@ -282,6 +283,17 @@ export function usePantryShoppingActions({
     return outcome;
   }, [applyPantryData, readPantryData, keptUndo]);
 
+  const cookPantryWeekDay = React.useCallback(
+    (dayKey: string): PantryWeekPlanOutcome<PantryDataState> => {
+      const outcome = applyCookWeekPlanDay(readPantryData(), dayKey, new Date(), uid);
+      if (!outcome.ok) return outcome;
+      applyPantryData(outcome.data);
+      keptUndo?.record("pantryWeekPlan", { change: outcome.change });
+      return outcome;
+    },
+    [applyPantryData, readPantryData, keptUndo],
+  );
+
   const saveShoppingOrder = React.useCallback(
     (next: ShoppingOrderState): ShoppingOrderChange | null => {
       const outcome = applyShoppingOrderChange(readPantryData(), next);
@@ -307,6 +319,7 @@ export function usePantryShoppingActions({
       setPantryWeekServings,
       copyPantryWeekToNextWeek,
       addWeekPlanMissing,
+      cookPantryWeekDay,
       gotShoppingItem,
       markShoppingNotFound,
       clearShoppingNotFound,
@@ -331,6 +344,7 @@ export function usePantryShoppingActions({
       setPantryWeekServings,
       copyPantryWeekToNextWeek,
       addWeekPlanMissing,
+      cookPantryWeekDay,
       gotShoppingItem,
       markShoppingNotFound,
       clearShoppingNotFound,

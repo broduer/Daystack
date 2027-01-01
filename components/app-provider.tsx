@@ -269,6 +269,8 @@ interface AppContextValue {
   /** Copies this week's days and servings into next week. */
   copyPantryWeekToNextWeek: () => PantryWeekPlanOutcome<PantryDataState>;
   addWeekPlanMissing: () => PantryWeekPlanOutcome<PantryDataState>;
+  /** Marks one planned day Cooked: lowers stock, logs history, and clears the day. */
+  cookPantryWeekDay: (dayKey: string) => PantryWeekPlanOutcome<PantryDataState>;
   /** Got it on a normal shopping row: removes it and returns Undo state. */
   gotShoppingItem: (entry: ShoppingItem) => ShoppingUndoToken | null;
   /** Not found on a normal shopping row: keeps and marks it, with Undo state. */
@@ -477,6 +479,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     commit,
     getPantrySections,
     setPantrySections,
+    setWeekPlan,
+    setShoppingOrder,
     getReminderEntries,
     setReminderEntries,
     getReviewEntries: getReviewLogEntries,
@@ -513,6 +517,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     commit,
     getPantrySections,
     setPantrySections,
+    setWeekPlan,
+    setShoppingOrder,
     getReminderEntries,
     setReminderEntries,
     getReviewEntries: getReviewLogEntries,

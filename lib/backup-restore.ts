@@ -39,6 +39,19 @@ import {
   normalizeShoppingExtras,
   type ShoppingExtrasState,
 } from "./shopping-extras";
+import {
+  PANTRY_WEEK_PLAN_STORAGE_KEY,
+  normalizePantryWeekPlan,
+  parsePantryWeekPlan,
+  weekPlanRowCount,
+  type PantryWeekPlan,
+} from "./pantry-week-plan";
+import {
+  SHOPPING_ORDER_STORAGE_KEY,
+  normalizeShoppingOrder,
+  parseShoppingOrder,
+  type ShoppingOrderState,
+} from "./shopping-order";
 import type { BackupExtras, ParsedBackup } from "./storage";
 
 export const BACKUP_SECTION_IDS = [
@@ -53,6 +66,8 @@ export const BACKUP_SECTION_IDS = [
   "focusGoalMinutes",
   "heatmapRange",
   "calendarReminderMinutes",
+  "weekPlan",
+  "shoppingOrder",
 ] as const;
 
 export type BackupSectionId = (typeof BACKUP_SECTION_IDS)[number];
@@ -70,6 +85,8 @@ export const BACKUP_SECTION_LABELS: Record<BackupSectionId, string> = {
   focusGoalMinutes: "Focus goal",
   heatmapRange: "Heatmap range",
   calendarReminderMinutes: "Calendar reminder",
+  weekPlan: "Week plan",
+  shoppingOrder: "Shop order",
 };
 export type RestoreChoice = "replace" | "keep";
 export type RestoreChoices = Partial<Record<BackupSectionId, RestoreChoice>>;
@@ -87,6 +104,8 @@ export interface LocalBackupState {
   focusGoalMinutes: number;
   heatmapRange: FocusHeatmapRange;
   calendarReminderMinutes: ReminderOffset;
+  weekPlan: PantryWeekPlan;
+  shoppingOrder: ShoppingOrderState;
 }
 
 export interface LocalBackupLiveState {
@@ -144,6 +163,8 @@ export function readLocalBackupState(
     focusGoalMinutes: parseFocusGoal(safeRead(read, FOCUS_GOAL_STORAGE_KEY)),
     heatmapRange: parseFocusHeatmapRange(safeRead(read, FOCUS_HEATMAP_STORAGE_KEY)),
     calendarReminderMinutes: parseCalendarSettings(safeRead(read, CALENDAR_STORAGE_KEY)).reminderMinutes,
+    weekPlan: parsePantryWeekPlan(safeRead(read, PANTRY_WEEK_PLAN_STORAGE_KEY)),
+    shoppingOrder: parseShoppingOrder(safeRead(read, SHOPPING_ORDER_STORAGE_KEY)),
   };
 }
 
@@ -160,6 +181,8 @@ export function backupExtrasFromLocal(local: LocalBackupState): BackupExtras {
     focusGoalMinutes: local.focusGoalMinutes,
     heatmapRange: local.heatmapRange,
     calendarReminderMinutes: local.calendarReminderMinutes,
+    weekPlan: local.weekPlan,
+    shoppingOrder: local.shoppingOrder,
   };
 }
 
@@ -223,6 +246,18 @@ export function resolveBackupRestore(
     choices.shoppingExtras,
     normalizeShoppingExtras,
   );
+  const weekPlan = decideSection(
+    parsed.weekPlan,
+    local.weekPlan,
+    choices.weekPlan,
+    normalizePantryWeekPlan,
+  );
+  const shoppingOrder = decideSection(
+    parsed.shoppingOrder,
+    local.shoppingOrder,
+    choices.shoppingOrder,
+    normalizeShoppingOrder,
+  );
 
   const pantryChoices: PantrySectionChoices = {
     itemHistory: choices.itemHistory,
@@ -253,6 +288,8 @@ export function resolveBackupRestore(
     focusGoalMinutes: goal.value,
     heatmapRange: heatmap.value,
     calendarReminderMinutes: calendar.value,
+    weekPlan: weekPlan.value,
+    shoppingOrder: shoppingOrder.value,
   };
 
   const statuses: Record<BackupSectionId, RestoreStatus> = {
@@ -267,6 +304,8 @@ export function resolveBackupRestore(
     focusGoalMinutes: goal.status,
     heatmapRange: heatmap.status,
     calendarReminderMinutes: calendar.status,
+    weekPlan: weekPlan.status,
+    shoppingOrder: shoppingOrder.status,
   };
 
   const replaced = BACKUP_SECTION_IDS.filter((id) => statuses[id] === "replaced");
@@ -322,6 +361,22 @@ export function backupSectionSummaries(parsed: ParsedBackup): BackupSectionSumma
     parsed.restockState === null
       ? null
       : parsed.restockState.purchases.length + restockHiddenCount;
+  const weekPlan = parsed.weekPlan;
+  const weekPlanDays = weekPlan === null ? 0 : Object.keys(weekPlan.days).length;
+  const nextWeekRows =
+    weekPlan === null
+      ? 0
+      : weekPlanRowCount(weekPlan) -
+        Object.values(weekPlan.days).reduce((total, ids) => total + ids.length, 0);
+  const shoppingOrder = parsed.shoppingOrder;
+  const orderAssignments =
+    shoppingOrder === null ? 0 : Object.keys(shoppingOrder.assignments).length;
+  const orderRowSections =
+    shoppingOrder === null ? 0 : Object.keys(shoppingOrder.rowOrder ?? {}).length;
+  const orderCount =
+    shoppingOrder === null
+      ? null
+      : (shoppingOrder.enabled ? 1 : 0) + orderAssignments + orderRowSections;
   const entry = (
     id: BackupSectionId,
     label: string,
@@ -417,16 +472,40 @@ export function backupSectionSummaries(parsed: ParsedBackup): BackupSectionSumma
       countLabel: parsed.heatmapRange === null ? "Not in this file" : "1 range",
       detail: parsed.heatmapRange === null ? null : `${parsed.heatmapRange} days`,
     },
-    {
-      id: "calendarReminderMinutes",
-      label: BACKUP_SECTION_LABELS.calendarReminderMinutes,
-      count: parsed.calendarReminderMinutes === null ? null : 1,
-      countLabel: parsed.calendarReminderMinutes === null ? "Not in this file" : "1 setting",
-      detail:
-        parsed.calendarReminderMinutes === null
-          ? null
-          : REMINDER_LABELS[parsed.calendarReminderMinutes] ?? "No reminder",
-    },
+    entry(
+      "calendarReminderMinutes",
+      BACKUP_SECTION_LABELS.calendarReminderMinutes,
+      parsed.calendarReminderMinutes === null ? null : 1,
+      "setting",
+      "settings",
+      parsed.calendarReminderMinutes === null
+        ? null
+        : REMINDER_LABELS[parsed.calendarReminderMinutes] ?? "No reminder",
+    ),
+    entry(
+      "weekPlan",
+      BACKUP_SECTION_LABELS.weekPlan,
+      weekPlan === null ? null : weekPlanRowCount(weekPlan),
+      "row",
+      "rows",
+      weekPlan === null
+        ? null
+        : `${weekPlanDays} planned ${weekPlanDays === 1 ? "day" : "days"}${weekPlan.nextWeek ? ` · next week copied (${nextWeekRows} ${nextWeekRows === 1 ? "row" : "rows"})` : ""}`,
+    ),
+    entry(
+      "shoppingOrder",
+      BACKUP_SECTION_LABELS.shoppingOrder,
+      orderCount,
+      "change",
+      "changes",
+      shoppingOrder === null
+        ? null
+        : `${shoppingOrder.enabled ? "Sections on" : "Sections off"} · ${orderAssignments} item ${orderAssignments === 1 ? "section" : "sections"}${
+            orderRowSections > 0
+              ? ` · ${orderRowSections} row ${orderRowSections === 1 ? "order" : "orders"}`
+              : ""
+          }`,
+    ),
   ];
 }
 

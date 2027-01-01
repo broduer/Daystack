@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ArrowLeftRight, CalendarDays, Copy, Minus, Plus, ShoppingCart, Sparkles } from "lucide-react";
+import { ArrowLeftRight, CalendarDays, ChefHat, Copy, Minus, Plus, ShoppingCart, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { useApp } from "@/components/app-provider";
@@ -59,6 +59,7 @@ export function PantryWeekPlanSection({ items, now }: { items: Item[]; now: Date
     setPantryWeekServings,
     copyPantryWeekToNextWeek,
     addWeekPlanMissing,
+    cookPantryWeekDay,
   } = useApp();
   const { toast } = useToast();
   const { runKeptAction } = useKeptActionToast();
@@ -240,6 +241,28 @@ export function PantryWeekPlanSection({ items, now }: { items: Item[]; now: Date
     toast({
       title: `Missing ingredients added · ${outcome.addedCount}`,
       description: extra ?? `${outcome.addedCount} missing ingredients added to the shopping list.`,
+      tone: "success",
+      ...keptActions,
+    });
+  };
+
+  const handleCook = (dayKey: string) => {
+    const day = view.days.find((entry) => entry.key === dayKey);
+    if (!day) return;
+    const { result: outcome, keptActions } = runKeptAction("pantryWeekPlan", () =>
+      cookPantryWeekDay(dayKey),
+    );
+    if (!outcome.ok) {
+      toast({ title: "Could not mark the day cooked", description: outcome.error, tone: "danger" });
+      return;
+    }
+    const cooked = outcome.cookedCount ?? 0;
+    const rows = cooked === 1 ? "row" : "rows";
+    const servings = day.servings === 1 ? "serving" : "servings";
+    const extra = extraChangeDescription(outcome);
+    toast({
+      title: `Cooked · ${day.weekday} ${day.dateLabel}`,
+      description: `Lowered ${cooked} ${rows} by ${day.servings} ${servings}.${extra ? ` ${extra}` : ""}`,
       tone: "success",
       ...keptActions,
     });
@@ -470,15 +493,27 @@ export function PantryWeekPlanSection({ items, now }: { items: Item[]; now: Date
                                 <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
                               </button>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => setDaySwapTarget(day.key)}
-                              aria-label={`Swap ${day.weekday} ${day.dateLabel} with another day`}
-                              className="ml-auto inline-flex min-h-11 items-center gap-1 rounded-full border border-line bg-canvas/40 px-2.5 text-[11px] font-bold text-muted transition hover:text-ink active:scale-95"
-                            >
-                              <ArrowLeftRight className="h-3 w-3" strokeWidth={2} />
-                              Swap day
-                            </button>
+                            <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleCook(day.key)}
+                                aria-label={`Mark ${day.weekday} ${day.dateLabel} cooked`}
+                                title="Lower stock by servings and clear this day"
+                                className="inline-flex min-h-11 items-center gap-1 rounded-full border border-accent/25 bg-accent/[0.08] px-2.5 text-[11px] font-bold text-accent transition hover:border-accent/40 hover:bg-accent/[0.14] active:scale-95"
+                              >
+                                <ChefHat className="h-3 w-3" strokeWidth={2} />
+                                Cooked
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDaySwapTarget(day.key)}
+                                aria-label={`Swap ${day.weekday} ${day.dateLabel} with another day`}
+                                className="inline-flex min-h-11 items-center gap-1 rounded-full border border-line bg-canvas/40 px-2.5 text-[11px] font-bold text-muted transition hover:text-ink active:scale-95"
+                              >
+                                <ArrowLeftRight className="h-3 w-3" strokeWidth={2} />
+                                Swap day
+                              </button>
+                            </div>
                           </div>
                           {day.missingNeeds.length > 0 ? (
                             <p className="mt-1.5 flex flex-wrap gap-1.5">

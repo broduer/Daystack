@@ -400,9 +400,9 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
         </div>
         <p className="mt-2 text-xs leading-relaxed text-faint">
           Saved only in this browser. The backup holds cards, the Sunday Reset checklist, focus history, saved
-          searches, item history, reminder history, restock cards, shopping marks, the review move log, focus
-          goal, heatmap range, and calendar reminder. Download a JSON copy to keep your stack safe or move it
-          later.
+          searches, item history, reminder history, restock cards, shopping marks, shopping extras, shop order,
+          week plan, the review move log, focus goal, heatmap range, and calendar reminder. Download a JSON copy
+          to keep your stack safe or move it later.
         </p>
         {healthStatus ? (
           <div

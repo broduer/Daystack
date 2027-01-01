@@ -9,7 +9,13 @@ import {
   toDateInputValue,
 } from "./dates";
 import { deepEqual } from "./deep-equal";
-import { daysUntilExpiry, expiryInfo } from "./pantry";
+import {
+  buildUsedHistoryEntry,
+  normalizeItemHistory,
+  recordItemHistory,
+  type ItemHistoryEntry,
+} from "./item-history";
+import { daysUntilExpiry, expiryInfo, pruneRestockState, type RestockState } from "./pantry";
 import {
   addShoppingExtra,
   normalizeShoppingExtras,
@@ -108,12 +114,24 @@ export interface PantryWeekPlanChange {
   addedIngredients: string[];
   updatedIngredients?: string[];
   removedIngredients?: string[];
+  /** Number of planned rows cooked when this copy comes from Cooked. */
+  cooked?: number;
+  /** Pantry cards before and after a Cooked drawdown, restored by Undo. */
+  itemsBefore?: Item[];
+  itemsAfter?: Item[];
+  /** Item history before and after a Cooked drawdown, restored by Undo. */
+  historyBefore?: ItemHistoryEntry[];
+  historyAfter?: ItemHistoryEntry[];
 }
 
 export interface PantryWeekPlanData {
   items: Item[];
   shoppingExtras: ShoppingExtrasState;
   weekPlan?: PantryWeekPlan;
+  /** Pantry history slice, used when a cooked day logs Used rows. */
+  itemHistory?: ItemHistoryEntry[];
+  /** Restock slice, pruned after a cooked day lowers stock. */
+  restockState?: RestockState;
 }
 
 export type PantryWeekPlanOutcome<T extends PantryWeekPlanData> =
@@ -125,6 +143,8 @@ export type PantryWeekPlanOutcome<T extends PantryWeekPlanData> =
       addedCount: number;
       updatedCount?: number;
       removedCount?: number;
+      /** Number of planned rows lowered by a Cooked change. */
+      cookedCount?: number;
     }
   | { ok: false; error: string };
 
@@ -146,7 +166,7 @@ const nextWeekSchema = z.object({
   addedExtras: z.array(z.string().min(1).max(120)).max(50).optional(),
 });
 
-const pantryWeekPlanFileSchema = z.object({
+export const pantryWeekPlanBackupSchema = z.object({
   version: z.literal(1),
   startKey: z.union([z.literal(""), localDateKey]),
   days: weekDaysSchema,
@@ -211,7 +231,7 @@ function normalizeNextWeek(raw: z.infer<typeof nextWeekSchema> | undefined): Pan
 }
 
 export function normalizePantryWeekPlan(value: unknown): PantryWeekPlan {
-  const parsed = pantryWeekPlanFileSchema.safeParse(value);
+  const parsed = pantryWeekPlanBackupSchema.safeParse(value);
   if (!parsed.success) return emptyPantryWeekPlan();
   const days = normalizeDays(parsed.data.days);
   const servings = normalizeServings(parsed.data.servings, days);
@@ -1151,13 +1171,145 @@ export function applyAddWeekPlanMissing<T extends PantryWeekPlanData>(
   };
 }
 
-/** Restores the plan and shopping extras from before the last week plan change. */
+/**
+ * Marks one planned day Cooked: lowers each stocked planned row by the day's
+ * servings, logs one Used history row per lowered card, clears the day, and
+ * refreshes plan-managed shopping extras. Undo puts stock, history, plan, and
+ * extras back in one copy.
+ */
+export function applyCookWeekPlanDay<T extends PantryWeekPlanData>(
+  data: T,
+  dayKey: string,
+  now: Date,
+  makeId: () => string = () => "unused",
+): PantryWeekPlanOutcome<T> {
+  const rawBefore = normalizePantryWeekPlan(weekPlanFromData(data));
+  const startKey = weekPlanStartKey(now);
+  if (!isWeekPlanDayKey(startKey, dayKey)) {
+    return { ok: false, error: "Pick a day in the next 7 days." };
+  }
+  const activeBefore = activeWeekPlan(rawBefore, now);
+  if ((activeBefore.days[dayKey] ?? []).length === 0) {
+    return { ok: false, error: "Nothing planned on that day to cook." };
+  }
+  const assigned = assignedItemsForDay(data.items, activeBefore.days, dayKey);
+  if (assigned.length === 0) {
+    return { ok: false, error: "No stocked food planned on that day to cook." };
+  }
+  const servings = weekPlanDayServings(activeBefore, dayKey);
+  const itemsBefore = data.items;
+  const updated = new Map<string, Item>();
+  const historyEntries: ItemHistoryEntry[] = [];
+  for (const item of assigned) {
+    const quantity = Math.max(0, Math.round((item.quantity - servings) * 100) / 100);
+    const after: Item = { ...item, quantity };
+    updated.set(item.id, after);
+    historyEntries.push(buildUsedHistoryEntry(item, after, now.toISOString(), makeId()));
+  }
+  const items = itemsBefore.map((item) => updated.get(item.id) ?? item);
+  const historyBefore = data.itemHistory ?? [];
+  const historyAfter = recordItemHistory(historyBefore, historyEntries);
+  const dayKeys = weekPlanDayKeys(now);
+  const days: Record<string, string[]> = {};
+  for (const key of dayKeys) {
+    const ids = activeBefore.days[key] ?? [];
+    if (key !== dayKey && ids.length > 0) days[key] = [...ids];
+  }
+  const nextServings: Record<string, number> = { ...(activeBefore.servings ?? {}) };
+  delete nextServings[dayKey];
+  const baseAfter = slicePlan(startKey, days, nextServings, activeBefore.addedExtras);
+  const extrasBefore = normalizeShoppingExtras(data.shoppingExtras).extras;
+  const refresh = refreshWeekPlanExtras(
+    { ...data, items, itemHistory: historyAfter },
+    baseAfter,
+    dayKeys,
+    now,
+    makeId,
+  );
+  const planAfter = slicePlan(
+    startKey,
+    baseAfter.days,
+    baseAfter.servings,
+    refresh.managedIds,
+    preservedNextWeek(rawBefore, startKey),
+  );
+  const extrasAfter = normalizeShoppingExtras({ extras: refresh.extrasAfter }).extras;
+  const restockState = data.restockState
+    ? pruneRestockState(data.restockState, items, now)
+    : undefined;
+  const nextData = {
+    ...data,
+    items,
+    itemHistory: historyAfter,
+    ...(restockState ? { restockState } : {}),
+    weekPlan: planAfter,
+    shoppingExtras: normalizeShoppingExtras({ extras: extrasAfter }),
+  } as T;
+  return {
+    ok: true,
+    data: nextData,
+    change: {
+      planBefore: rawBefore,
+      planAfter,
+      extrasBefore,
+      extrasAfter,
+      addedIngredients: refresh.added,
+      updatedIngredients: refresh.updated,
+      removedIngredients: refresh.removed,
+      cooked: assigned.length,
+      itemsBefore,
+      itemsAfter: items,
+      historyBefore,
+      historyAfter,
+    },
+    assignedCount: planRowCount(planAfter),
+    addedCount: refresh.added.length,
+    updatedCount: refresh.updated.length,
+    removedCount: refresh.removed.length,
+    cookedCount: assigned.length,
+  };
+}
+
+function changedCookedItemIds(change: PantryWeekPlanChange): string[] {
+  if (!change.itemsBefore || !change.itemsAfter) return [];
+  const beforeById = new Map(change.itemsBefore.map((item) => [item.id, item]));
+  const afterById = new Map(change.itemsAfter.map((item) => [item.id, item]));
+  const ids = new Set([...beforeById.keys(), ...afterById.keys()]);
+  return [...ids].filter((id) => !deepEqual(beforeById.get(id), afterById.get(id)));
+}
+
+function cookedHistoryEntryIds(change: PantryWeekPlanChange): Set<string> {
+  const beforeIds = new Set((change.historyBefore ?? []).map((entry) => entry.id));
+  return new Set(
+    (change.historyAfter ?? []).filter((entry) => !beforeIds.has(entry.id)).map((entry) => entry.id),
+  );
+}
+
+/** Restores the plan, shopping extras, and the stock and history rows changed by Cooked. */
 export function undoPantryWeekPlanChange<T extends PantryWeekPlanData>(
   data: T,
   change: PantryWeekPlanChange,
 ): T {
+  let items = data.items;
+  if (change.itemsBefore && change.itemsAfter) {
+    const beforeById = new Map(change.itemsBefore.map((item) => [item.id, item]));
+    items = data.items.map((item) => beforeById.get(item.id) ?? item);
+  } else if (change.itemsBefore) {
+    items = change.itemsBefore;
+  }
+  let itemHistory = data.itemHistory;
+  if (change.historyBefore && change.historyAfter) {
+    const cookedIds = cookedHistoryEntryIds(change);
+    itemHistory = normalizeItemHistory(
+      (data.itemHistory ?? []).filter((entry) => !cookedIds.has(entry.id)),
+    );
+  } else if (change.historyBefore) {
+    itemHistory = normalizeItemHistory(change.historyBefore);
+  }
   return {
     ...data,
+    items,
+    ...(itemHistory ? { itemHistory } : {}),
     weekPlan: normalizePantryWeekPlan(change.planBefore),
     shoppingExtras: normalizeShoppingExtras({ extras: change.extrasBefore }),
   };
@@ -1169,10 +1321,31 @@ export function isPantryWeekPlanChangeUsable(
 ): boolean {
   const currentPlan = normalizePantryWeekPlan(weekPlanFromData(data));
   const currentExtras = normalizeShoppingExtras(data.shoppingExtras).extras;
-  return (
+  const planMatches =
     deepEqual(currentPlan, normalizePantryWeekPlan(change.planAfter)) &&
-    deepEqual(currentExtras, change.extrasAfter)
-  );
+    deepEqual(currentExtras, change.extrasAfter);
+  if (!planMatches) return false;
+  if (change.itemsAfter) {
+    const afterById = new Map(change.itemsAfter.map((item) => [item.id, item]));
+    for (const id of changedCookedItemIds(change)) {
+      const current = data.items.find((item) => item.id === id);
+      if (!deepEqual(current, afterById.get(id))) return false;
+    }
+  }
+  if (change.historyAfter) {
+    const currentHistory = data.itemHistory ?? [];
+    const cookedIds = cookedHistoryEntryIds(change);
+    for (const entry of change.historyAfter) {
+      if (!cookedIds.has(entry.id)) continue;
+      if (!currentHistory.some((current) => deepEqual(current, entry))) return false;
+    }
+  }
+  return true;
+}
+
+/** Number of cards lowered by a Cooked change, or zero for other changes. */
+export function cookedCountForChange(change: PantryWeekPlanChange): number {
+  return change.cooked ?? 0;
 }
 
 function extrasDiffer(before: ManualShoppingExtra, after: ManualShoppingExtra): boolean {
@@ -1182,6 +1355,7 @@ function extrasDiffer(before: ManualShoppingExtra, after: ManualShoppingExtra): 
 export function weekPlanChangeCounts(change: PantryWeekPlanChange): {
   rows: number;
   extras: number;
+  cooked?: number;
 } {
   const beforeById = new Map(change.extrasBefore.map((extra) => [extra.id, extra]));
   const afterById = new Map(change.extrasAfter.map((extra) => [extra.id, extra]));
@@ -1193,8 +1367,10 @@ export function weekPlanChangeCounts(change: PantryWeekPlanChange): {
   for (const id of beforeById.keys()) {
     if (!afterById.has(id)) extras += 1;
   }
+  const cooked = cookedCountForChange(change);
   return {
     rows: planRowCount(normalizePantryWeekPlan(change.planAfter)),
     extras,
+    ...(cooked > 0 ? { cooked } : {}),
   };
 }

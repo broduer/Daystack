@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Check, Copy, Pencil, Share2, ShoppingCart, Sparkles } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Copy, Pencil, Share2, ShoppingCart, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,6 +13,7 @@ import { ShoppingOrderDialog } from "@/components/shopping-order-dialog";
 import {
   buildShoppingSectionGroups,
   type ShoppingOrderState,
+  type ShoppingSectionId,
 } from "@/lib/shopping-order";
 import {
   formatTripQuantity,
@@ -57,6 +58,7 @@ export function PantryShoppingPanel({
   openOrder,
   closeOrder,
   handleSaveOrder,
+  handleMoveShoppingRow,
   shareText,
   shareDateLabel,
   handleShareCopy,
@@ -344,6 +346,7 @@ export function PantryShoppingPanel({
             onGotShopping={handleGotShopping}
             onNotFoundShopping={handleShoppingNotFound}
             onMoveShoppingNextWeek={handleMoveShoppingNextWeek}
+            onMoveShoppingRow={handleMoveShoppingRow}
             tripMode={tripMode}
             tripRows={tripRows}
             today={today}
@@ -427,6 +430,7 @@ function ShoppingGroups({
   onGotShopping,
   onNotFoundShopping,
   onMoveShoppingNextWeek,
+  onMoveShoppingRow,
   tripMode,
   tripRows,
   today,
@@ -442,6 +446,11 @@ function ShoppingGroups({
   onGotShopping?: (entry: ShoppingItem) => void;
   onNotFoundShopping?: (entry: ShoppingItem) => void;
   onMoveShoppingNextWeek?: (entry: ShoppingItem) => void;
+  onMoveShoppingRow?: (
+    entry: ShoppingItem,
+    direction: -1 | 1,
+    sectionId: ShoppingSectionId,
+  ) => void;
   tripMode: boolean;
   tripRows: Record<string, ShoppingTripDraftRow>;
   today: string;
@@ -449,12 +458,18 @@ function ShoppingGroups({
   onChangeTripExpiry: (key: string, value: string) => void;
   onChangeTripAmount: (key: string, value: string) => void;
 }) {
-  const groups =
+  const groups: Array<{
+    key: string;
+    title: string;
+    items: ShoppingItem[];
+    sectionId?: ShoppingSectionId;
+  }> =
     shoppingOrder?.enabled
       ? buildShoppingSectionGroups(shopping, shoppingOrder).map((section) => ({
           key: `section-${section.id}`,
           title: section.title,
           items: section.items,
+          sectionId: section.id,
         }))
       : [
           { key: "group-restock", title: "Restock", items: shopping.filter((entry) => entry.group === "restock") },
@@ -489,18 +504,28 @@ function ShoppingGroups({
           <p className="border-b border-line/70 px-3.5 py-2 text-[10.5px] font-bold uppercase tracking-[0.16em] text-faint">
             {group.title}
           </p>
-          {group.items.map((entry) =>
-            entry.group === "restock" ? (
+          {group.items.map((entry, index) => {
+            const sectionId = group.sectionId;
+            const moveProps =
+              sectionId && onMoveShoppingRow && !tripMode && group.items.length > 1
+                ? {
+                    onMoveRow: (direction: -1 | 1) => onMoveShoppingRow(entry, direction, sectionId),
+                    canMoveUp: index > 0,
+                    canMoveDown: index < group.items.length - 1,
+                  }
+                : {};
+            return entry.group === "restock" ? (
               <ShoppingRow
                 key={entry.key}
                 entry={entry}
                 onCompleteRestock={onCompleteRestock}
                 onEditRestock={onEditRestock}
+                {...moveProps}
               />
             ) : (
-              <ShoppingRow key={entry.key} entry={entry} {...normalRowProps} />
-            ),
-          )}
+              <ShoppingRow key={entry.key} entry={entry} {...normalRowProps} {...moveProps} />
+            );
+          })}
         </div>
       ))}
     </div>
@@ -515,6 +540,9 @@ function ShoppingRow({
   onGotShopping,
   onNotFoundShopping,
   onMoveShoppingNextWeek,
+  onMoveRow,
+  canMoveUp = false,
+  canMoveDown = false,
   tripMode = false,
   tripRows = {},
   today = "",
@@ -529,6 +557,9 @@ function ShoppingRow({
   onGotShopping?: (entry: ShoppingItem) => void;
   onNotFoundShopping?: (entry: ShoppingItem) => void;
   onMoveShoppingNextWeek?: (entry: ShoppingItem) => void;
+  onMoveRow?: (direction: -1 | 1) => void;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
   tripMode?: boolean;
   tripRows?: Record<string, ShoppingTripDraftRow>;
   today?: string;
@@ -544,7 +575,10 @@ function ShoppingRow({
   const tripQuantityInvalid = tripTicked && parseTripBoughtQuantity(tripQuantity) === null;
   const tripExpiry = tripRow?.newExpiry ?? "";
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line/60 px-3.5 py-3 last:border-b-0">
+    <div
+      data-shopping-row-key={entry.key}
+      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line/60 px-3.5 py-3 last:border-b-0"
+    >
       {!isRestock && tripMode && onToggleTripRow ? (
         <label className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center">
           <input
@@ -677,6 +711,30 @@ function ShoppingRow({
         >
           Remove
         </button>
+      ) : null}
+      {!tripMode && onMoveRow ? (
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => onMoveRow(-1)}
+            disabled={!canMoveUp}
+            aria-label={`Move ${entry.title} up`}
+            title="Move up"
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-line text-muted transition hover:border-line-strong hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
+          >
+            <ChevronUp className="h-4 w-4" strokeWidth={2.2} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onMoveRow(1)}
+            disabled={!canMoveDown}
+            aria-label={`Move ${entry.title} down`}
+            title="Move down"
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-line text-muted transition hover:border-line-strong hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
+          >
+            <ChevronDown className="h-4 w-4" strokeWidth={2.2} />
+          </button>
+        </div>
       ) : null}
       {!isRestock && !isManual && !tripMode && onGotShopping && onNotFoundShopping ? (
         <div className="flex shrink-0 items-center gap-1.5">

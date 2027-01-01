@@ -15,6 +15,8 @@ import {
 } from "@/lib/kept-undo-catalog";
 import { KEPT_UNDO_TTL_MS, type KeptUndoOutcome } from "@/lib/kept-undo";
 import type { PantryStoredSections } from "@/lib/pantry-store";
+import type { PantryWeekPlan } from "@/lib/pantry-week-plan";
+import type { ShoppingOrderState } from "@/lib/shopping-order";
 import type { ReminderHistoryEntry } from "@/lib/reminder-history";
 import {
   applyRestoreUndoRecord,
@@ -41,6 +43,8 @@ interface UseRestoreUndoOptions {
   commit: (next: PersistedState) => void;
   getPantrySections: () => PantryStoredSections;
   setPantrySections: (sections: PantryStoredSections) => void;
+  setWeekPlan: (next: PantryWeekPlan) => void;
+  setShoppingOrder: (next: ShoppingOrderState) => void;
   getReminderEntries: () => ReminderHistoryEntry[];
   setReminderEntries: (next: ReminderHistoryEntry[]) => void;
   getReviewEntries: () => ReviewMoveLogEntry[];
@@ -59,6 +63,8 @@ export function useRestoreUndo({
   commit,
   getPantrySections,
   setPantrySections,
+  setWeekPlan,
+  setShoppingOrder,
   getReminderEntries,
   setReminderEntries,
   getReviewEntries,
@@ -187,6 +193,8 @@ export function useRestoreUndo({
           shoppingState: sections.shoppingState,
           shoppingExtras: sections.shoppingExtras,
         });
+        setWeekPlan(sections.weekPlan);
+        setShoppingOrder(sections.shoppingOrder);
       },
       writeStorage: restoreBrowserStorageValue,
       applyKeptUndos: (kept) => {
@@ -197,7 +205,16 @@ export function useRestoreUndo({
     clearBrowserStorageValue(RESTORE_UNDO_STORAGE_KEY);
     updateRecord(null);
     return { undone: true };
-  }, [commit, clearKeptUndos, setReviewEntries, setReminderEntries, setPantrySections, updateRecord]);
+  }, [
+    commit,
+    clearKeptUndos,
+    setReviewEntries,
+    setReminderEntries,
+    setPantrySections,
+    setWeekPlan,
+    setShoppingOrder,
+    updateRecord,
+  ]);
 
   const undo = React.useCallback(
     (expectedToken?: string): boolean => undoWithReason(expectedToken).undone,
