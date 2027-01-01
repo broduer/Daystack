@@ -26,6 +26,8 @@ import {
   type ShoppingOrderState,
 } from "../lib/shopping-order";
 import { emptyReset, serializeBackup } from "../lib/storage";
+import { buildWeekDigest } from "../lib/week-digest";
+import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, emptyWeekDigestArchive, saveWeekDigestToArchive, serializeWeekDigestArchive } from "../lib/week-digest-archive";
 import {
   byAria,
   buttonByText,
@@ -191,6 +193,35 @@ async function clickChoice(
 }
 
 describe("backup version 6 with shop order and week plan", () => {
+  it("previews saved digests and aborts restore if the archive write fails", async () => {
+    const fixture = makeFixture();
+    seedFixture(fixture);
+    const archive = saveWeekDigestToArchive(emptyWeekDigestArchive(), buildWeekDigest([], [], fixture.now), fixture.now, "imported").archive;
+    const localArchive = saveWeekDigestToArchive(emptyWeekDigestArchive(), buildWeekDigest([], [], fixture.now), fixture.now, "local").archive;
+    const localRaw = serializeWeekDigestArchive(localArchive);
+    window.localStorage.setItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY, localRaw);
+    const raw = serializeBackup({ items: fixture.backupItems, reset: emptyReset(fixture.now) }, fixture.now, { weekDigestArchive: archive });
+    const captured = { api: null as ReturnType<typeof useApp> | null };
+    const container = await mountBackup(captured);
+    const dialog = await pickBackupFile(container, raw);
+    expect(byAria("Saved week digests restore choice", dialog)).toBeTruthy();
+    expect(byAria("Saved week digests preview", dialog).textContent).toContain(archive.entries[0]!.digest.rangeLabel);
+    const original = Storage.prototype.setItem;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    Storage.prototype.setItem = function (key, value) {
+      if (key === WEEK_DIGEST_ARCHIVE_STORAGE_KEY) throw new Error("Quota exceeded");
+      return original.call(this, key, value);
+    };
+    try {
+      await React.act(async () => { buttonByText("Restore backup", dialog).click(); });
+      expect(captured.api!.items.map((item) => item.id).sort()).toEqual(["milk", "pasta"]);
+      expect(window.localStorage.getItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)).toBe(localRaw);
+      expect(captured.api!.restoreUndo).toBeNull();
+    } finally {
+      Storage.prototype.setItem = original;
+      warn.mockRestore();
+    }
+  });
   it("previews and restores both sections by default, then Undo brings the old ones back", async () => {
     const fixture = makeFixture();
     seedFixture(fixture);
@@ -247,6 +278,22 @@ describe("backup version 6 with shop order and week plan", () => {
     expect(parseShoppingOrder(window.localStorage.getItem(SHOPPING_ORDER_STORAGE_KEY))).toEqual(
       fixture.localOrder,
     );
+  });
+
+  it("restores saved digests from backup and returns the old archive with Restore Undo", async () => {
+    const fixture = makeFixture();
+    seedFixture(fixture);
+    const saved = saveWeekDigestToArchive(emptyWeekDigestArchive(), buildWeekDigest([], [], fixture.now), fixture.now, "imported").archive;
+    const local = saveWeekDigestToArchive(emptyWeekDigestArchive(), buildWeekDigest(fixture.localItems, [], fixture.now), fixture.now, "local").archive;
+    window.localStorage.setItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY, serializeWeekDigestArchive(local));
+    const raw = serializeBackup({ items: fixture.backupItems, reset: emptyReset(fixture.now) }, fixture.now, { weekDigestArchive: saved });
+    const captured = { api: null as ReturnType<typeof useApp> | null };
+    const container = await mountBackup(captured);
+    const dialog = await pickBackupFile(container, raw);
+    await React.act(async () => { buttonByText("Restore backup", dialog).click(); });
+    expect(window.localStorage.getItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)).toBe(serializeWeekDigestArchive(saved));
+    await React.act(async () => { expect(captured.api!.undoRestore()).toBe(true); });
+    expect(window.localStorage.getItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)).toBe(serializeWeekDigestArchive(local));
   });
 
   it("keeps the local week plan and shop order when Keep is chosen for both sections", async () => {

@@ -260,6 +260,26 @@ describe("week plan Cooked drawdown", () => {
     expect(restored.shoppingExtras).toEqual(data.shoppingExtras);
   });
 
+  it("preserves later changes to existing unrelated items when undoing Cooked", () => {
+    const { data, dayKey } = plannedDay();
+    const rice = makeScenarioItem(NOW, {
+      id: "rice",
+      title: "Rice",
+      quantity: 4,
+      expiresAt: new Date(NOW.getTime() + 20 * DAY).toISOString(),
+    });
+    const outcome = applyCookWeekPlanDay({ ...data, items: [...data.items, rice] }, dayKey, NOW, () => "cook-rice");
+    if (!outcome.ok) throw new Error("cook failed");
+    const changed = {
+      ...outcome.data,
+      items: outcome.data.items.map((item) => item.id === "rice" ? { ...item, quantity: 7 } : item),
+    };
+    expect(isPantryWeekPlanChangeUsable(changed, outcome.change)).toBe(true);
+    const restored = undoPantryWeekPlanChange(changed, outcome.change);
+    expect(restored.items.find((item) => item.id === "rice")?.quantity).toBe(7);
+    expect(restored.items.find((item) => item.id === "pasta")?.quantity).toBe(1);
+  });
+
   it("keeps cooked stock and history through the kept action store round trip", () => {
     const { data, dayKey } = plannedDay();
     const outcome = applyCookWeekPlanDay(data, dayKey, NOW, () => "cook-store");

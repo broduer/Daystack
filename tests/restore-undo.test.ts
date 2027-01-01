@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { emptyWeekDigestArchive } from "../lib/week-digest-archive";
 import { CALENDAR_STORAGE_KEY, serializeCalendarSettings } from "../lib/ics-settings";
 import { FOCUS_GOAL_STORAGE_KEY, serializeFocusGoal } from "../lib/focus-goal";
 import { FOCUS_HEATMAP_STORAGE_KEY, serializeFocusHeatmapRange } from "../lib/focus-heatmap";
@@ -153,6 +154,7 @@ function makeSections(overrides: Partial<LocalBackupState> = {}): LocalBackupSta
     calendarReminderMinutes: 1440,
     weekPlan: emptyPantryWeekPlan(),
     shoppingOrder: emptyShoppingOrder(),
+    weekDigestArchive: emptyWeekDigestArchive(),
     ...overrides,
   };
 }
@@ -238,14 +240,14 @@ describe("restore Undo", () => {
     expect(writes.get(CALENDAR_STORAGE_KEY)).toBe(
       serializeCalendarSettings({ version: 1, reminderMinutes: 1440 }),
     );
-    expect(calls.writes).toHaveLength(5);
+    expect(calls.writes).toHaveLength(6);
 
     // The saved copy is cleared after Undo, so a second Undo does nothing.
     expect(storage.data.has(RESTORE_UNDO_STORAGE_KEY)).toBe(false);
     expect(undoStoredRestore(storage, hooks, new Date(NOW.getTime() + 60 * 60 * 1000))).toBe(false);
     expect(calls.main).toHaveLength(1);
     expect(calls.sections).toHaveLength(1);
-    expect(calls.writes).toHaveLength(5);
+    expect(calls.writes).toHaveLength(6);
   });
 
   it("refuses Undo at 24 hours, removes the saved copy, and rejects a future time", () => {
@@ -319,7 +321,7 @@ describe("restore Undo", () => {
     applyRestoreUndoRecord(record, hooks);
     expect(calls.main).toHaveLength(1);
     expect(calls.sections).toHaveLength(1);
-    expect(calls.writes).toHaveLength(5);
+    expect(calls.writes).toHaveLength(6);
     clearStoredRestoreUndo(storage);
     expect(storage.data.size).toBe(0);
     expect(backupExtrasFromLocal(makeSections()).focusGoalMinutes).toBe(45);
@@ -358,7 +360,7 @@ describe("restore Undo", () => {
     const { calls, hooks } = spyHooks();
     applyRestoreUndoRecord(record, hooks);
     expect(calls.kept).toEqual([kept]);
-    expect(calls.writes).toHaveLength(5);
+    expect(calls.writes).toHaveLength(6);
 
     // Older saved copies without the extra field still load and clear cleanly.
     const legacy = JSON.parse(serializeRestoreUndo(record)) as Record<string, unknown>;

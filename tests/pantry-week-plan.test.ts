@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   applyAddWeekPlanMissing,
   applyAssignWeekPlanItem,
@@ -8,6 +8,8 @@ import {
   emptyPantryWeekPlan,
   isPantryWeekPlanChangeUsable,
   PANTRY_WEEK_PLAN_STORAGE_KEY,
+  pantryWeekPlanBackupSchema,
+  pantryWeekPlanUndoSchema,
   parsePantryWeekPlan,
   serializePantryWeekPlan,
   suggestedWeekPlanDayKey,
@@ -20,7 +22,7 @@ import {
   weekPlanStartKey,
   type PantryWeekPlanData,
 } from "../lib/pantry-week-plan";
-import { createPantryWeekPlanUndoRecord } from "../lib/kept-action-undo";
+import { createPantryWeekPlanUndoRecord, pantryWeekPlanUndoStore } from "../lib/kept-action-undo";
 import { emptyShoppingExtras } from "../lib/shopping-extras";
 import { makeScenarioItem } from "./helpers/kept-undo-scenarios";
 
@@ -49,6 +51,27 @@ function makeData(overrides: Partial<PantryWeekPlanData> = {}): PantryWeekPlanDa
 }
 
 describe("pantry use-it-up week plan", () => {
+  it("requires an ID maker when assigning food", () => {
+    expectTypeOf<Parameters<typeof applyAssignWeekPlanItem>["length"]>().toEqualTypeOf<5>();
+  });
+
+  it("uses distinct IDs for missing extras when assigning food", () => {
+    const pasta = makePasta();
+    const bread = makePasta({ id: "bread", title: "Bread" });
+    let nextId = 0;
+    const makeId = () => `extra-${++nextId}`;
+    const data = makeData({ items: [pasta, bread] });
+    const first = applyAssignWeekPlanItem(data, "pasta", weekPlanDayKeys(NOW)[0]!, NOW, makeId);
+    if (!first.ok) throw new Error("first assignment failed");
+    const second = applyAssignWeekPlanItem(first.data, "bread", weekPlanDayKeys(NOW)[1]!, NOW, makeId);
+    if (!second.ok) throw new Error("second assignment failed");
+    expect(second.data.shoppingExtras.extras.map((extra) => [extra.id, extra.title])).toEqual([
+      ["extra-1", "Pasta sauce"],
+      ["extra-2", "Eggs"],
+    ]);
+    expect(undoPantryWeekPlanChange(second.data, second.change).shoppingExtras).toEqual(first.data.shoppingExtras);
+  });
+
   it("finds stocked food expiring in the next 7 days, including overdue rows", () => {
     const overdue = makePasta({
       id: "yogurt",
@@ -151,7 +174,7 @@ describe("pantry use-it-up week plan", () => {
     const first = applyPlanUseItUpWeek(data, NOW, () => "extra-1");
     if (!first.ok) throw new Error("plan failed");
     const target = days[6]!;
-    const moved = applyAssignWeekPlanItem(first.data, "pasta", target, NOW);
+    const moved = applyAssignWeekPlanItem(first.data, "pasta", target, NOW, () => "extra-2");
     expect(moved.ok).toBe(true);
     if (!moved.ok) return;
     expect(moved.data.weekPlan?.days[target]).toEqual(["pasta"]);
@@ -159,11 +182,11 @@ describe("pantry use-it-up week plan", () => {
     expect(moved.addedCount).toBe(0);
     expect(isPantryWeekPlanChangeUsable(moved.data, moved.change)).toBe(true);
 
-    expect(applyAssignWeekPlanItem(moved.data, "pasta", target, NOW)).toEqual({
+    expect(applyAssignWeekPlanItem(moved.data, "pasta", target, NOW, () => "extra-2")).toEqual({
       ok: false,
       error: "This food is already planned for that day.",
     });
-    expect(applyAssignWeekPlanItem(moved.data, "pasta", "2027-02-01", NOW)).toEqual({
+    expect(applyAssignWeekPlanItem(moved.data, "pasta", "2027-02-01", NOW, () => "extra-2")).toEqual({
       ok: false,
       error: "Pick a day in the next 7 days.",
     });
@@ -173,6 +196,7 @@ describe("pantry use-it-up week plan", () => {
         "pasta",
         target,
         NOW,
+        () => "extra-2",
       ),
     ).toEqual({
       ok: false,
@@ -229,7 +253,7 @@ describe("pantry use-it-up week plan", () => {
         days: { [target]: fullDayIds },
       },
     });
-    expect(applyAssignWeekPlanItem(data, "pasta", target, NOW)).toEqual({
+    expect(applyAssignWeekPlanItem(data, "pasta", target, NOW, () => "extra-1")).toEqual({
       ok: false,
       error: "That day already has 50 planned rows. Pick another day.",
     });
@@ -241,7 +265,7 @@ describe("pantry use-it-up week plan", () => {
     const first = applyPlanUseItUpWeek(data, NOW, () => "extra-1");
     if (!first.ok) throw new Error("plan failed");
     const target = weekPlanDayKeys(NOW)[6]!;
-    const second = applyAssignWeekPlanItem(first.data, "pasta", target, NOW);
+    const second = applyAssignWeekPlanItem(first.data, "pasta", target, NOW, () => "extra-2");
     if (!second.ok) throw new Error("assign failed");
     expect(isPantryWeekPlanChangeUsable(first.data, second.change)).toBe(false);
 
@@ -251,6 +275,30 @@ describe("pantry use-it-up week plan", () => {
     const undoneAll = undoPantryWeekPlanChange(undone, first.change);
     expect(undoneAll.weekPlan).toEqual(emptyPantryWeekPlan());
     expect(undoneAll.shoppingExtras).toEqual(emptyShoppingExtras());
+  });
+
+  it("keeps older Undo records and copied weeks while preserving date validation", () => {
+    const plan = {
+      version: 1 as const,
+      startKey: weekPlanStartKey(NOW),
+      days: { [weekPlanDayKeys(NOW)[0]!]: ["pasta"] },
+      nextWeek: { startKey: "2027-01-06", days: { "2027-01-06": ["pasta"] }, addedExtras: ["extra-1"] },
+    };
+    const raw = JSON.stringify({
+      version: 1,
+      savedAt: NOW.toISOString(),
+      title: "Week plan",
+      payload: { change: { planBefore: emptyPantryWeekPlan(), planAfter: plan, extrasBefore: [], extrasAfter: [] } },
+    });
+    const parsed = pantryWeekPlanUndoStore.parse(raw, NOW);
+    expect(parsed?.payload.change.planAfter.nextWeek).toEqual(plan.nextWeek);
+    expect(parsed?.payload.change.addedIngredients).toEqual([]);
+    expect(parsed?.payload.change.updatedIngredients).toEqual([]);
+    expect(parsed?.payload.change.removedIngredients).toEqual([]);
+    expect(pantryWeekPlanBackupSchema.safeParse(plan).success).toBe(true);
+    expect(pantryWeekPlanBackupSchema.safeParse({ ...plan, startKey: "bad-date" }).success).toBe(false);
+    expect(pantryWeekPlanUndoSchema.safeParse({ ...plan, startKey: "bad-date" }).success).toBe(true);
+    expect(pantryWeekPlanUndoSchema.safeParse({ ...plan, startKey: "too-long-date" }).success).toBe(false);
   });
 
   it("round-trips the offline plan and falls back on bad storage", () => {

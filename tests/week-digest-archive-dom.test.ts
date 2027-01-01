@@ -11,6 +11,11 @@ import { ToastProvider } from "../components/ui/toast";
 import { WeekView } from "../components/week-view";
 import { addDays, formatShortDate, toDateInputValue } from "../lib/dates";
 import { getWeekDays } from "../lib/week";
+import { PANTRY_WEEK_PLAN_STORAGE_KEY, applyCookWeekPlanDay, serializePantryWeekPlan, weekPlanDayKeys, weekPlanStartKey } from "../lib/pantry-week-plan";
+import { createPantryWeekPlanUndoRecord, pantryWeekPlanUndoStore, PANTRY_WEEK_PLAN_UNDO_STORAGE_KEY } from "../lib/kept-action-undo";
+import { emptyShoppingExtras } from "../lib/shopping-extras";
+import { emptyRestockState } from "../lib/pantry";
+import { emptyShoppingState } from "../lib/shopping";
 import { serializeReviewMoveLog, REVIEW_MOVE_LOG_STORAGE_KEY } from "../lib/review-log";
 import {
   parseWeekDigestArchive,
@@ -139,6 +144,62 @@ function seedWeek() {
 }
 
 describe("Week digest copy and archive UI", () => {
+  it("includes the live plan in the preview, print sheet, copied text, and saved snapshot", async () => {
+    const now = new Date();
+    const pasta = makeScenarioItem(now, { id: "pasta", title: "Pasta", quantity: 2 });
+    const dayKey = weekPlanDayKeys(now)[0]!;
+    seedStorage({
+      ...buildKeptUndoBaseStorage(now, [pasta]),
+      [PANTRY_WEEK_PLAN_STORAGE_KEY]: serializePantryWeekPlan({
+        version: 1, startKey: weekPlanStartKey(now), days: { [dayKey]: ["pasta"] },
+      }),
+    });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    await mountWeek();
+    await React.act(async () => { byAria("Open week digest print sheet", document.body).click(); });
+    const dialog = openDialog();
+    const preview = dialog.querySelector('[aria-label="Week plan summary"]');
+    expect(preview?.textContent).toContain("Use-it-up Pasta");
+    expect(preview?.textContent).toContain("Missing ingredients: Pasta sauce");
+    expect(preview?.textContent).toContain("Recorded cooked food rows this week: 0");
+    expect(dialog.querySelector("[data-print-week-digest]")?.textContent).toContain("Use-it-up Pasta");
+    await React.act(async () => { buttonByText("Copy as text", dialog).click(); await Promise.resolve(); });
+    expect(writeText.mock.calls[0]?.[0]).toContain("Missing ingredients: Pasta sauce");
+    await React.act(async () => { buttonByText("Save digest", dialog).click(); });
+    const saved = parseWeekDigestArchive(window.localStorage.getItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY));
+    expect(saved.entries[0]?.digest.weekPlan?.days[0]).toMatchObject({ id: dayKey, detail: "Use-it-up Pasta · 1 serving" });
+    expect(saved.entries[0]?.digest.weekPlan?.missingIngredients).toEqual(["Pasta sauce"]);
+    const details = Array.from(dialog.querySelectorAll<HTMLDetailsElement>('[data-week-digest-archive-entry] details'))
+      .find((entry) => entry.querySelector("summary")?.textContent?.includes("Saved week plan"));
+    expect(details?.querySelector("summary")?.textContent).toContain("Saved week plan");
+    expect(details?.textContent).toContain("Use-it-up Pasta");
+  });
+  it("shows only a usable Cooked Undo and freezes its count in the snapshot", async () => {
+    const now = new Date();
+    const pasta = makeScenarioItem(now, { id: "pasta", title: "Pasta", quantity: 3 });
+    const dayKey = weekPlanDayKeys(now)[0]!;
+    const base = {
+      items: [pasta], itemHistory: [], restockState: emptyRestockState(), shoppingState: emptyShoppingState(),
+      shoppingExtras: emptyShoppingExtras(), weekPlan: { version: 1 as const, startKey: weekPlanStartKey(now), days: { [dayKey]: ["pasta"] } },
+    };
+    const cooked = applyCookWeekPlanDay(base, dayKey, now, () => "cooked-history");
+    if (!cooked.ok) throw new Error("cook failed");
+    const rawUndo = pantryWeekPlanUndoStore.serialize(createPantryWeekPlanUndoRecord({ change: cooked.change }, now));
+    seedStorage({
+      ...buildKeptUndoBaseStorage(now, cooked.data.items, cooked.data),
+      [PANTRY_WEEK_PLAN_STORAGE_KEY]: serializePantryWeekPlan(cooked.data.weekPlan),
+      [PANTRY_WEEK_PLAN_UNDO_STORAGE_KEY]: rawUndo,
+    });
+    await mountWeek();
+    await React.act(async () => { byAria("Open week digest print sheet", document.body).click(); });
+    const dialog = openDialog();
+    expect(dialog.querySelector('[aria-label="Week plan summary"]')?.textContent).toContain("Recorded cooked food rows this week: 1");
+    await React.act(async () => { buttonByText("Save digest", dialog).click(); });
+    const saved = parseWeekDigestArchive(window.localStorage.getItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY));
+    expect(saved.entries[0]?.digest.weekPlan?.cookedCount).toBe(1);
+  });
+
   it("copies plain text, saves and updates the week, removes with Undo, and keeps the archive over reload", async () => {
     const weekRangeLabel = seedWeek();
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -253,6 +314,24 @@ describe("Week digest copy and archive UI", () => {
     expect(dialog.querySelectorAll("[data-week-digest-archive-entry]")).toHaveLength(1);
     expect(dialog.textContent).toContain(weekRangeLabel);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("refuses to overwrite another tab's digest when undoing a removal", async () => {
+    seedWeek();
+    await mountWeek();
+    await React.act(async () => { byAria("Open week digest print sheet", document.body).click(); });
+    const dialog = openDialog();
+    await React.act(async () => { buttonByText("Save digest", dialog).click(); });
+    await React.act(async () => { dialog.querySelector<HTMLButtonElement>('button[aria-label^="Remove saved digest for"]')!.click(); });
+    const newer = { version: 1, entries: [{ id: "newer", savedAt: new Date().toISOString(), digest: {
+      rangeLabel: "New week", madeLabel: "Today", overdue: [], dueThisWeek: [], loopsClosed: [], savings: 0,
+      savingsLabel: "$0", moveLog: [], counts: { overdue: 0, dueThisWeek: 0, loopsClosed: 0, moveLog: 0 },
+    } }] };
+    const raw = JSON.stringify(newer);
+    window.localStorage.setItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY, raw);
+    await React.act(async () => { (byAria("Undo removing saved digest", dialog) as HTMLButtonElement).click(); });
+    expect(window.localStorage.getItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)).toBe(raw);
+    expect(dialog.querySelector('[data-week-digest-status="danger"]')?.textContent).toContain("changed");
   });
 
   it("keeps the archive unchanged and says so when browser storage refuses the save", async () => {

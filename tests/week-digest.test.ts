@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { formatShortDate, fromDateInputValue } from "../lib/dates";
 import type { ReviewMoveLogEntry } from "../lib/review-log";
-import { buildWeekDigest } from "../lib/week-digest";
+import { buildWeekDigest, formatWeekDigestText } from "../lib/week-digest";
+import { applyCookWeekPlanDay, weekPlanDayKeys, weekPlanStartKey } from "../lib/pantry-week-plan";
+import { emptyShoppingExtras } from "../lib/shopping-extras";
 import { makeScenarioItem } from "./helpers/kept-undo-scenarios";
 
 const NOW = new Date(2026, 11, 30, 9, 0, 0);
@@ -94,6 +96,66 @@ describe("Week digest", () => {
         )}`,
       },
     ]);
+  });
+
+  it("includes planned days and missing ingredients with the last confirmed cooked count", () => {
+    const pasta = makeScenarioItem(NOW, { id: "pasta", title: "Pasta", category: "Food", quantity: 2 });
+    const dayKey = weekPlanDayKeys(NOW)[2]!;
+    const digest = buildWeekDigest([pasta], [], NOW, {
+      weekPlan: { version: 1, startKey: weekPlanStartKey(NOW), days: { [dayKey]: ["pasta"] }, servings: { [dayKey]: 2 } },
+      lastCooked: { cooked: 2, savedAt: NOW.toISOString() },
+    });
+    expect(digest.weekPlan).toMatchObject({
+      days: [{ id: dayKey, title: "Jan 1", detail: "Use-it-up Pasta · 2 servings" }],
+      missingIngredients: ["Pasta sauce ×2"],
+      cookedCount: 2,
+      cookedDate: "Dec 30",
+    });
+    const text = formatWeekDigestText(digest);
+    expect(text).toContain("Week plan (next 7 days)");
+    expect(text).toContain("- Jan 1: Use-it-up Pasta · 2 servings");
+    expect(text).toContain("Missing ingredients: Pasta sauce ×2");
+    expect(text).toContain("Cooked action kept for Undo: 2 food rows, Dec 30");
+    expect(text).toContain("Only the latest kept Undo, for up to 24 hours; not a weekly total.");
+  });
+
+  it("does not claim a cooked total when the last kept action is unavailable", () => {
+    const digest = buildWeekDigest([], [], NOW, { weekPlan: { version: 1, startKey: "", days: {} } });
+    expect(digest.weekPlan?.days).toEqual([]);
+    expect(digest.weekPlan?.cookedCount).toBeNull();
+    expect(formatWeekDigestText(digest)).toContain("Cooked count unavailable");
+  });
+
+  it("promotes a copied plan and ignores expired plan days", () => {
+    const pasta = makeScenarioItem(NOW, { id: "pasta", title: "Pasta", category: "Food", quantity: 1 });
+    const current = weekPlanDayKeys(NOW)[0]!;
+    const old = "2026-12-23";
+    const plan = { version: 1 as const, startKey: old, days: { [old]: ["pasta"] }, nextWeek: { startKey: current, days: { [current]: ["pasta"] } } };
+    expect(buildWeekDigest([pasta], [], NOW, { weekPlan: plan }).weekPlan?.days).toHaveLength(1);
+    expect(buildWeekDigest([pasta], [], NOW, { weekPlan: { version: 1, startKey: old, days: { [old]: ["pasta"] } } }).weekPlan?.days).toEqual([]);
+  });
+
+  it("keeps all planned food on later days when the plan started yesterday", () => {
+    const items = ["one", "two", "three", "four"].map((id) => makeScenarioItem(NOW, { id, title: id, quantity: 1 }));
+    const yesterday = new Date(2026, 11, 29, 9);
+    const dayKey = weekPlanDayKeys(NOW)[1]!;
+    const digest = buildWeekDigest(items, [], NOW, {
+      weekPlan: { version: 1, startKey: weekPlanStartKey(yesterday), days: { [dayKey]: items.map((item) => item.id) } },
+    });
+    expect(digest.weekPlan?.days[0]?.detail).toContain("four");
+  });
+
+  it("counts recorded Cooked rows this week after Undo expires and excludes other Used rows", () => {
+    const pasta = makeScenarioItem(NOW, { id: "pasta", title: "Pasta", quantity: 3 });
+    const dayKey = weekPlanDayKeys(NOW)[0]!;
+    const data = { items: [pasta], shoppingExtras: emptyShoppingExtras(), itemHistory: [], weekPlan: { version: 1 as const, startKey: weekPlanStartKey(NOW), days: { [dayKey]: ["pasta"] } } };
+    const first = applyCookWeekPlanDay(data, dayKey, NOW, () => "cooked-1");
+    if (!first.ok) throw new Error("cook failed");
+    const later = new Date(NOW.getTime() + 2 * 86400000);
+    const digest = buildWeekDigest(first.data.items, [], later, { weekPlan: first.data.weekPlan!, itemHistory: first.data.itemHistory });
+    expect(digest.weekPlan?.cookedRowsThisWeek).toBe(1);
+    expect(formatWeekDigestText(digest)).toContain("Recorded cooked food rows this week: 1");
+    expect(formatWeekDigestText(digest)).toContain("last 100 item history changes");
   });
 
   it("returns a plain empty digest without changing its inputs", () => {

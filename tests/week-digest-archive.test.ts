@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ReviewMoveLogEntry } from "../lib/review-log";
 import { buildWeekDigest, formatWeekDigestText } from "../lib/week-digest";
+import { weekPlanDayKeys, weekPlanStartKey } from "../lib/pantry-week-plan";
 import {
   emptyWeekDigestArchive,
   normalizeWeekDigestArchive,
@@ -47,6 +48,13 @@ function sampleDigest() {
 }
 
 describe("Week digest plain text and local archive", () => {
+  it("keeps long planned food names when a digest is saved", () => {
+    const pasta = makeScenarioItem(NOW, { id: "long", title: "Pasta " + "x".repeat(900), quantity: 1 });
+    const key = weekPlanDayKeys(NOW)[0]!;
+    const digest = buildWeekDigest([pasta], [], NOW, { weekPlan: { version: 1, startKey: weekPlanStartKey(NOW), days: { [key]: [pasta.id] } } });
+    const archive = saveWeekDigestToArchive(emptyWeekDigestArchive(), digest, NOW, "long").archive;
+    expect(parseWeekDigestArchive(serializeWeekDigestArchive(archive)).entries[0]?.digest.weekPlan?.days[0]?.detail).toContain(pasta.title);
+  });
   it("formats the whole digest as plain text with the same sections as the sheet", () => {
     const text = formatWeekDigestText(sampleDigest());
     expect(text).toBe(
@@ -81,6 +89,36 @@ describe("Week digest plain text and local archive", () => {
     expect(text).toContain("Food saved\n$0 estimated food saved from waste.");
     expect(text).toContain("Move log (0)\nNo Week moves recorded.");
     expect(text).not.toMatch(/https?:\/\//);
+  });
+
+  it("round-trips new plan snapshots without changing older digests", () => {
+    const pasta = makeScenarioItem(NOW, { id: "pasta", title: "Pasta", quantity: 2 });
+    const digest = buildWeekDigest([pasta], [], NOW, {
+      weekPlan: { version: 1, startKey: weekPlanStartKey(NOW), days: { [weekPlanDayKeys(NOW)[0]!]: ["pasta"] } },
+      lastCooked: { cooked: 1, savedAt: NOW.toISOString() },
+    });
+    const saved = saveWeekDigestToArchive(emptyWeekDigestArchive(), digest, NOW, "plan").archive;
+    expect(parseWeekDigestArchive(serializeWeekDigestArchive(saved)).entries[0]?.digest.weekPlan).toEqual(digest.weekPlan);
+    const old = sampleDigest();
+    const parsedOld = normalizeWeekDigestArchive({ version: 1, entries: [{ id: "old", savedAt: NOW.toISOString(), digest: old }] });
+    expect(parsedOld.entries[0]?.digest).toEqual(old);
+    expect(parsedOld.entries[0]?.digest.weekPlan).toBeUndefined();
+    expect(formatWeekDigestText(parsedOld.entries[0]!.digest)).not.toContain("Week plan (next 7 days)");
+  });
+
+  it("keeps long planned meal names in a saved snapshot", () => {
+    const items = Array.from({ length: 3 }, (_, i) => makeScenarioItem(NOW, {
+      id: `food-${i}`, title: `${"X".repeat(150)} ${i}`, quantity: 1,
+    }));
+    const digest = buildWeekDigest(items, [], NOW, {
+      weekPlan: {
+        version: 1, startKey: weekPlanStartKey(NOW),
+        days: { [weekPlanDayKeys(NOW)[0]!]: items.map((item) => item.id) },
+      },
+    });
+    expect(digest.weekPlan!.days[0]!.detail.length).toBeGreaterThan(300);
+    const saved = saveWeekDigestToArchive(emptyWeekDigestArchive(), digest, NOW, "long").archive;
+    expect(parseWeekDigestArchive(serializeWeekDigestArchive(saved)).entries[0]?.digest.weekPlan).toEqual(digest.weekPlan);
   });
 
   it("saves, replaces the same week, and keeps only the four newest digests", () => {

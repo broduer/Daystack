@@ -18,6 +18,9 @@ import {
   type RestoreChoices,
 } from "../lib/backup-restore";
 import { emptyPantryWeekPlan } from "../lib/pantry-week-plan";
+import { buildBackupRestorePreview } from "../lib/backup-preview";
+import { buildWeekDigest } from "../lib/week-digest";
+import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, emptyWeekDigestArchive, saveWeekDigestToArchive } from "../lib/week-digest-archive";
 import { emptyShoppingOrder } from "../lib/shopping-order";
 import { normalizeShoppingState } from "../lib/shopping";
 import { normalizeRestockState } from "../lib/pantry";
@@ -174,6 +177,33 @@ function makeVersionFourRaw(): string {
 }
 
 describe("backup restore choices", () => {
+  it("exports, previews and restores saved digests while older files keep local digests", () => {
+    const archive = saveWeekDigestToArchive(emptyWeekDigestArchive(), buildWeekDigest([], [], NOW), NOW, "saved-1").archive;
+    const local = { ...makeLocal(), weekDigestArchive: archive };
+    const raw = serializeBackup({ items: [], reset: emptyReset(NOW) }, NOW, backupExtrasFromLocal(local));
+    const parsed = parseBackup(raw, NOW)!;
+    expect(parsed.weekDigestArchive).toEqual(archive);
+    const other = { ...makeLocal(), weekDigestArchive: emptyWeekDigestArchive() };
+    const plan = resolveBackupRestore(parsed, other);
+    expect(plan.statuses.weekDigestArchive).toBe("replaced");
+    expect(plan.storageWrites.find((write) => write.key === WEEK_DIGEST_ARCHIVE_STORAGE_KEY)?.value).toBe(JSON.stringify(archive));
+    expect(backupSectionSummaries(parsed).find((section) => section.id === "weekDigestArchive")?.count).toBe(1);
+    const preview = buildBackupRestorePreview(parsed, { items: [], reset: emptyReset(NOW), sections: other });
+    expect(preview.sections.find((section) => section.id === "weekDigestArchive")).toMatchObject({ status: "changed", total: 1 });
+    expect(resolveBackupRestore(parsed, other, { weekDigestArchive: "keep" }).sections.weekDigestArchive).toEqual(emptyWeekDigestArchive());
+    const old = JSON.parse(raw);
+    delete old.weekDigestArchive;
+    const older = parseBackup(JSON.stringify(old), NOW)!;
+    expect(older.weekDigestArchive).toBeNull();
+    expect(resolveBackupRestore(older, local).sections.weekDigestArchive).toEqual(archive);
+    expect(resolveBackupRestore(older, local).statuses.weekDigestArchive).toBe("absent");
+  });
+
+  it("rejects malformed digest archive entries instead of silently discarding them", () => {
+    const raw = JSON.parse(serializeBackup({ items: [], reset: emptyReset(NOW) }, NOW));
+    raw.weekDigestArchive = { version: 1, entries: [{ id: "bad" }] };
+    expect(parseBackup(JSON.stringify(raw), NOW)).toBeNull();
+  });
   it("reads live state and settings from storage for export", () => {
     const values = new Map<string, string>([
       [FOCUS_LOG_STORAGE_KEY, serializeFocusLog(FOCUS_ENTRIES)],
@@ -209,7 +239,7 @@ describe("backup restore choices", () => {
   it("shows counts and values for every version 6 section", () => {
     const summaries = backupSectionSummaries(makeV5Parsed());
     const byId = new Map(summaries.map((summary) => [summary.id, summary]));
-    expect(summaries).toHaveLength(13);
+    expect(summaries).toHaveLength(14);
     expect(byId.get("focusHistory")).toMatchObject({ count: 2, countLabel: "2 sessions" });
     expect(byId.get("savedSearches")).toMatchObject({ count: 1, countLabel: "1 search" });
     expect(byId.get("itemHistory")).toMatchObject({ count: 1, countLabel: "1 entry" });
@@ -278,7 +308,7 @@ describe("backup restore choices", () => {
     expect(plan.replaced).toEqual(["reviewMoveLog"]);
     expect(plan.kept).toHaveLength(12);
     expect(plan.kept).toContain("heatmapRange");
-    expect(plan.absent).toEqual([]);
+    expect(plan.absent).toEqual(["weekDigestArchive"]);
     expect(plan.sections.reviewMoveLog).toEqual(MOVES);
     expect(plan.sections.heatmapRange).toBe(local.heatmapRange);
     expect(plan.sections.focusGoalMinutes).toBe(local.focusGoalMinutes);
@@ -375,6 +405,7 @@ describe("backup restore choices", () => {
       "heatmapRange",
       "calendarReminderMinutes",
       "weekPlan",
+      "weekDigestArchive",
       "shoppingOrder",
     ]);
   });

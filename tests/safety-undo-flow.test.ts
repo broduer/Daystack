@@ -10,6 +10,8 @@ import { PANTRY_WEEK_PLAN_STORAGE_KEY, serializePantryWeekPlan } from "../lib/pa
 import { SAFETY_UNDO_STORAGE_KEY } from "../lib/safety-undo";
 import { parsePersisted, serializePersisted, STORAGE_KEY } from "../lib/storage";
 import { makeScenarioItem } from "./helpers/kept-undo-scenarios";
+import { buildWeekDigest } from "../lib/week-digest";
+import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, emptyWeekDigestArchive, saveWeekDigestToArchive, serializeWeekDigestArchive } from "../lib/week-digest-archive";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -102,6 +104,80 @@ function storedItemIds(): string[] {
 }
 
 describe("Reset All and Load Demo safety Undo", () => {
+  it("saves the digest archive before Reset All and restores it with Safety Undo", async () => {
+    seedBeforeReset();
+    const archive = saveWeekDigestToArchive(emptyWeekDigestArchive(), buildWeekDigest([], [], NOW), NOW, "saved-digest").archive;
+    const raw = serializeWeekDigestArchive(archive);
+    window.localStorage.setItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY, raw);
+    const captured = await mountApp();
+    await React.act(async () => { expect(captured.api!.resetAll()).toBe(true); });
+    expect(window.localStorage.getItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)).toBeNull();
+    await React.act(async () => { expect(captured.api!.undoSafety()).toBe(true); });
+    expect(window.localStorage.getItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)).toBe(raw);
+  });
+
+  it("keeps saved digests and cards if archive removal is blocked", async () => {
+    seedBeforeReset();
+    const archive = saveWeekDigestToArchive(emptyWeekDigestArchive(), buildWeekDigest([], [], NOW), NOW, "saved-digest").archive;
+    const raw = serializeWeekDigestArchive(archive);
+    window.localStorage.setItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY, raw);
+    const captured = await mountApp();
+    const original = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (key) {
+      if (key === WEEK_DIGEST_ARCHIVE_STORAGE_KEY) throw new Error("Blocked");
+      return original.call(this, key);
+    };
+    try {
+      await React.act(async () => { expect(captured.api!.resetAll()).toBe(false); });
+      expect(captured.api!.items.map((item) => item.id)).toEqual(["milk"]);
+      expect(window.localStorage.getItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)).toBe(raw);
+    } finally {
+      Storage.prototype.removeItem = original;
+    }
+  });
+
+  it("keeps the previous safety copy if removing the archive fails", async () => {
+    seedBeforeReset();
+    const captured = await mountApp();
+    await React.act(async () => { expect(captured.api!.loadDemo()).toBeGreaterThan(0); });
+    const previous = window.localStorage.getItem(SAFETY_UNDO_STORAGE_KEY);
+    const archive = saveWeekDigestToArchive(emptyWeekDigestArchive(), buildWeekDigest([], [], NOW), NOW, "saved").archive;
+    window.localStorage.setItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY, serializeWeekDigestArchive(archive));
+    const original = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (key) {
+      if (key === WEEK_DIGEST_ARCHIVE_STORAGE_KEY) throw new Error("Blocked");
+      return original.call(this, key);
+    };
+    try {
+      await React.act(async () => { expect(captured.api!.resetAll({ replaceSafety: true })).toBe(false); });
+      expect(window.localStorage.getItem(SAFETY_UNDO_STORAGE_KEY)).toBe(previous);
+    } finally { Storage.prototype.removeItem = original; }
+  });
+
+  it("keeps the safety copy and reset state when restoring digests fails", async () => {
+    seedBeforeReset();
+    const archive = saveWeekDigestToArchive(emptyWeekDigestArchive(), buildWeekDigest([], [], NOW), NOW, "saved-digest").archive;
+    window.localStorage.setItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY, serializeWeekDigestArchive(archive));
+    const captured = await mountApp();
+    await React.act(async () => { expect(captured.api!.resetAll()).toBe(true); });
+    const original = Storage.prototype.setItem;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    Storage.prototype.setItem = function (key, value) {
+      if (key === WEEK_DIGEST_ARCHIVE_STORAGE_KEY) throw new Error("Quota exceeded");
+      return original.call(this, key, value);
+    };
+    try {
+      await React.act(async () => { expect(captured.api!.undoSafety()).toBe(false); });
+      expect(captured.api!.items).toEqual([]);
+      expect(window.localStorage.getItem(SAFETY_UNDO_STORAGE_KEY)).not.toBeNull();
+      expect(window.localStorage.getItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)).toBeNull();
+    } finally {
+      Storage.prototype.setItem = original;
+      warn.mockRestore();
+    }
+    await React.act(async () => { expect(captured.api!.undoSafety()).toBe(true); });
+    expect(window.localStorage.getItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)).toBe(serializeWeekDigestArchive(archive));
+  });
   it("Reset All keeps one 24-hour copy and Undo restores cards and sections", async () => {
     seedBeforeReset();
     const captured = await mountApp();
