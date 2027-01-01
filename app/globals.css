@@ -287,7 +287,6 @@
   }
 
   input[type="date"]::-webkit-calendar-picker-indicator {
-    filter: invert(0.85);
     opacity: 0.7;
     cursor: pointer;
   }
