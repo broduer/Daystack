@@ -270,10 +270,38 @@ describe("Backup card status", () => {
     }
   });
 
-  it("clears an active snooze on Load Demo and Reset All", async () => {
+  it.each([1, 30] as const)("offers a %i-day snooze with the chosen due date and clears it on export", async (days) => {
+    const restoreDownload = stubDownload();
+    try {
+    const now = new Date();
+    seedStorage({
+      ...buildKeptUndoBaseStorage(now, [makeScenarioItem(now)]),
+      [BACKUP_HEALTH_STORAGE_KEY]: serializeBackupHealth(backupHealthRecord(addDays(now, -31))),
+    });
+    const container = await mountBackup();
+    const control = byAria(`Snooze backup reminder for ${days} ${days === 1 ? "day" : "days"}`, container);
+    expect(control.tagName).toBe("BUTTON");
+    expect(control.className).toContain("h-11");
+    control.focus();
+    expect(document.activeElement).toBe(control);
+    await React.act(async () => { control.click(); });
+    expect(byAria("Backup status", container).textContent).toContain(formatShortDate(addDays(now, days)));
+    expect(document.activeElement).toBe(byAria("Backup status", container));
+    const saved = parseBackupHealth(window.localStorage.getItem(BACKUP_HEALTH_STORAGE_KEY));
+    expect(Math.abs(new Date(saved!.snoozedUntil!).getTime() - addDays(now, days).getTime())).toBeLessThan(60_000);
+    for (const choice of [1, 7, 30]) {
+      expect(container.querySelector(`[aria-label="Snooze backup reminder for ${choice} ${choice === 1 ? "day" : "days"}"]`)).toBeNull();
+    }
+    await React.act(async () => { buttonByText("Export backup", container).click(); });
+    expect(parseBackupHealth(window.localStorage.getItem(BACKUP_HEALTH_STORAGE_KEY))?.snoozedUntil).toBeUndefined();
+    expect(byAria("Backup status", container).textContent).toContain("Last backup: today");
+    } finally { restoreDownload(); }
+  });
+
+  it.each([1, 7, 30] as const)("clears an active %i-day snooze on Load Demo and Reset All", async (days) => {
     const now = new Date();
     const due = backupHealthRecord(addDays(now, -31));
-    const snoozed = snoozeBackupReminder(due, now)!;
+    const snoozed = snoozeBackupReminder(due, now, days)!;
     seedStorage({
       ...buildKeptUndoBaseStorage(now, [makeScenarioItem(now)]),
       [BACKUP_HEALTH_STORAGE_KEY]: serializeBackupHealth(snoozed),
@@ -329,6 +357,29 @@ describe("Backup card status", () => {
     expect(byAria("Snooze backup reminder for 7 days", container)).toBeTruthy();
   });
 
+  it("reschedules a 30-day reminder after the maximum timer delay", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const now = new Date();
+    const snoozed = snoozeBackupReminder(backupHealthRecord(addDays(now, -31)), now, 30)!;
+    seedStorage({
+      ...buildKeptUndoBaseStorage(now, [makeScenarioItem(now)]),
+      [BACKUP_HEALTH_STORAGE_KEY]: serializeBackupHealth(snoozed),
+    });
+    const timerSpy = vi.spyOn(window, "setTimeout");
+    try {
+      const container = await mountBackup();
+      const first = timerSpy.mock.calls.find((call) => call[1] === 2_147_483_647);
+      expect(first).toBeTruthy();
+      vi.setSystemTime(new Date(now.getTime() + 2_147_483_647));
+      await React.act(async () => { (first![0] as () => void)(); });
+      expect(timerSpy.mock.calls.some((call) => typeof call[1] === "number" && call[1] > 0 && call[1] < 2_147_483_647)).toBe(true);
+      expect(byAria("Backup status", container).textContent).toContain("Backup reminder snoozed until");
+    } finally {
+      timerSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the due reminder unchanged when storage refuses the snooze write", async () => {
     warnSpy = spyStorageWarnings();
     try {
@@ -343,7 +394,7 @@ describe("Backup card status", () => {
 
       failAllStorageWrites();
       await React.act(async () => {
-        byAria("Snooze backup reminder for 7 days", container).click();
+        byAria("Snooze backup reminder for 30 days", container).click();
       });
 
       expect(toastByTitle("Could not snooze reminder")).toBeTruthy();

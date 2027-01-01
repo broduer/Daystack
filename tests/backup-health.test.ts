@@ -100,6 +100,20 @@ describe("backup health", () => {
     expect(status.title).toContain(formatShortDate(addDays(NOW, 7)));
   });
 
+  it.each([1, 7, 30] as const)("snoozes for %i calendar days and returns on the chosen date", (days) => {
+    const snoozed = snoozeBackupReminder(recordFrom(31), NOW, days)!;
+    const end = addDays(NOW, days);
+    expect(snoozed.snoozedUntil).toBe(end.toISOString());
+    expect(backupHealthStatus(snoozed, NOW).title).toContain(formatShortDate(end));
+    expect(backupHealthStatus(snoozed, new Date(end.getTime() - 1)).state).toBe("snoozed");
+    expect(backupHealthStatus(snoozed, end).state).toBe("due");
+    expect(parseBackupHealth(serializeBackupHealth(snoozed))).toEqual(snoozed);
+  });
+
+  it("refuses unsupported snooze lengths", () => {
+    expect(snoozeBackupReminder(recordFrom(31), NOW, 14 as 7)).toBeNull();
+  });
+
   it("only snoozes when a backup is due and already snoozed reminders cannot be snoozed again", () => {
     expect(snoozeBackupReminder(null, NOW)).toBeNull();
     expect(snoozeBackupReminder(recordFrom(2), NOW)).toBeNull();

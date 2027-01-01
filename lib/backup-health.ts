@@ -7,8 +7,10 @@ export const BACKUP_HEALTH_STORAGE_KEY = "daystack:backup-health:v1";
 /** A backup is due after this many calendar days without an export. */
 export const BACKUP_DUE_DAYS = 30;
 
-/** Days a user can snooze the due backup reminder. */
-export const BACKUP_SNOOZE_DAYS = 7;
+/** Supported reminder snoozes in calendar days. */
+export const BACKUP_SNOOZE_OPTIONS = [1, 7, 30] as const;
+export type BackupSnoozeDays = (typeof BACKUP_SNOOZE_OPTIONS)[number];
+export const BACKUP_SNOOZE_DAYS: BackupSnoozeDays = 7;
 
 export interface BackupHealthRecord {
   version: 1;
@@ -66,17 +68,21 @@ export function backupHealthRecord(now: Date): BackupHealthRecord {
 }
 
 /**
- * Pushes a due reminder back by seven days. Returns null when there is no saved
- * export yet, when the reminder is not due, or when a snooze is already active.
+ * Pushes a due reminder back by the selected number of days. Returns null when
+ * the reminder is not due, already snoozed, or the choice is unsupported.
  */
-export function snoozeBackupReminder(record: BackupHealthRecord | null, now: Date): BackupHealthRecord | null {
-  if (!record) return null;
+export function snoozeBackupReminder(
+  record: BackupHealthRecord | null,
+  now: Date,
+  days: BackupSnoozeDays = BACKUP_SNOOZE_DAYS,
+): BackupHealthRecord | null {
+  if (!record || !BACKUP_SNOOZE_OPTIONS.some((option) => option === days)) return null;
   const status = backupHealthStatus(record, now);
   if (status.state !== "due") return null;
   return {
     version: 1,
     lastExportAt: record.lastExportAt,
-    snoozedUntil: addDays(now, BACKUP_SNOOZE_DAYS).toISOString(),
+    snoozedUntil: addDays(now, days).toISOString(),
   };
 }
 

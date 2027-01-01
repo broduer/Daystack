@@ -10,13 +10,14 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import {
   BACKUP_HEALTH_STORAGE_KEY,
-  BACKUP_SNOOZE_DAYS,
+  BACKUP_SNOOZE_OPTIONS,
   backupHealthRecord,
   backupHealthStatus,
   parseBackupHealth,
   serializeBackupHealth,
   snoozeBackupReminder,
   type BackupHealthRecord,
+  type BackupSnoozeDays,
 } from "@/lib/backup-health";
 import { formatShortDate, parseIso } from "@/lib/dates";
 import { notifyBrowserStorageKey, readBrowserStorageValue } from "@/lib/browser-storage";
@@ -99,6 +100,8 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
   const { toast } = useToast();
   const { runWithKeptCopy, keptCopyActions } = useKeptActionToast();
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const backupStatusRef = React.useRef<HTMLDivElement>(null);
+  const focusBackupStatusRef = React.useRef(false);
   const [pending, setPending] = React.useState<PendingRestore | null>(null);
   const [backupHealth, setBackupHealth] = React.useState<BackupHealthRecord | null>(null);
   const [backupHealthLoaded, setBackupHealthLoaded] = React.useState(false);
@@ -118,14 +121,27 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
+  React.useEffect(() => {
+    if (!focusBackupStatusRef.current || !backupHealth?.snoozedUntil) return;
+    focusBackupStatusRef.current = false;
+    backupStatusRef.current?.focus({ preventScroll: true });
+  }, [backupHealth]);
+
   // Recompute the status when an active snooze reaches its due time while the card stays open.
   React.useEffect(() => {
     if (!backupHealth?.snoozedUntil) return;
     const until = parseIso(backupHealth.snoozedUntil);
     if (!until) return;
-    const delay = until.getTime() - Date.now();
-    if (delay <= 0) return;
-    const timer = window.setTimeout(() => setHealthTick((value) => value + 1), Math.min(delay, 2_147_483_647));
+    let timer: number | undefined;
+    const schedule = () => {
+      const delay = until.getTime() - Date.now();
+      if (delay <= 0) {
+        setHealthTick((value) => value + 1);
+        return;
+      }
+      timer = window.setTimeout(schedule, Math.min(delay, 2_147_483_647));
+    };
+    schedule();
     return () => window.clearTimeout(timer);
   }, [backupHealth]);
 
@@ -136,7 +152,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     try {
       backup = exportBackup();
     } catch {
-      toast({ title: "Could not export backup", description: "Saved digests could not be read. Check browser storage and try again.", tone: "danger" });
+      toast({ title: "Could not export backup", description: "Saved archives could not be read. Check browser storage and try again.", tone: "danger" });
       return;
     }
     const blob = new Blob([backup], { type: "application/json" });
@@ -167,10 +183,10 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     });
   };
 
-  const handleSnooze = () => {
+  const handleSnooze = (days: BackupSnoozeDays) => {
     if (!hydrated || !backupHealth) return;
     const now = new Date();
-    const record = snoozeBackupReminder(backupHealth, now);
+    const record = snoozeBackupReminder(backupHealth, now, days);
     if (!record) {
       toast({
         title: "Could not snooze reminder",
@@ -186,6 +202,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     });
     // A failed write already shows the one shared storage-full notice; keep the due reminder as is.
     if (!ok) return;
+    focusBackupStatusRef.current = true;
     setBackupHealth(record);
     setBackupHealthLoaded(true);
     notifyBrowserStorageKey(BACKUP_HEALTH_STORAGE_KEY, saved);
@@ -194,7 +211,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       title: "Backup reminder snoozed",
       description: until
         ? `The reminder comes back on ${formatShortDate(until)}. Exporting a backup clears the snooze early.`
-        : `The reminder is paused for ${BACKUP_SNOOZE_DAYS} days. Exporting a backup clears the snooze early.`,
+        : `The reminder is paused for ${days} ${days === 1 ? "day" : "days"}. Exporting a backup clears the snooze early.`,
       tone: "success",
     });
   };
@@ -242,7 +259,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
         session: createRestoreSession(parsed, defaultRestoreChoices(parsed)),
       });
     } catch {
-      toast({ title: "Could not open restore preview", description: "Saved digests could not be read. Check browser storage and try again.", tone: "danger" });
+      toast({ title: "Could not open restore preview", description: "Saved archives could not be read. Check browser storage and try again.", tone: "danger" });
     }
   };
 
@@ -296,7 +313,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     if (count === null) {
       toast({
         title: "Could not restore that backup",
-        description: "The backup could not be applied. Check browser storage and try again. Nothing was changed.",
+        description: "The backup could not be applied. Check browser storage and try again. Review your saved archives in case a storage rollback failed.",
         tone: "danger",
       });
       return;
@@ -460,15 +477,17 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
         <p className="mt-2 text-xs leading-relaxed text-faint">
           Saved only in this browser. The backup holds cards, the Sunday Reset checklist, focus history, saved
           searches, item history, reminder history, restock cards, shopping marks, shopping extras, shop order,
-          week plan, the review move log, focus goal, heatmap range, and calendar reminder. Download a JSON copy
+          week plan, saved week digests, the shopping trip archive, the review move log, focus goal, heatmap range, and calendar reminder. Download a JSON copy
           to keep your stack safe or move it later.
         </p>
         {healthStatus ? (
           <div
+            ref={backupStatusRef}
             role="status"
             aria-label="Backup status"
+            tabIndex={-1}
             className={cn(
-              "mt-3.5 rounded-2xl border px-3.5 py-3",
+              "mt-3.5 rounded-2xl border px-3.5 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
               healthStatus.state === "due"
                 ? "border-warn/30 bg-warn/[0.07]"
                 : "border-line/70 bg-canvas/30",
@@ -481,18 +500,23 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
           </div>
         ) : null}
         {healthStatus?.state === "due" ? (
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={handleSnooze}
-            disabled={!hydrated}
-            aria-label={`Snooze backup reminder for ${BACKUP_SNOOZE_DAYS} days`}
-            className="mt-2.5 h-11 w-full px-3 text-xs"
-          >
-            <Clock className="h-3.5 w-3.5" strokeWidth={2} />
-            Snooze {BACKUP_SNOOZE_DAYS} days
-          </Button>
+          <div role="group" aria-label="Snooze backup reminder" className="mt-2.5 flex flex-wrap gap-2">
+            {BACKUP_SNOOZE_OPTIONS.map((days) => (
+              <Button
+                key={days}
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => handleSnooze(days)}
+                disabled={!hydrated}
+                aria-label={`Snooze backup reminder for ${days} ${days === 1 ? "day" : "days"}`}
+                className="h-11 min-w-0 flex-1 whitespace-nowrap px-3 text-xs"
+              >
+                <Clock className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                Snooze {days} {days === 1 ? "day" : "days"}
+              </Button>
+            ))}
+          </div>
         ) : null}
         <div className="mt-3.5 grid grid-cols-2 gap-2">
           <Button
