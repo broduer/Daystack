@@ -15,7 +15,7 @@ import {
   serializeBackupHealth,
   snoozeBackupReminder,
 } from "../lib/backup-health";
-import { addDays, formatShortDate } from "../lib/dates";
+import { addDays, formatShortDate, startOfDay, toDateInputValue } from "../lib/dates";
 import {
   allowStorageWrites,
   byAria,
@@ -407,5 +407,77 @@ describe("Backup card status", () => {
     } finally {
       allowStorageWrites();
     }
+  });
+});
+
+describe("Changing an active backup snooze", () => {
+  async function mountSnoozed(now: Date) {
+    const snoozed = snoozeBackupReminder(backupHealthRecord(addDays(now, -31)), now, 7)!;
+    seedStorage({
+      ...buildKeptUndoBaseStorage(now, [makeScenarioItem(now)]),
+      [BACKUP_HEALTH_STORAGE_KEY]: serializeBackupHealth(snoozed),
+    });
+    return { container: await mountBackup(), raw: serializeBackupHealth(snoozed) };
+  }
+
+  async function pickDate(container: HTMLElement, value: string) {
+    const input = byAria("Change backup snooze", container).querySelector<HTMLInputElement>('input[type="date"]')!;
+    await React.act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("changes the date and keeps the last backup time", async () => {
+    const now = new Date();
+    const { container } = await mountSnoozed(now);
+    const change = buttonByText("Change date", container);
+    expect(change.disabled).toBe(true);
+    const target = addDays(now, 12);
+    await pickDate(container, toDateInputValue(target));
+    expect(change.disabled).toBe(false);
+    await React.act(async () => change.click());
+
+    const status = byAria("Backup status", container);
+    expect(status.textContent).toContain(`Backup reminder snoozed until ${formatShortDate(target)}`);
+    expect(document.activeElement).toBe(status);
+    expect(toastByTitle("Reminder date changed").textContent).toContain(formatShortDate(target));
+    expect(parseBackupHealth(window.localStorage.getItem(BACKUP_HEALTH_STORAGE_KEY))).toEqual({
+      version: 1,
+      lastExportAt: addDays(now, -31).toISOString(),
+      snoozedUntil: startOfDay(target).toISOString(),
+    });
+  });
+
+  it("ends the snooze and shows the due reminder with its snooze choices", async () => {
+    const { container } = await mountSnoozed(new Date());
+    await React.act(async () => buttonByText("End snooze", container).click());
+    const status = byAria("Backup status", container);
+    expect(status.textContent).toContain("Last backup: 31 days ago");
+    expect(document.activeElement).toBe(status);
+    expect(byAria("Snooze backup reminder for 1 day", container)).toBeTruthy();
+    expect(container.querySelector('[aria-label="Change backup snooze"]')).toBeNull();
+    expect(parseBackupHealth(window.localStorage.getItem(BACKUP_HEALTH_STORAGE_KEY))?.snoozedUntil).toBeUndefined();
+  });
+
+  it("does not overwrite a backup another tab just exported", async () => {
+    const now = new Date();
+    const { container } = await mountSnoozed(now);
+    const fresh = serializeBackupHealth(backupHealthRecord(now));
+    window.localStorage.setItem(BACKUP_HEALTH_STORAGE_KEY, fresh);
+    await React.act(async () => buttonByText("End snooze", container).click());
+    expect(window.localStorage.getItem(BACKUP_HEALTH_STORAGE_KEY)).toBe(fresh);
+    expect(byAria("Backup status", container).textContent).toContain("Last backup: today");
+    expect(toastByTitle("Could not end the snooze")).toBeTruthy();
+  });
+
+  it("keeps the snooze when storage refuses the change", async () => {
+    warnSpy = spyStorageWarnings();
+    const { container, raw } = await mountSnoozed(new Date());
+    failAllStorageWrites();
+    await React.act(async () => buttonByText("End snooze", container).click());
+    expect(toastByTitle("Could not end the snooze")).toBeTruthy();
+    expect(byAria("Backup status", container).textContent).toContain("Backup reminder snoozed until");
+    expect(window.localStorage.getItem(BACKUP_HEALTH_STORAGE_KEY)).toBe(raw);
   });
 });

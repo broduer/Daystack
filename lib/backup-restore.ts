@@ -53,7 +53,7 @@ import {
   type ShoppingOrderState,
 } from "./shopping-order";
 import type { BackupExtras, ParsedBackup } from "./storage";
-import { SHOPPING_TRIP_ARCHIVE_LIMIT, SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, emptyShoppingTripArchive, normalizeShoppingTripArchive, serializeShoppingTripArchive, type ShoppingTripArchive } from "./shopping-trip-archive";
+import { SHOPPING_TRIP_ARCHIVE_LIMIT, SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, emptyShoppingTripArchive, mergeShoppingTripArchives, normalizeShoppingTripArchive, serializeShoppingTripArchive, type ShoppingTripArchive } from "./shopping-trip-archive";
 import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, emptyWeekDigestArchive, normalizeWeekDigestArchive, parseWeekDigestArchive, serializeWeekDigestArchive, type WeekDigestArchive } from "./week-digest-archive";
 
 export const BACKUP_SECTION_IDS = [
@@ -94,9 +94,16 @@ export const BACKUP_SECTION_LABELS: Record<BackupSectionId, string> = {
   weekDigestArchive: "Saved week digests",
   shoppingTripArchive: "Shopping trip archive",
 };
-export type RestoreChoice = "replace" | "keep";
-export type RestoreChoices = Partial<Record<BackupSectionId, RestoreChoice>>;
-export type RestoreStatus = "replaced" | "kept" | "absent";
+export type RestoreChoice = "replace" | "keep" | "merge";
+/** Only the shopping trip archive can be merged. */
+export type RestoreChoices = Partial<Record<Exclude<BackupSectionId, "shoppingTripArchive">, "replace" | "keep">> & {
+  shoppingTripArchive?: RestoreChoice;
+};
+export type RestoreStatus = "replaced" | "merged" | "kept" | "absent";
+
+export function restoreChoicesForSection(id: BackupSectionId): readonly RestoreChoice[] {
+  return id === "shoppingTripArchive" ? ["replace", "merge", "keep"] : ["replace", "keep"];
+}
 
 export interface LocalBackupState {
   focusHistory: FocusLogEntry[];
@@ -132,6 +139,7 @@ export interface BackupRestorePlan {
   sections: LocalBackupState;
   statuses: Record<BackupSectionId, RestoreStatus>;
   replaced: BackupSectionId[];
+  merged: BackupSectionId[];
   kept: BackupSectionId[];
   absent: BackupSectionId[];
   /** Only sections stored outside AppProvider state need a direct storage write. */
@@ -218,16 +226,18 @@ function decideSection<T>(
   localValue: T,
   choice: RestoreChoice | undefined,
   normalize: (value: T) => T = (value) => value,
+  merge?: (local: T, backup: T) => T,
 ): SectionDecision<T> {
   if (backupValue === null) return { value: localValue, status: "absent" };
   if (choice === "keep") return { value: localValue, status: "kept" };
+  if (choice === "merge" && merge) return { value: merge(localValue, backupValue), status: "merged" };
   return { value: normalize(backupValue), status: "replaced" };
 }
 
 /**
- * Resolves every backup section using its Replace or Keep choice. Sections
+ * Resolves every backup section using its Replace, Merge, or Keep choice. Sections
  * missing from an older file always keep their local copy. Only sections
- * replaced by the file produce storage writes.
+ * replaced or merged from the file produce storage writes.
  */
 export function resolveBackupRestore(
   parsed: ParsedBackup,
@@ -296,6 +306,7 @@ export function resolveBackupRestore(
     local.shoppingTripArchive ?? emptyShoppingTripArchive(),
     choices.shoppingTripArchive,
     normalizeShoppingTripArchive,
+    (device, backup) => mergeShoppingTripArchives(device, backup).archive,
   );
 
   const pantryChoices: PantrySectionChoices = {
@@ -352,17 +363,18 @@ export function resolveBackupRestore(
   };
 
   const replaced = BACKUP_SECTION_IDS.filter((id) => statuses[id] === "replaced");
+  const merged = BACKUP_SECTION_IDS.filter((id) => statuses[id] === "merged");
   const kept = BACKUP_SECTION_IDS.filter((id) => statuses[id] === "kept");
   const absent = BACKUP_SECTION_IDS.filter((id) => statuses[id] === "absent");
 
   const storageWrites: BackupStorageWrite[] = [];
   for (const id of BACKUP_SECTION_IDS) {
-    if (statuses[id] !== "replaced") continue;
+    if (statuses[id] !== "replaced" && statuses[id] !== "merged") continue;
     const write = backupStorageWriteForSection(id, sections);
     if (write) storageWrites.push(write);
   }
 
-  return { sections, statuses, replaced, kept, absent, storageWrites };
+  return { sections, statuses, replaced, merged, kept, absent, storageWrites };
 }
 
 /** Storage write for the five sections stored outside AppProvider state. */

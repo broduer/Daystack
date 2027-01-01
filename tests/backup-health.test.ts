@@ -4,6 +4,9 @@ import {
   BACKUP_SNOOZE_DAYS,
   backupHealthRecord,
   backupHealthStatus,
+  backupSnoozeDateRange,
+  changeBackupSnooze,
+  endBackupSnooze,
   parseBackupHealth,
   serializeBackupHealth,
   snoozeBackupReminder,
@@ -172,5 +175,33 @@ describe("backup health", () => {
       JSON.stringify({ version: 1, lastExportAt: NOW.toISOString(), snoozedUntil: null }),
     );
     expect(nullSnooze).toEqual({ version: 1, lastExportAt: NOW.toISOString() });
+  });
+});
+
+describe("changing an active snooze", () => {
+  const now = new Date(2027, 0, 1, 15);
+  const exported = new Date(2026, 10, 1).toISOString();
+  const snoozed = { version: 1 as const, lastExportAt: exported, snoozedUntil: new Date(2027, 0, 8, 15).toISOString() };
+
+  it("moves the reminder to the start of a date from tomorrow to 30 days ahead", () => {
+    expect(backupSnoozeDateRange(now)).toEqual({ min: "2027-01-02", max: "2027-01-31" });
+    expect(changeBackupSnooze(snoozed, now, "2027-01-02")?.snoozedUntil).toBe(new Date(2027, 0, 2).toISOString());
+    expect(changeBackupSnooze(snoozed, now, "2027-01-31")?.snoozedUntil).toBe(new Date(2027, 0, 31).toISOString());
+    for (const bad of ["2027-01-01", "2027-02-01", "", "2027-02-31", "soon"]) {
+      expect(changeBackupSnooze(snoozed, now, bad)).toBeNull();
+    }
+  });
+
+  it("ends the snooze so the reminder is due again", () => {
+    const ended = endBackupSnooze(snoozed, now);
+    expect(ended).toEqual({ version: 1, lastExportAt: exported });
+    expect(backupHealthStatus(ended, now).state).toBe("due");
+  });
+
+  it("does nothing without an active snooze", () => {
+    for (const record of [null, { version: 1 as const, lastExportAt: exported }, backupHealthRecord(now)]) {
+      expect(changeBackupSnooze(record, now, "2027-01-05")).toBeNull();
+      expect(endBackupSnooze(record, now)).toBeNull();
+    }
   });
 });

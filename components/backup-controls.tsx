@@ -13,18 +13,24 @@ import {
   BACKUP_SNOOZE_OPTIONS,
   backupHealthRecord,
   backupHealthStatus,
+  backupSnoozeDateRange,
+  changeBackupSnooze,
+  endBackupSnooze,
   parseBackupHealth,
   serializeBackupHealth,
   snoozeBackupReminder,
   type BackupHealthRecord,
   type BackupSnoozeDays,
 } from "@/lib/backup-health";
-import { formatShortDate, parseIso } from "@/lib/dates";
+import { formatShortDate, parseIso, toDateInputValue } from "@/lib/dates";
+import { ShoppingTripMergePreview } from "@/components/shopping-trip-merge-preview";
 import { notifyBrowserStorageKey, readBrowserStorageValue } from "@/lib/browser-storage";
+import { emptyShoppingTripArchive } from "@/lib/shopping-trip-archive";
 import { BACKUP_MAX_BYTES, backupFilename, parseBackup, type ParsedBackup } from "@/lib/storage";
 import { writeLocalStorageValue } from "@/lib/storage-write";
 import {
   backupSectionSummaries,
+  restoreChoicesForSection,
   type BackupSectionId,
   type RestoreChoice,
   type RestoreChoices,
@@ -42,6 +48,8 @@ interface PendingRestore {
   name: string;
   session: BackupRestoreSession;
 }
+
+const RESTORE_CHOICE_LABELS: Record<RestoreChoice, string> = { replace: "Replace", merge: "Merge", keep: "Keep" };
 
 function joinAnd(parts: string[]): string {
   if (parts.length <= 1) return parts.join("");
@@ -71,21 +79,23 @@ function pendingSummary(parsed: ParsedBackup): string {
 function restoreOutcomeText(
   parsed: ParsedBackup,
   choices: RestoreChoices,
-): { replaced: string[]; kept: string[] } {
+): { replaced: string[]; merged: string[]; kept: string[] } {
   const summaries = backupSectionSummaries(parsed);
   const replaced: string[] = [];
+  const merged: string[] = [];
   const kept: string[] = [];
   for (const summary of summaries) {
     if (summary.count === null || choices[summary.id] === "keep") kept.push(summary.label);
+    else if (choices[summary.id] === "merge") merged.push(summary.label);
     else replaced.push(summary.label);
   }
-  return { replaced, kept };
+  return { replaced, merged, kept };
 }
 
 /**
  * Local-only backup and restore. Export downloads a JSON file. Restore checks
  * the file with the storage schema, shows counts and a Replace or Keep choice
- * for every section, and asks before replacing local data.
+ * for every section (trips can also be merged), and asks before replacing local data.
  */
 export function BackupControls({ variant = "card" }: { variant?: "card" | "compact" }) {
   const {
@@ -106,6 +116,9 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
   const [backupHealth, setBackupHealth] = React.useState<BackupHealthRecord | null>(null);
   const [backupHealthLoaded, setBackupHealthLoaded] = React.useState(false);
   const [, setHealthTick] = React.useState(0);
+  // The date being picked for an active snooze; null shows the saved date.
+  const [snoozeDraft, setSnoozeDraft] = React.useState<string | null>(null);
+  const snoozeDateId = React.useId();
 
   React.useEffect(() => {
     const sync = () => {
@@ -122,7 +135,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
   }, []);
 
   React.useEffect(() => {
-    if (!focusBackupStatusRef.current || !backupHealth?.snoozedUntil) return;
+    if (!focusBackupStatusRef.current) return;
     focusBackupStatusRef.current = false;
     backupStatusRef.current?.focus({ preventScroll: true });
   }, [backupHealth]);
@@ -183,10 +196,68 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     });
   };
 
+  // Another tab may have exported or snoozed since this card last rendered.
+  const latestBackupHealth = () => parseBackupHealth(readBrowserStorageValue(BACKUP_HEALTH_STORAGE_KEY));
+
+  const saveSnoozeRecord = (record: BackupHealthRecord, title: string): boolean => {
+    const saved = serializeBackupHealth(record);
+    const ok = writeLocalStorageValue(BACKUP_HEALTH_STORAGE_KEY, saved, {
+      title,
+      warnLabel: "[daystack] Could not save backup reminder snooze.",
+    });
+    // A failed write already shows the one shared storage-full notice; keep the reminder as is.
+    if (!ok) return false;
+    focusBackupStatusRef.current = true;
+    setSnoozeDraft(null);
+    setBackupHealth(record);
+    setBackupHealthLoaded(true);
+    notifyBrowserStorageKey(BACKUP_HEALTH_STORAGE_KEY, saved);
+    return true;
+  };
+
+  const showSnoozeEnded = (title: string) => {
+    setBackupHealth(latestBackupHealth());
+    setSnoozeDraft(null);
+    toast({ title, description: "The reminder is no longer snoozed. Check the backup status above.", tone: "danger" });
+  };
+
+  const handleChangeSnooze = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!hydrated || !snoozeDraft) return;
+    const now = new Date();
+    const latest = latestBackupHealth();
+    const record = changeBackupSnooze(latest, now, snoozeDraft);
+    if (!record) {
+      if (backupHealthStatus(latest, now).state !== "snoozed") {
+        showSnoozeEnded("Could not change the date");
+        return;
+      }
+      toast({ title: "Could not change the date", description: "Pick a date from tomorrow to 30 days ahead.", tone: "danger" });
+      return;
+    }
+    if (!saveSnoozeRecord(record, "Could not change the date")) return;
+    toast({
+      title: "Reminder date changed",
+      description: `The backup reminder comes back on ${formatShortDate(new Date(record.snoozedUntil!))}.`,
+      tone: "success",
+    });
+  };
+
+  const handleEndSnooze = () => {
+    if (!hydrated) return;
+    const record = endBackupSnooze(latestBackupHealth(), new Date());
+    if (!record) {
+      showSnoozeEnded("Could not end the snooze");
+      return;
+    }
+    if (!saveSnoozeRecord(record, "Could not end the snooze")) return;
+    toast({ title: "Backup reminder is back", description: "Export a backup, or snooze it again.", tone: "success" });
+  };
+
   const handleSnooze = (days: BackupSnoozeDays) => {
     if (!hydrated || !backupHealth) return;
     const now = new Date();
-    const record = snoozeBackupReminder(backupHealth, now, days);
+    const record = snoozeBackupReminder(latestBackupHealth(), now, days);
     if (!record) {
       toast({
         title: "Could not snooze reminder",
@@ -195,17 +266,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       });
       return;
     }
-    const saved = serializeBackupHealth(record);
-    const ok = writeLocalStorageValue(BACKUP_HEALTH_STORAGE_KEY, saved, {
-      title: "Could not snooze reminder",
-      warnLabel: "[daystack] Could not save backup reminder snooze.",
-    });
-    // A failed write already shows the one shared storage-full notice; keep the due reminder as is.
-    if (!ok) return;
-    focusBackupStatusRef.current = true;
-    setBackupHealth(record);
-    setBackupHealthLoaded(true);
-    notifyBrowserStorageKey(BACKUP_HEALTH_STORAGE_KEY, saved);
+    if (!saveSnoozeRecord(record, "Could not snooze reminder")) return;
     const until = record.snoozedUntil ? parseIso(record.snoozedUntil) : null;
     toast({
       title: "Backup reminder snoozed",
@@ -321,6 +382,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     const outcome = restoreOutcomeText(restoring.session.parsed, restoring.session.choices);
     const sectionText = [
       outcome.replaced.length > 0 ? `Replaced ${joinAnd(outcome.replaced)}.` : "",
+      outcome.merged.length > 0 ? `Merged ${joinAnd(outcome.merged)}.` : "",
       outcome.kept.length > 0 ? `Kept local ${joinAnd(outcome.kept)}.` : "",
     ]
       .filter(Boolean)
@@ -360,7 +422,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       title="Restore this backup?"
       description={
         pending
-          ? `${pending.name} has ${pendingSummary(pending.session.parsed)}. Check what will change, choose Replace or Keep for each section below, then confirm. Nothing is written until you press Restore backup.`
+          ? `${pending.name} has ${pendingSummary(pending.session.parsed)}. Check what will change, choose what to do with each section below, then confirm. Nothing is written until you press Restore backup.`
           : ""
       }
       footer={
@@ -401,7 +463,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
                         aria-label={`${summary.label} restore choice`}
                         className="inline-flex shrink-0 rounded-full border border-line bg-canvas/50 p-0.5"
                       >
-                        {(["replace", "keep"] as const).map((option) => {
+                        {restoreChoicesForSection(summary.id).map((option) => {
                           const selected = choice === option;
                           return (
                             <button
@@ -416,13 +478,19 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
                                   : "text-muted hover:bg-white/[0.05] hover:text-ink",
                               )}
                             >
-                              {option === "replace" ? "Replace" : "Keep"}
+                              {RESTORE_CHOICE_LABELS[option]}
                             </button>
                           );
                         })}
                       </div>
                     ) : null}
                   </div>
+                  {choice === "merge" && summary.id === "shoppingTripArchive" && pending.session.parsed.shoppingTripArchive ? (
+                    <ShoppingTripMergePreview
+                      device={pending.session.local.sections.shoppingTripArchive ?? emptyShoppingTripArchive()}
+                      backup={pending.session.parsed.shoppingTripArchive}
+                    />
+                  ) : null}
                 </div>
               );
             })}
@@ -517,6 +585,44 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
               </Button>
             ))}
           </div>
+        ) : null}
+        {healthStatus?.state === "snoozed" && healthStatus.snoozedUntil ? (
+          <form onSubmit={handleChangeSnooze} aria-label="Change backup snooze" className="mt-2.5">
+            <label htmlFor={snoozeDateId} className="text-[11px] font-semibold text-muted">
+              Remind me on
+            </label>
+            <input
+              id={snoozeDateId}
+              type="date"
+              required
+              {...backupSnoozeDateRange(new Date())}
+              value={snoozeDraft ?? toDateInputValue(new Date(healthStatus.snoozedUntil))}
+              onChange={(event) => setSnoozeDraft(event.target.value)}
+              disabled={!hydrated}
+              className="mt-1 h-11 w-full min-w-0 rounded-xl border border-line bg-canvas/50 px-3 text-sm text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            />
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <Button
+                type="submit"
+                variant="secondary"
+                size="sm"
+                disabled={!hydrated || !snoozeDraft || snoozeDraft === toDateInputValue(new Date(healthStatus.snoozedUntil))}
+                className="h-11 px-3 text-xs"
+              >
+                Change date
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleEndSnooze}
+                disabled={!hydrated}
+                className="h-11 px-3 text-xs"
+              >
+                End snooze
+              </Button>
+            </div>
+          </form>
         ) : null}
         <div className="mt-3.5 grid grid-cols-2 gap-2">
           <Button

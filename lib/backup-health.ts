@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { addDays, calendarDayDiff, formatShortDate, parseIso } from "./dates";
+import { addDays, calendarDayDiff, formatShortDate, fromDateInputValue, parseIso, startOfDay, toDateInputValue } from "./dates";
 
 /** Device-local key for the last backup export. It is not part of backup files. */
 export const BACKUP_HEALTH_STORAGE_KEY = "daystack:backup-health:v1";
@@ -11,6 +11,8 @@ export const BACKUP_DUE_DAYS = 30;
 export const BACKUP_SNOOZE_OPTIONS = [1, 7, 30] as const;
 export type BackupSnoozeDays = (typeof BACKUP_SNOOZE_OPTIONS)[number];
 export const BACKUP_SNOOZE_DAYS: BackupSnoozeDays = 7;
+/** A chosen date can be at most this many days ahead, like the longest snooze. */
+export const BACKUP_SNOOZE_MAX_DAYS = 30;
 
 export interface BackupHealthRecord {
   version: 1;
@@ -84,6 +86,36 @@ export function snoozeBackupReminder(
     lastExportAt: record.lastExportAt,
     snoozedUntil: addDays(now, days).toISOString(),
   };
+}
+
+/** First and last dates (yyyy-mm-dd) that can be picked for an active snooze. */
+export function backupSnoozeDateRange(now: Date): { min: string; max: string } {
+  return {
+    min: toDateInputValue(addDays(now, 1)),
+    max: toDateInputValue(addDays(now, BACKUP_SNOOZE_MAX_DAYS)),
+  };
+}
+
+/**
+ * Moves an active snooze so the reminder returns at the start of the chosen
+ * local date. Returns null when no snooze is active or the date is out of range.
+ */
+export function changeBackupSnooze(
+  record: BackupHealthRecord | null,
+  now: Date,
+  dateKey: string,
+): BackupHealthRecord | null {
+  if (!record || backupHealthStatus(record, now).state !== "snoozed") return null;
+  const date = fromDateInputValue(dateKey);
+  const { min, max } = backupSnoozeDateRange(now);
+  if (!date || dateKey < min || dateKey > max) return null;
+  return { version: 1, lastExportAt: record.lastExportAt, snoozedUntil: startOfDay(date).toISOString() };
+}
+
+/** Ends an active snooze so the reminder is due again now. Returns null when none is active. */
+export function endBackupSnooze(record: BackupHealthRecord | null, now: Date): BackupHealthRecord | null {
+  if (!record || backupHealthStatus(record, now).state !== "snoozed") return null;
+  return { version: 1, lastExportAt: record.lastExportAt };
 }
 
 /** Words for the Backup card: no backup yet, a recent export, a snoozed reminder, or a due reminder. */

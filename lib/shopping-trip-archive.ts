@@ -154,6 +154,44 @@ export function restoreShoppingTripArchive(
   return normalizeShoppingTripArchive({ version: 1, entries: [...live, ...cleared] });
 }
 
+export interface ShoppingTripMergeRow {
+  entry: ShoppingTripArchiveEntry;
+  source: "device" | "backup" | "both";
+}
+
+export interface ShoppingTripArchiveMerge {
+  archive: ShoppingTripArchive;
+  /** Trips kept after the merge, newest first. */
+  kept: ShoppingTripMergeRow[];
+  /** Older trips that do not fit in the five places. */
+  dropped: ShoppingTripMergeRow[];
+}
+
+/**
+ * Combines device and backup trips, newest first. A trip with the same id in
+ * both places is one trip, and the device copy wins.
+ */
+export function mergeShoppingTripArchives(
+  device: ShoppingTripArchive,
+  backup: ShoppingTripArchive,
+): ShoppingTripArchiveMerge {
+  const rows = new Map<string, ShoppingTripMergeRow>();
+  for (const entry of normalizeShoppingTripArchive(device).entries) rows.set(entry.id, { entry, source: "device" });
+  for (const entry of normalizeShoppingTripArchive(backup).entries) {
+    const existing = rows.get(entry.id);
+    rows.set(entry.id, existing ? { entry: existing.entry, source: "both" } : { entry, source: "backup" });
+  }
+  const sorted = [...rows.values()].sort(
+    (left, right) => new Date(right.entry.completedAt).getTime() - new Date(left.entry.completedAt).getTime(),
+  );
+  const kept = sorted.slice(0, SHOPPING_TRIP_ARCHIVE_LIMIT);
+  return {
+    archive: { version: 1, entries: kept.map((row) => row.entry) },
+    kept,
+    dropped: sorted.slice(SHOPPING_TRIP_ARCHIVE_LIMIT),
+  };
+}
+
 /** Added row wording such as “+2 cartons”. */
 export function shoppingTripArchiveRowAmount(row: ShoppingTripArchiveAddedRow): string {
   return `+${quantityLabel({ quantity: row.quantityAdded, unit: row.unit })}`;
