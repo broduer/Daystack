@@ -142,6 +142,8 @@ const SECTIONS: LocalBackupState = {
   focusGoalMinutes: 30,
   heatmapRange: 30,
   calendarReminderMinutes: 0,
+  weekPlan: emptyPantryWeekPlan(),
+  shoppingOrder: emptyShoppingOrder(),
 };
 
 function makeTripSummary(): ShoppingTripSummaryRecord {
@@ -615,7 +617,7 @@ describe("kept Undo recovery catalog", () => {
     );
     expect(byId.get("shoppingOrder")?.label).toBe("Shop order");
     expect(byId.get("shoppingOrder")?.restores).toBe(
-      "Shopping list section order and item sections",
+      "Shopping list section order, row order, and item sections",
     );
     expect(byId.get("itemHistoryRestore")?.label).toBe("Restored Pantry item");
     expect(byId.get("itemHistoryRestore")?.restores).toBe(

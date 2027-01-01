@@ -23,6 +23,8 @@ import { normalizeShoppingState, type ShoppingState } from "../lib/shopping";
 import type { ReviewMoveLogEntry } from "../lib/review-log";
 import { addDays } from "../lib/dates";
 import { createSeedItems } from "../lib/seed";
+import { normalizePantryWeekPlan, type PantryWeekPlan } from "../lib/pantry-week-plan";
+import { normalizeShoppingOrder, type ShoppingOrderState } from "../lib/shopping-order";
 
 const NOW = new Date(2026, 11, 23, 9, 0, 0);
 const DEC_25 = "2026-12-25T23:59:59.999Z";
@@ -149,6 +151,21 @@ const FOCUS_GOAL_MINUTES = 45;
 const HEATMAP_RANGE = 90 as const;
 const CALENDAR_REMINDER_MINUTES = 1440 as const;
 
+const WEEK_PLAN: PantryWeekPlan = {
+  version: 1,
+  startKey: "2026-12-21",
+  days: { "2026-12-23": ["milk"], "2026-12-24": ["milk", "pasta"] },
+  servings: { "2026-12-24": 2 },
+  addedExtras: ["extra-pasta-sauce"],
+};
+const SHOP_ORDER: ShoppingOrderState = normalizeShoppingOrder({
+  version: 1,
+  enabled: true,
+  sections: ["dairy", "produce", "frozen", "bakery", "pantry", "drinks", "household", "other"],
+  assignments: { milk: "dairy" },
+  rowOrder: { dairy: ["milk"] },
+});
+
 const BILLS_SEARCH = makeSavedSearch(
   "Open bills",
   { ...defaultSearchFilters(), query: "bill", status: "active", category: "Money" },
@@ -219,6 +236,8 @@ describe("backup history and saved searches", () => {
     expect(parsed?.focusGoalMinutes).toBeNull();
     expect(parsed?.heatmapRange).toBeNull();
     expect(parsed?.calendarReminderMinutes).toBeNull();
+    expect(parsed?.weekPlan).toBeNull();
+    expect(parsed?.shoppingOrder).toBeNull();
   });
 
   it("still restores a version 2 backup and leaves item history absent", () => {
@@ -238,9 +257,11 @@ describe("backup history and saved searches", () => {
     expect(parsed?.focusGoalMinutes).toBeNull();
     expect(parsed?.heatmapRange).toBeNull();
     expect(parsed?.calendarReminderMinutes).toBeNull();
+    expect(parsed?.weekPlan).toBeNull();
+    expect(parsed?.shoppingOrder).toBeNull();
   });
 
-  it("exports version 5 with all saved sections and round-trips it", () => {
+  it("exports version 6 with all saved sections and round-trips it", () => {
     const items = createSeedItems(NOW);
     const reset = { weekKey: "2026-12-21", done: ["bills", "meals"] };
     const raw = serializeBackup({ items, reset }, NOW, {
@@ -254,6 +275,8 @@ describe("backup history and saved searches", () => {
       focusGoalMinutes: FOCUS_GOAL_MINUTES,
       heatmapRange: HEATMAP_RANGE,
       calendarReminderMinutes: CALENDAR_REMINDER_MINUTES,
+      weekPlan: WEEK_PLAN,
+      shoppingOrder: SHOP_ORDER,
     });
     const json = JSON.parse(raw) as {
       version: number;
@@ -270,9 +293,11 @@ describe("backup history and saved searches", () => {
       focusGoalMinutes: number;
       heatmapRange: number;
       calendarReminderMinutes: number;
+      weekPlan: PantryWeekPlan;
+      shoppingOrder: ShoppingOrderState;
     };
-    expect(BACKUP_VERSION).toBe(5);
-    expect(json.version).toBe(5);
+    expect(BACKUP_VERSION).toBe(6);
+    expect(json.version).toBe(6);
     expect(Object.keys(json).sort()).toEqual([
       "calendarReminderMinutes",
       "exportedAt",
@@ -287,8 +312,10 @@ describe("backup history and saved searches", () => {
       "reviewMoveLog",
       "savedSearches",
       "shoppingExtras",
+      "shoppingOrder",
       "shoppingState",
       "version",
+      "weekPlan",
     ]);
     expect(json.focusHistory).toHaveLength(2);
     expect(json.savedSearches).toHaveLength(1);
@@ -308,10 +335,12 @@ describe("backup history and saved searches", () => {
     expect(json.focusGoalMinutes).toBe(45);
     expect(json.heatmapRange).toBe(90);
     expect(json.calendarReminderMinutes).toBe(1440);
+    expect(json.weekPlan).toEqual(normalizePantryWeekPlan(WEEK_PLAN));
+    expect(json.shoppingOrder).toEqual(SHOP_ORDER);
 
     const parsed = parseBackup(raw, NOW);
     expect(parsed).not.toBeNull();
-    expect(parsed?.version).toBe(5);
+    expect(parsed?.version).toBe(6);
     expect(parsed?.items).toEqual(items);
     expect(parsed?.reset).toEqual(reset);
     expect(parsed?.focusHistory).toHaveLength(2);
@@ -326,6 +355,37 @@ describe("backup history and saved searches", () => {
     expect(parsed?.focusGoalMinutes).toBe(45);
     expect(parsed?.heatmapRange).toBe(90);
     expect(parsed?.calendarReminderMinutes).toBe(1440);
+    expect(parsed?.weekPlan).toEqual(normalizePantryWeekPlan(WEEK_PLAN));
+    expect(parsed?.shoppingOrder).toEqual(SHOP_ORDER);
+  });
+
+  it("still imports a version 5 file and marks the week plan and shop order as absent", () => {
+    const items = createSeedItems(NOW);
+    const parsed = parseBackup(
+      JSON.stringify({
+        version: 5,
+        exportedAt: NOW.toISOString(),
+        items,
+        reset: emptyReset(NOW),
+        focusHistory: FOCUS_ENTRIES,
+        savedSearches: [BILLS_SEARCH],
+        itemHistory: HISTORY_ENTRIES,
+        reminderHistory: REMINDER_ENTRIES,
+        restockState: RESTOCK_STATE,
+        shoppingState: SHOPPING_STATE,
+        shoppingExtras: { extras: [] },
+        reviewMoveLog: REVIEW_MOVES,
+        focusGoalMinutes: FOCUS_GOAL_MINUTES,
+        heatmapRange: HEATMAP_RANGE,
+        calendarReminderMinutes: CALENDAR_REMINDER_MINUTES,
+      }),
+      NOW,
+    );
+    expect(parsed).not.toBeNull();
+    expect(parsed?.version).toBe(5);
+    expect(parsed?.weekPlan).toBeNull();
+    expect(parsed?.shoppingOrder).toBeNull();
+    expect(parsed?.reviewMoveLog?.map((entry) => entry.id)).toEqual(["move-2", "move-1"]);
   });
 
   it("still imports a version 3 file and keeps local reminder, restock, and shopping state", () => {
@@ -409,6 +469,8 @@ describe("backup history and saved searches", () => {
     expect(parsed?.focusGoalMinutes).toBeNull();
     expect(parsed?.heatmapRange).toBeNull();
     expect(parsed?.calendarReminderMinutes).toBeNull();
+    expect(parsed?.weekPlan).toBeNull();
+    expect(parsed?.shoppingOrder).toBeNull();
   });
 
   it("imports history from a backup with it and keeps local history for an older backup", () => {
@@ -570,6 +632,8 @@ describe("backup history and saved searches", () => {
       "focusGoalMinutes",
       "heatmapRange",
       "calendarReminderMinutes",
+      "weekPlan",
+      "shoppingOrder",
     ]) {
       const missing = { ...base };
       delete missing[key];
@@ -593,6 +657,24 @@ describe("backup history and saved searches", () => {
     expect(parseBackup(JSON.stringify({ ...base, focusGoalMinutes: 12.5 }), NOW)).toBeNull();
     expect(parseBackup(JSON.stringify({ ...base, heatmapRange: 14 }), NOW)).toBeNull();
     expect(parseBackup(JSON.stringify({ ...base, calendarReminderMinutes: 30 }), NOW)).toBeNull();
+    expect(
+      parseBackup(JSON.stringify({ ...base, weekPlan: { ...WEEK_PLAN, version: 2 } }), NOW),
+    ).toBeNull();
+    expect(
+      parseBackup(JSON.stringify({ ...base, weekPlan: { ...WEEK_PLAN, days: "bad" } }), NOW),
+    ).toBeNull();
+    expect(
+      parseBackup(
+        JSON.stringify({ ...base, shoppingOrder: { ...SHOP_ORDER, enabled: "yes" } }),
+        NOW,
+      ),
+    ).toBeNull();
+    expect(
+      parseBackup(
+        JSON.stringify({ ...base, shoppingOrder: { ...SHOP_ORDER, sections: "bad" } }),
+        NOW,
+      ),
+    ).toBeNull();
 
     expect(
       parseBackup(

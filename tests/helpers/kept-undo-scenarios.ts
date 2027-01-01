@@ -248,6 +248,8 @@ const EMPTY_BACKUP_SECTIONS: LocalBackupState = {
   focusGoalMinutes: 30,
   heatmapRange: 30,
   calendarReminderMinutes: 60,
+  weekPlan: emptyPantryWeekPlan(),
+  shoppingOrder: emptyShoppingOrder(),
 };
 
 function reviewMove(now: Date): ReviewMoveLogEntry {
@@ -1048,7 +1050,7 @@ export function buildKeptUndoScenario(
         noticeMessage: "Shop order is kept for Undo for 24 hours.",
         noticeAction: "Undo shop order",
         recoveryLabel: "Shop order",
-        recoveryRestores: "Shopping list section order and item sections",
+        recoveryRestores: "Shopping list section order, row order, and item sections",
         restoreExpectation: {
           shoppingOrderEnabled: false,
           shoppingOrderSections: [

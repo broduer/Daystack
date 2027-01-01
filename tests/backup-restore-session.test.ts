@@ -9,6 +9,8 @@ import {
 } from "../lib/backup-restore-session";
 import type { BackupPreviewLocal } from "../lib/backup-preview";
 import type { LocalBackupState } from "../lib/backup-restore";
+import { emptyPantryWeekPlan } from "../lib/pantry-week-plan";
+import { emptyShoppingOrder } from "../lib/shopping-order";
 import { emptyReset, parseBackup, serializeBackup } from "../lib/storage";
 import type { Item } from "../lib/types";
 
@@ -50,6 +52,8 @@ const LOCAL_SECTIONS: LocalBackupState = {
   focusGoalMinutes: 25,
   heatmapRange: 30,
   calendarReminderMinutes: 0,
+  weekPlan: emptyPantryWeekPlan(),
+  shoppingOrder: emptyShoppingOrder(),
 };
 
 function makeFixture() {

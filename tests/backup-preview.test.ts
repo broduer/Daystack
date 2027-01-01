@@ -5,6 +5,8 @@ import {
   type BackupRestorePreview,
 } from "../lib/backup-preview";
 import type { LocalBackupState } from "../lib/backup-restore";
+import { emptyPantryWeekPlan } from "../lib/pantry-week-plan";
+import { emptyShoppingOrder } from "../lib/shopping-order";
 import type { ItemHistoryEntry } from "../lib/item-history";
 import { emptyReset, parseBackup, serializeBackup } from "../lib/storage";
 import type { Item } from "../lib/types";
@@ -89,6 +91,8 @@ const LOCAL_SECTIONS: LocalBackupState = {
   focusGoalMinutes: 25,
   heatmapRange: 30,
   calendarReminderMinutes: 0,
+  weekPlan: emptyPantryWeekPlan(),
+  shoppingOrder: emptyShoppingOrder(),
 };
 
 function makeFixture() {
@@ -199,7 +203,7 @@ describe("backup restore preview", () => {
 
     expect(preview.totals).toEqual({ added: 2, removed: 3, changed: 5, total: 10 });
     expect(preview.changedSections).toBe(6);
-    expect(preview.sections).toHaveLength(13);
+    expect(preview.sections).toHaveLength(15);
   });
 
   it("reduces changes when a section is kept and leaves missing sections empty", () => {
@@ -233,6 +237,8 @@ describe("backup restore preview", () => {
       "focusGoalMinutes",
       "heatmapRange",
       "calendarReminderMinutes",
+      "weekPlan",
+      "shoppingOrder",
     ]) {
       const section = sectionById(oldPreview, id);
       expect(section.status).toBe("absent");

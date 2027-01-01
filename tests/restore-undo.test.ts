@@ -10,6 +10,8 @@ import {
   backupExtrasFromLocal,
   type LocalBackupState,
 } from "../lib/backup-restore";
+import { emptyPantryWeekPlan } from "../lib/pantry-week-plan";
+import { emptyShoppingOrder } from "../lib/shopping-order";
 import { normalizeShoppingState } from "../lib/shopping";
 import { normalizeRestockState } from "../lib/pantry";
 import type { ItemHistoryEntry } from "../lib/item-history";
@@ -149,6 +151,8 @@ function makeSections(overrides: Partial<LocalBackupState> = {}): LocalBackupSta
     focusGoalMinutes: 45,
     heatmapRange: 90,
     calendarReminderMinutes: 1440,
+    weekPlan: emptyPantryWeekPlan(),
+    shoppingOrder: emptyShoppingOrder(),
     ...overrides,
   };
 }

@@ -63,6 +63,8 @@ import {
 } from "../lib/shopping-trip";
 import { emptyReset, serializePersisted, STORAGE_KEY } from "../lib/storage";
 import type { LocalBackupState } from "../lib/backup-restore";
+import { emptyPantryWeekPlan } from "../lib/pantry-week-plan";
+import { emptyShoppingOrder } from "../lib/shopping-order";
 import type { Item } from "../lib/types";
 import { buildKeptUndoScenario } from "./helpers/kept-undo-scenarios";
 
@@ -223,6 +225,8 @@ const EMPTY_SECTIONS: LocalBackupState = {
   focusGoalMinutes: 30,
   heatmapRange: 30,
   calendarReminderMinutes: 60,
+  weekPlan: emptyPantryWeekPlan(),
+  shoppingOrder: emptyShoppingOrder(),
 };
 
 describe("Recovery Undo for every slot kind after a reload", () => {

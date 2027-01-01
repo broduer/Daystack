@@ -65,6 +65,8 @@ function makeSections(): LocalBackupState {
     focusGoalMinutes: 45,
     heatmapRange: 7,
     calendarReminderMinutes: 60,
+    weekPlan: emptyPantryWeekPlan(),
+    shoppingOrder: emptyShoppingOrder(),
   };
 }
 

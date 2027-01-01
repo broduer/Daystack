@@ -3,6 +3,8 @@ import { addDays, toDateInputValue } from "../lib/dates";
 import { keptUndoSlot } from "../lib/kept-action-slots";
 import { emptyRestockState, normalizeRestockState, shoppingListText, type ShoppingItem } from "../lib/pantry";
 import { backupSectionSummaries, resolveBackupRestore, type LocalBackupState } from "../lib/backup-restore";
+import { emptyPantryWeekPlan } from "../lib/pantry-week-plan";
+import { emptyShoppingOrder } from "../lib/shopping-order";
 import { emptyReset, parseBackup, serializeBackup } from "../lib/storage";
 import { shoppingTripKeptUndoCopyMeta } from "../lib/kept-undo-catalog";
 import {
@@ -209,6 +211,8 @@ describe("manual shopping extras", () => {
       focusGoalMinutes: 30,
       heatmapRange: 30,
       calendarReminderMinutes: 0,
+      weekPlan: emptyPantryWeekPlan(),
+      shoppingOrder: emptyShoppingOrder(),
     };
     const plan = resolveBackupRestore(parsed!, local, { shoppingExtras: "replace" });
     expect(plan.statuses.shoppingExtras).toBe("replaced");

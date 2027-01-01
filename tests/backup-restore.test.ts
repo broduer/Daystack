@@ -17,6 +17,8 @@ import {
   type LocalBackupState,
   type RestoreChoices,
 } from "../lib/backup-restore";
+import { emptyPantryWeekPlan } from "../lib/pantry-week-plan";
+import { emptyShoppingOrder } from "../lib/shopping-order";
 import { normalizeShoppingState } from "../lib/shopping";
 import { normalizeRestockState } from "../lib/pantry";
 import type { ItemHistoryEntry } from "../lib/item-history";
@@ -135,6 +137,8 @@ function makeLocal(): LocalBackupState {
     focusGoalMinutes: 25,
     heatmapRange: 7,
     calendarReminderMinutes: 60,
+    weekPlan: emptyPantryWeekPlan(),
+    shoppingOrder: emptyShoppingOrder(),
   };
 }
 
@@ -202,10 +206,10 @@ describe("backup restore choices", () => {
     });
   });
 
-  it("shows counts and values for every version 5 section", () => {
+  it("shows counts and values for every version 6 section", () => {
     const summaries = backupSectionSummaries(makeV5Parsed());
     const byId = new Map(summaries.map((summary) => [summary.id, summary]));
-    expect(summaries).toHaveLength(11);
+    expect(summaries).toHaveLength(13);
     expect(byId.get("focusHistory")).toMatchObject({ count: 2, countLabel: "2 sessions" });
     expect(byId.get("savedSearches")).toMatchObject({ count: 1, countLabel: "1 search" });
     expect(byId.get("itemHistory")).toMatchObject({ count: 1, countLabel: "1 entry" });
@@ -229,6 +233,8 @@ describe("backup restore choices", () => {
       countLabel: "1 setting",
       detail: "1 day before",
     });
+    expect(byId.get("weekPlan")).toMatchObject({ count: 0, countLabel: "0 rows" });
+    expect(byId.get("shoppingOrder")).toMatchObject({ count: 0, countLabel: "0 changes" });
   });
 
   it("counts hidden restock cards as well as bought restock rows", () => {
@@ -265,10 +271,12 @@ describe("backup restore choices", () => {
       focusGoalMinutes: "keep",
       heatmapRange: "keep",
       calendarReminderMinutes: "keep",
+      weekPlan: "keep",
+      shoppingOrder: "keep",
     };
     const plan = resolveBackupRestore(parsed, local, choices);
     expect(plan.replaced).toEqual(["reviewMoveLog"]);
-    expect(plan.kept).toHaveLength(10);
+    expect(plan.kept).toHaveLength(12);
     expect(plan.kept).toContain("heatmapRange");
     expect(plan.absent).toEqual([]);
     expect(plan.sections.reviewMoveLog).toEqual(MOVES);
@@ -276,14 +284,24 @@ describe("backup restore choices", () => {
     expect(plan.sections.focusGoalMinutes).toBe(local.focusGoalMinutes);
     expect(plan.sections.calendarReminderMinutes).toBe(local.calendarReminderMinutes);
     expect(plan.sections.focusHistory).toBe(local.focusHistory);
+    expect(plan.sections.weekPlan).toBe(local.weekPlan);
+    expect(plan.sections.shoppingOrder).toBe(local.shoppingOrder);
     expect(plan.storageWrites).toEqual([]);
   });
 
   it("writes only replaced settings to storage and defaults to replace for present sections", () => {
     const parsed = makeV5Parsed();
     const local = makeLocal();
-    const plan = resolveBackupRestore(parsed, local, { heatmapRange: "keep" });
+    const plan = resolveBackupRestore(parsed, local, {
+      heatmapRange: "keep",
+      weekPlan: "replace",
+      shoppingOrder: "replace",
+    });
     expect(plan.statuses.heatmapRange).toBe("kept");
+    expect(plan.statuses.weekPlan).toBe("replaced");
+    expect(plan.statuses.shoppingOrder).toBe("replaced");
+    expect(plan.sections.weekPlan).toEqual(emptyPantryWeekPlan());
+    expect(plan.sections.shoppingOrder).toEqual(emptyShoppingOrder());
     expect(plan.sections.heatmapRange).toBe(7);
     expect(plan.sections.focusGoalMinutes).toBe(45);
     expect(plan.sections.calendarReminderMinutes).toBe(1440);
@@ -325,6 +343,10 @@ describe("backup restore choices", () => {
     expect(plan.statuses.focusGoalMinutes).toBe("absent");
     expect(plan.statuses.heatmapRange).toBe("absent");
     expect(plan.statuses.calendarReminderMinutes).toBe("absent");
+    expect(plan.statuses.weekPlan).toBe("absent");
+    expect(plan.statuses.shoppingOrder).toBe("absent");
+    expect(plan.sections.weekPlan).toBe(local.weekPlan);
+    expect(plan.sections.shoppingOrder).toBe(local.shoppingOrder);
     expect(plan.sections.reviewMoveLog).toBe(local.reviewMoveLog);
     expect(plan.sections.focusGoalMinutes).toBe(local.focusGoalMinutes);
     expect(plan.sections.heatmapRange).toBe(local.heatmapRange);
@@ -342,12 +364,18 @@ describe("backup restore choices", () => {
     );
 
     const summaries = backupSectionSummaries(parsed!);
-    const newOnes = summaries.slice(-4);
-    expect(newOnes.map((summary) => [summary.id, summary.count, summary.countLabel])).toEqual([
-      ["reviewMoveLog", null, "Not in this file"],
-      ["focusGoalMinutes", null, "Not in this file"],
-      ["heatmapRange", null, "Not in this file"],
-      ["calendarReminderMinutes", null, "Not in this file"],
+    expect(
+      summaries
+        .filter((summary) => summary.count === null)
+        .map((summary) => summary.id),
+    ).toEqual([
+      "shoppingExtras",
+      "reviewMoveLog",
+      "focusGoalMinutes",
+      "heatmapRange",
+      "calendarReminderMinutes",
+      "weekPlan",
+      "shoppingOrder",
     ]);
   });
 });

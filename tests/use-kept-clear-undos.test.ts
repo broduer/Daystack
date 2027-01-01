@@ -5,6 +5,8 @@ import { useKeptClearUndoApi } from "../components/use-kept-clear-undos";
 import { useKeptUndoSlots } from "../components/use-kept-undo-slots";
 import { useRestoreUndo } from "../components/use-restore-undo";
 import type { LocalBackupState } from "../lib/backup-restore";
+import { emptyPantryWeekPlan } from "../lib/pantry-week-plan";
+import { emptyShoppingOrder } from "../lib/shopping-order";
 import type { ReminderHistoryEntry } from "../lib/reminder-history";
 import type { PantryStoredSections } from "../lib/pantry-store";
 import { RESTORE_UNDO_STORAGE_KEY } from "../lib/restore-undo";
@@ -62,6 +64,8 @@ const EMPTY_SECTIONS: LocalBackupState = {
   focusGoalMinutes: 30,
   heatmapRange: 30,
   calendarReminderMinutes: 0,
+  weekPlan: emptyPantryWeekPlan(),
+  shoppingOrder: emptyShoppingOrder(),
 };
 
 describe("useKeptClearUndoApi hook", () => {
@@ -169,6 +173,8 @@ describe("useRestoreUndo hook", () => {
         setPantrySections: (next) => {
           sections = { ...sections, ...next };
         },
+        setWeekPlan: () => undefined,
+        setShoppingOrder: () => undefined,
         getReminderEntries: () => EMPTY_SECTIONS.reminderHistory,
         setReminderEntries: () => undefined,
         getReviewEntries: () => EMPTY_SECTIONS.reviewMoveLog,

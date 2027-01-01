@@ -5,6 +5,11 @@ import { emptyRestockState } from "../../lib/pantry";
 import { REVIEW_MOVE_LOG_STORAGE_KEY, serializeReviewMoveLog } from "../../lib/review-log";
 import { emptyShoppingState } from "../../lib/shopping";
 import { emptyShoppingExtras } from "../../lib/shopping-extras";
+import {
+  normalizeShoppingOrder,
+  serializeShoppingOrder,
+  SHOPPING_ORDER_STORAGE_KEY,
+} from "../../lib/shopping-order";
 import { buildKeptUndoBaseStorage, makeScenarioItem } from "../helpers/kept-undo-scenarios";
 
 async function seedPantry(page: Page): Promise<void> {
@@ -803,4 +808,139 @@ test("recurring card shows last done and next due, skips this cycle by tap, and 
   expect(afterUndo?.lastDoneAt).toBe(lastDoneAt);
   await expect(page.getByRole("button", { name: "Undo repeat" })).toHaveCount(0);
   await expect(summary).toContainText(`Last done: ${formatShortDate(addDays(now, -7))}`);
+});
+
+test("shopping list rows move up and down inside a section with one Undo copy at 390px", async ({
+  page,
+}) => {
+  const now = new Date();
+  const items = [
+    makeScenarioItem(now, {
+      id: "apple",
+      title: "Apple",
+      quantity: 0,
+      lowStockThreshold: 1,
+      unit: null,
+      expiresAt: addDays(now, 5).toISOString(),
+    }),
+    makeScenarioItem(now, {
+      id: "banana",
+      title: "Banana",
+      quantity: 0,
+      lowStockThreshold: 1,
+      unit: null,
+      expiresAt: addDays(now, 5).toISOString(),
+    }),
+    makeScenarioItem(now, {
+      id: "milk",
+      title: "Milk",
+      quantity: 0,
+      lowStockThreshold: 1,
+      unit: "L",
+      expiresAt: addDays(now, 5).toISOString(),
+    }),
+  ];
+  const order = normalizeShoppingOrder({
+    version: 1,
+    enabled: true,
+    sections: ["produce", "dairy", "frozen", "bakery", "pantry", "drinks", "household", "other"],
+    assignments: { apple: "produce", banana: "produce" },
+    rowOrder: { produce: ["apple", "banana"] },
+  });
+  await seedRaw(
+    page,
+    {
+      ...buildKeptUndoBaseStorage(now, items),
+      [SHOPPING_ORDER_STORAGE_KEY]: serializeShoppingOrder(order),
+    },
+    "daystack-next-row-order-seeded",
+  );
+  await page.goto("/pantry");
+  const produceRows = page.locator(
+    '[data-shopping-section="section-produce"] [data-shopping-row-key]',
+  );
+  const rowKeys = async () =>
+    produceRows.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-shopping-row-key")));
+  await expect.poll(rowKeys).toEqual(["apple", "banana"]);
+  const storedRowOrder = async () =>
+    page.evaluate(() => {
+      const order = JSON.parse(
+        window.localStorage.getItem("daystack:shopping-order:v1") ?? "{}",
+      ) as { rowOrder?: { produce?: string[] } };
+      return order.rowOrder?.produce ?? [];
+    });
+
+  const moveUp = page.getByRole("button", { name: "Move Banana up" });
+  await moveUp.scrollIntoViewIfNeeded();
+  const box = await moveUp.boundingBox();
+  expect(box?.height).toBeGreaterThanOrEqual(44);
+  await expect(page.getByRole("button", { name: "Move Apple up" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Move Banana down" })).toBeDisabled();
+  await moveUp.click();
+  const movedToast = toastCard(page, "Moved Banana up");
+  await expect(movedToast).toContainText("Row order in Produce saved.");
+  await expect(page.getByRole("button", { name: "Undo shop order" })).toBeVisible();
+  await expect.poll(rowKeys).toEqual(["banana", "apple"]);
+  expect(await storedRowOrder()).toEqual(["banana", "apple"]);
+
+  await movedToast.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(toastCard(page, "Shop order undone")).toBeVisible();
+  await expect.poll(rowKeys).toEqual(["apple", "banana"]);
+  expect(await storedRowOrder()).toEqual(["apple", "banana"]);
+});
+
+test("week plan Cooked lowers Pantry stock, clears the day, and Undo restores it at 390px", async ({
+  page,
+}) => {
+  const now = new Date();
+  await seedItemsAt(page, [
+    makeScenarioItem(now, {
+      id: "pasta",
+      title: "Pasta",
+      locationHint: "Cupboard",
+      unit: "box",
+      quantity: 1,
+      expiresAt: addDays(now, 2).toISOString(),
+    }),
+    makeScenarioItem(now, {
+      id: "bread",
+      title: "Bread",
+      locationHint: "Cupboard",
+      unit: "loaf",
+      quantity: 3,
+      expiresAt: addDays(now, 2).toISOString(),
+    }),
+  ]);
+  await page.goto("/pantry");
+  const planButton = page.getByRole("button", { name: "Plan use-it-up week" });
+  await planButton.scrollIntoViewIfNeeded();
+  await planButton.click();
+  await expect(toastCard(page, "Use-it-up week planned · 2 rows")).toBeVisible();
+
+  const day = page.locator("[data-week-plan-day]").filter({ has: page.locator('[data-week-plan-row="pasta"]') });
+  const label = await day.getAttribute("aria-label");
+  if (!label) throw new Error("missing planned day label");
+  await page.getByRole("button", { name: `More servings for ${label}` }).click();
+  await expect(toastCard(page, `Servings set · 2 for ${label}`)).toBeVisible();
+
+  const cook = page.getByRole("button", { name: `Mark ${label} cooked` });
+  await cook.scrollIntoViewIfNeeded();
+  const box = await cook.boundingBox();
+  expect(box?.height).toBeGreaterThanOrEqual(44);
+  await cook.click();
+  const cookedToast = toastCard(page, `Cooked · ${label}`);
+  await expect(cookedToast).toContainText("Lowered 2 rows by 2 servings.");
+  await expect(page.getByRole("button", { name: "Undo week plan" })).toBeVisible();
+  await expect(page.getByLabel("Quantity: 0 boxes")).toBeVisible();
+  await expect(page.getByLabel("Quantity: 1 loaf")).toBeVisible();
+  await expect(page.locator('[data-week-plan-row="pasta"]')).toHaveCount(0);
+  await expect(page.getByRole("button", { name: `Mark ${label} cooked` })).toHaveCount(0);
+  await expect(page.getByText("Pasta sauce · added", { exact: true })).toHaveCount(0);
+
+  await cookedToast.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(toastCard(page, "Week plan undone")).toBeVisible();
+  await expect(page.getByLabel("Quantity: 1 box")).toBeVisible();
+  await expect(page.getByLabel("Quantity: 3 loaves")).toBeVisible();
+  await expect(page.locator('[data-week-plan-row="pasta"]')).toBeVisible();
+  await expect(page.getByText("Pasta sauce ×2 · added", { exact: true })).toBeVisible();
 });
