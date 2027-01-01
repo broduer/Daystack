@@ -364,6 +364,15 @@ function sectionEntities(
       };
       addDays("", plan);
       if (plan.nextWeek) addDays("next:", { ...plan.nextWeek, version: 1 });
+      if (plan.cookedLog?.length) {
+        const rows = plan.cookedLog.reduce((total, entry) => total + entry.rows, 0);
+        entities.push({
+          id: "cooked-log",
+          label: "Cooked count",
+          detail: `${rows} cooked ${rows === 1 ? "row" : "rows"}`,
+          value: plan.cookedLog,
+        });
+      }
       return entities;
     }
     case "shoppingOrder": {

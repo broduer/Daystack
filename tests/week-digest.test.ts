@@ -155,7 +155,7 @@ describe("Week digest", () => {
     const digest = buildWeekDigest(first.data.items, [], later, { weekPlan: first.data.weekPlan!, itemHistory: first.data.itemHistory });
     expect(digest.weekPlan?.cookedRowsThisWeek).toBe(1);
     expect(formatWeekDigestText(digest)).toContain("Recorded cooked food rows this week: 1");
-    expect(formatWeekDigestText(digest)).toContain("last 100 item history changes");
+    expect(formatWeekDigestText(digest)).toContain("Every Cooked day is counted from this version on.");
   });
 
   it("returns a plain empty digest without changing its inputs", () => {

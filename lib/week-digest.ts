@@ -2,7 +2,7 @@ import { endOfWeek, formatMoney, formatShortDate, fromDateInputValue, parseIso, 
 import type { ItemHistoryEntry } from "./item-history";
 import type { ReviewMoveLogEntry } from "./review-log";
 import type { Item } from "./types";
-import { buildPantryWeekPlanView, missingNeedLabel, normalizePantryWeekPlan, weekPlanDayKeys, weekPlanStartKey, type PantryWeekPlan } from "./pantry-week-plan";
+import { buildPantryWeekPlanView, cookedLogWithHistory, missingNeedLabel, normalizePantryWeekPlan, weekPlanDayKeys, weekPlanStartKey, type PantryWeekPlan } from "./pantry-week-plan";
 import { foodSavedThisWeek, getWeekDays } from "./week";
 import { buildWeekReview, dueThisWeekLabel, overdueReason } from "./week-review";
 
@@ -19,7 +19,7 @@ export interface WeekDigestPlan {
   /** Rows in the latest Cooked action still kept for Undo, not a weekly total. */
   cookedCount: number | null;
   cookedDate: string | null;
-  /** Recorded Cooked rows this calendar week; history is limited to 100 rows. */
+  /** Cooked food rows this calendar week, from the log kept with the plan. */
   cookedRowsThisWeek?: number;
 }
 
@@ -105,10 +105,12 @@ export function buildWeekDigest(
     version: 1, startKey: weekPlanStartKey(now), days: projectedDays, servings: projectedServings,
   }, now) : null;
   const lastCooked = planContext?.lastCooked;
-  const cookedRowsThisWeek = planContext?.itemHistory?.filter((entry) => {
-    const at = parseIso(entry.changedAt);
-    return entry.kind === "used" && entry.origin === "week-plan" && at !== null && at >= startOfWeek(now) && at <= endOfWeek(now) && at <= now;
-  }).length;
+  const cookedRowsThisWeek = planContext?.itemHistory || normalizedPlan?.cookedLog
+    ? cookedLogWithHistory(normalizedPlan?.cookedLog, planContext?.itemHistory).reduce((total, entry) => {
+        const at = parseIso(entry.at);
+        return at !== null && at >= startOfWeek(now) && at <= endOfWeek(now) && at <= now ? total + entry.rows : total;
+      }, 0)
+    : undefined;
   const cookedDate = lastCooked ? parseIso(lastCooked.savedAt) : null;
   const weekPlan: WeekDigestPlan | undefined = plan ? {
     days: plan.days.filter((day) => day.items.length > 0).map((day) => ({
@@ -163,7 +165,7 @@ function digestTextSection(
 }
 
 export const WEEK_DIGEST_COOKED_LIMIT = "Only the latest kept Undo, for up to 24 hours; not a weekly total.";
-export const WEEK_DIGEST_HISTORY_LIMIT = "From the last 100 item history changes. Earlier Cooked actions may not be included.";
+export const WEEK_DIGEST_HISTORY_LIMIT = "Every Cooked day is counted from this version on. Days cooked before it may be missing.";
 
 export function weekDigestCookedText(plan: WeekDigestPlan): string {
   if (plan.cookedRowsThisWeek !== undefined) {

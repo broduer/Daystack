@@ -41,7 +41,7 @@ const weekDigestSchema = z.object({
     missingIngredients: z.array(z.string().min(1).max(300)).max(50),
     cookedCount: z.number().int().min(1).max(50).nullable(),
     cookedDate: z.string().min(1).max(80).nullable(),
-    cookedRowsThisWeek: z.number().int().min(0).max(100).optional(),
+    cookedRowsThisWeek: z.number().int().min(0).max(100_000).optional(),
   }).refine((plan) => (plan.cookedCount === null) === (plan.cookedDate === null)).optional(),
   counts: z.object({
     overdue: z.number().int().min(0).max(500),

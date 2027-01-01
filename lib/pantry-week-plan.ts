@@ -29,6 +29,16 @@ export const WEEK_PLAN_DAYS = 7;
 export const WEEK_PLAN_MAX_ITEMS_PER_DAY = 50;
 export const WEEK_PLAN_MAX_SERVINGS = 12;
 
+/** Cooked counts older than this are dropped the next time a day is cooked. */
+export const COOKED_LOG_DAYS = 14;
+const COOKED_LOG_LIMIT = 200;
+
+/** One Cooked action: when it happened and how many food rows it lowered. No food names. */
+export interface CookedLogEntry {
+  at: string;
+  rows: number;
+}
+
 export interface PantryWeekPlanWeek {
   /** Local yyyy-mm-dd of the first day for this week. */
   startKey: string;
@@ -52,6 +62,8 @@ export interface PantryWeekPlan {
   addedExtras?: string[];
   /** Plan copied for the following week. It becomes active when that week starts. */
   nextWeek?: PantryWeekPlanWeek;
+  /** Recent Cooked actions, newest first. Lives with the plan so Undo and backups carry it. */
+  cookedLog?: CookedLogEntry[];
 }
 
 export const EMPTY_PANTRY_WEEK_PLAN: PantryWeekPlan = { version: 1, startKey: "", days: {} };
@@ -166,6 +178,8 @@ function weekPlanSchemas(startKey: z.ZodType<string>, nextStartKey: z.ZodType<st
       servings: servings.optional(),
       addedExtras,
       nextWeek: nextWeek.optional(),
+      // Checked row by row on read, so a bad count never loses the plan itself.
+      cookedLog: z.unknown().optional(),
     }),
   };
 }
@@ -219,6 +233,57 @@ function normalizeAddedExtras(raw: string[] | undefined): string[] | undefined {
   return ids.length > 0 ? ids : undefined;
 }
 
+const cookedLogEntrySchema = z.object({
+  at: z.string().refine((value) => !Number.isNaN(new Date(value).getTime())),
+  rows: z.number().int().min(1).max(WEEK_PLAN_MAX_ITEMS_PER_DAY * WEEK_PLAN_DAYS),
+});
+
+/** Valid Cooked entries, newest first, one per time. */
+export function normalizeCookedLog(value: unknown): CookedLogEntry[] {
+  if (!Array.isArray(value)) return [];
+  const byTime = new Map<string, CookedLogEntry>();
+  for (const raw of value) {
+    const parsed = cookedLogEntrySchema.safeParse(raw);
+    if (!parsed.success) continue;
+    const at = new Date(parsed.data.at).toISOString();
+    if (!byTime.has(at)) byTime.set(at, { at, rows: parsed.data.rows });
+  }
+  return [...byTime.values()].sort((left, right) => right.at.localeCompare(left.at)).slice(0, COOKED_LOG_LIMIT);
+}
+
+/**
+ * The kept Cooked log plus Cooked rows found only in item history, such as days
+ * cooked before the log existed. Rows from one action share a time, so an
+ * action in both places counts once.
+ */
+export function cookedLogWithHistory(
+  log: readonly CookedLogEntry[] | undefined,
+  history: readonly ItemHistoryEntry[] | undefined,
+): CookedLogEntry[] {
+  const kept = normalizeCookedLog(log);
+  const logged = new Set(kept.map((entry) => entry.at));
+  const fromHistory = new Map<string, number>();
+  for (const entry of history ?? []) {
+    if (entry.kind !== "used" || entry.origin !== "week-plan") continue;
+    const at = new Date(entry.changedAt).toISOString();
+    if (!logged.has(at)) fromHistory.set(at, (fromHistory.get(at) ?? 0) + 1);
+  }
+  return normalizeCookedLog([...kept, ...[...fromHistory].map(([at, rows]) => ({ at, rows }))]);
+}
+
+function recordCookedLog(
+  log: readonly CookedLogEntry[] | undefined,
+  historyBefore: readonly ItemHistoryEntry[],
+  rows: number,
+  now: Date,
+): CookedLogEntry[] {
+  const at = now.toISOString();
+  const cutoff = addDays(startOfDay(now), -COOKED_LOG_DAYS).getTime();
+  const recent = cookedLogWithHistory(log, historyBefore).filter((entry) => new Date(entry.at).getTime() >= cutoff);
+  const sameTime = recent.find((entry) => entry.at === at)?.rows ?? 0;
+  return normalizeCookedLog([{ at, rows: sameTime + rows }, ...recent.filter((entry) => entry.at !== at)]);
+}
+
 function normalizeNextWeek(raw: z.infer<typeof nextWeekSchema> | undefined): PantryWeekPlanWeek | undefined {
   if (!raw) return undefined;
   const days = normalizeDays(raw.days);
@@ -240,6 +305,7 @@ export function normalizePantryWeekPlan(value: unknown): PantryWeekPlan {
   const servings = normalizeServings(parsed.data.servings, days);
   const addedExtras = normalizeAddedExtras(parsed.data.addedExtras);
   const nextWeek = normalizeNextWeek(parsed.data.nextWeek);
+  const cookedLog = normalizeCookedLog(parsed.data.cookedLog);
   return {
     version: 1,
     startKey: parsed.data.startKey,
@@ -247,6 +313,7 @@ export function normalizePantryWeekPlan(value: unknown): PantryWeekPlan {
     ...(servings ? { servings } : {}),
     ...(addedExtras ? { addedExtras } : {}),
     ...(nextWeek ? { nextWeek } : {}),
+    ...(cookedLog.length > 0 ? { cookedLog } : {}),
   };
 }
 
@@ -704,16 +771,19 @@ function preservedNextWeek(rawBefore: PantryWeekPlan, startKey: string): PantryW
 function buildWeekPlanOutcome<T extends PantryWeekPlanData>(
   data: T,
   planBefore: PantryWeekPlan,
-  planAfter: PantryWeekPlan,
+  planSlice: PantryWeekPlan,
   extrasBefore: ManualShoppingExtra[],
   extrasAfter: ManualShoppingExtra[],
   ingredients: Pick<WeekPlanExtrasRefresh, "added" | "updated" | "removed">,
   options: {
     assignedCount?: number;
     cooked?: Pick<PantryWeekPlanChange, "cooked" | "itemsBefore" | "itemsAfter" | "historyBefore" | "historyAfter">;
+    cookedLog?: CookedLogEntry[];
   } = {},
 ): PantryWeekPlanOutcome<T> {
-  const { assignedCount = planRowCount(planAfter), cooked } = options;
+  const { assignedCount = planRowCount(planSlice), cooked, cookedLog = planBefore.cookedLog } = options;
+  // Edits rebuild the day slices only, so carry the Cooked log over every change.
+  const planAfter: PantryWeekPlan = cookedLog ? { ...planSlice, cookedLog } : planSlice;
   return {
     ok: true,
     data: { ...data, weekPlan: planAfter, shoppingExtras: normalizeShoppingExtras({ extras: extrasAfter }) },
@@ -769,7 +839,8 @@ export function applyPlanUseItUpWeek<T extends PantryWeekPlanData>(
     preservedNextWeek(rawBefore, startKey),
   );
   const extrasAfter = normalizeShoppingExtras({ extras: refresh.extrasAfter }).extras;
-  if (deepEqual(rawBefore, planAfter) && deepEqual(extrasBefore, extrasAfter)) {
+  const { cookedLog: _cookedLog, ...planBeforeSlice } = rawBefore;
+  if (deepEqual(planBeforeSlice, planAfter) && deepEqual(extrasBefore, extrasAfter)) {
     return { ok: false, error: "The week plan is already up to date." };
   }
   return buildWeekPlanOutcome(data, rawBefore, planAfter, extrasBefore, extrasAfter, refresh, { assignedCount });
@@ -1253,6 +1324,7 @@ export function applyCookWeekPlanDay<T extends PantryWeekPlanData>(
       historyBefore,
       historyAfter,
     },
+    cookedLog: recordCookedLog(rawBefore.cookedLog, historyBefore, assigned.length, now),
   });
 }
 
