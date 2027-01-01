@@ -96,6 +96,39 @@ export function getBrowserSessionStorage(): KeptUndoStorage | null {
   };
 }
 
+/** Writes a group of archive values before other state changes, rolling back if a write fails. */
+export function replaceBrowserStorageValues(
+  writes: ReadonlyArray<{ key: string; value: string | null }>,
+  onRollbackFailure?: () => void,
+): boolean {
+  if (typeof window === "undefined") return false;
+  const previous: Array<{ key: string; value: string | null }> = [];
+  try {
+    for (const { key } of writes) previous.push({ key, value: window.localStorage.getItem(key) });
+    for (const { key, value } of writes) {
+      if (value === null) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, value);
+    }
+  } catch (error) {
+    for (const { key, value } of previous) {
+      try {
+        if (window.localStorage.getItem(key) === value) continue;
+        if (value === null) window.localStorage.removeItem(key);
+        else window.localStorage.setItem(key, value);
+        notifyBrowserStorageKey(key, value);
+      } catch (rollbackError) {
+        onRollbackFailure?.();
+        try { notifyBrowserStorageKey(key, window.localStorage.getItem(key)); } catch { /* Storage is unavailable. */ }
+        console.warn("[daystack] Could not roll back saved data.", rollbackError);
+      }
+    }
+    console.warn("[daystack] Could not update saved data.", error);
+    return false;
+  }
+  for (const { key, value } of writes) notifyBrowserStorageKey(key, value);
+  return true;
+}
+
 // Writes a restored section and notifies this same tab's providers, since
 // browsers only send storage events to other tabs.
 export function restoreBrowserStorageValue(key: string, value: string): boolean {

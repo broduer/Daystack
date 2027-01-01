@@ -53,6 +53,7 @@ import {
   type ShoppingOrderState,
 } from "./shopping-order";
 import type { BackupExtras, ParsedBackup } from "./storage";
+import { SHOPPING_TRIP_ARCHIVE_LIMIT, SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, emptyShoppingTripArchive, normalizeShoppingTripArchive, serializeShoppingTripArchive, type ShoppingTripArchive } from "./shopping-trip-archive";
 import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, emptyWeekDigestArchive, normalizeWeekDigestArchive, parseWeekDigestArchive, serializeWeekDigestArchive, type WeekDigestArchive } from "./week-digest-archive";
 
 export const BACKUP_SECTION_IDS = [
@@ -70,6 +71,7 @@ export const BACKUP_SECTION_IDS = [
   "weekPlan",
   "shoppingOrder",
   "weekDigestArchive",
+  "shoppingTripArchive",
 ] as const;
 
 export type BackupSectionId = (typeof BACKUP_SECTION_IDS)[number];
@@ -90,6 +92,7 @@ export const BACKUP_SECTION_LABELS: Record<BackupSectionId, string> = {
   weekPlan: "Week plan",
   shoppingOrder: "Shop order",
   weekDigestArchive: "Saved week digests",
+  shoppingTripArchive: "Shopping trip archive",
 };
 export type RestoreChoice = "replace" | "keep";
 export type RestoreChoices = Partial<Record<BackupSectionId, RestoreChoice>>;
@@ -111,6 +114,7 @@ export interface LocalBackupState {
   shoppingOrder: ShoppingOrderState;
   /** Missing only in snapshots made before this section existed. */
   weekDigestArchive?: WeekDigestArchive;
+  shoppingTripArchive?: ShoppingTripArchive;
 }
 
 export interface LocalBackupLiveState {
@@ -151,6 +155,18 @@ function safeRead(read: (key: string) => string | null, key: string): string | n
   }
 }
 
+function readTripArchiveForBackup(raw: string | null): ShoppingTripArchive {
+  if (raw === null) return emptyShoppingTripArchive();
+  const value: unknown = JSON.parse(raw);
+  if (!value || typeof value !== "object") throw new Error("Invalid shopping trip archive");
+  const archive = value as { version?: unknown; entries?: unknown };
+  const normalized = normalizeShoppingTripArchive(value);
+  if (archive.version !== 1 || !Array.isArray(archive.entries) || archive.entries.length > SHOPPING_TRIP_ARCHIVE_LIMIT || normalized.entries.length !== archive.entries.length) {
+    throw new Error("Invalid shopping trip archive");
+  }
+  return normalized;
+}
+
 /** Reads all settings and logs for export or restore, mixing live state and storage. */
 export function readLocalBackupState(
   read: (key: string) => string | null,
@@ -171,6 +187,7 @@ export function readLocalBackupState(
     weekPlan: parsePantryWeekPlan(safeRead(read, PANTRY_WEEK_PLAN_STORAGE_KEY)),
     shoppingOrder: parseShoppingOrder(safeRead(read, SHOPPING_ORDER_STORAGE_KEY)),
     weekDigestArchive: parseWeekDigestArchive(read(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)),
+    shoppingTripArchive: readTripArchiveForBackup(read(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)),
   };
 }
 
@@ -190,6 +207,7 @@ export function backupExtrasFromLocal(local: LocalBackupState): BackupExtras {
     weekPlan: local.weekPlan,
     shoppingOrder: local.shoppingOrder,
     weekDigestArchive: local.weekDigestArchive,
+    shoppingTripArchive: local.shoppingTripArchive,
   };
 }
 
@@ -273,6 +291,13 @@ export function resolveBackupRestore(
     normalizeWeekDigestArchive,
   );
 
+  const tripArchive = decideSection(
+    parsed.shoppingTripArchive ?? null,
+    local.shoppingTripArchive ?? emptyShoppingTripArchive(),
+    choices.shoppingTripArchive,
+    normalizeShoppingTripArchive,
+  );
+
   const pantryChoices: PantrySectionChoices = {
     itemHistory: choices.itemHistory,
     restockState: choices.restockState,
@@ -305,6 +330,7 @@ export function resolveBackupRestore(
     weekPlan: weekPlan.value,
     shoppingOrder: shoppingOrder.value,
     weekDigestArchive: digestArchive.value,
+    shoppingTripArchive: tripArchive.value,
   };
 
   const statuses: Record<BackupSectionId, RestoreStatus> = {
@@ -322,6 +348,7 @@ export function resolveBackupRestore(
     weekPlan: weekPlan.status,
     shoppingOrder: shoppingOrder.status,
     weekDigestArchive: digestArchive.status,
+    shoppingTripArchive: tripArchive.status,
   };
 
   const replaced = BACKUP_SECTION_IDS.filter((id) => statuses[id] === "replaced");
@@ -346,6 +373,8 @@ export function backupStorageWriteForSection(
   switch (id) {
     case "weekDigestArchive":
       return { key: WEEK_DIGEST_ARCHIVE_STORAGE_KEY, value: serializeWeekDigestArchive(sections.weekDigestArchive ?? emptyWeekDigestArchive()) };
+    case "shoppingTripArchive":
+      return { key: SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, value: serializeShoppingTripArchive(sections.shoppingTripArchive ?? emptyShoppingTripArchive()) };
     case "focusHistory":
       return { key: FOCUS_LOG_STORAGE_KEY, value: serializeFocusLog(sections.focusHistory) };
     case "savedSearches":
@@ -509,6 +538,13 @@ export function backupSectionSummaries(parsed: ParsedBackup): BackupSectionSumma
       weekPlan === null
         ? null
         : `${weekPlanDays} planned ${weekPlanDays === 1 ? "day" : "days"}${weekPlan.nextWeek ? ` · next week copied (${nextWeekRows} ${nextWeekRows === 1 ? "row" : "rows"})` : ""}`,
+    ),
+    entry(
+      "shoppingTripArchive",
+      BACKUP_SECTION_LABELS.shoppingTripArchive,
+      parsed.shoppingTripArchive == null ? null : parsed.shoppingTripArchive.entries.length,
+      "trip",
+      "trips",
     ),
     entry(
       "weekDigestArchive",

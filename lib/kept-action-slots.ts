@@ -124,7 +124,10 @@ import {
   type ShoppingTripArchiveEntry,
 } from "./shopping-trip-archive";
 
-export type KeptClearSlotId = "reviewLog" | "reminderHistory" | "focusHistory" | "shoppingTripArchive";
+import { createItemHistoryClearUndoRecord, itemHistoryClearUndoStore } from "./item-history-clear-undo";
+import { normalizeItemHistory, type ItemHistoryEntry } from "./item-history";
+
+export type KeptClearSlotId = "reviewLog" | "reminderHistory" | "focusHistory" | "shoppingTripArchive" | "itemHistoryClear";
 export type KeptSlotId = PantryKeptActionId | KeptClearSlotId;
 export type KeptSlotRecord = KeptActionRecord<unknown> | KeptClearUndoRecord<unknown>;
 
@@ -136,6 +139,8 @@ export interface KeptUndoClearAccess {
   setReminderEntries?: (next: ReminderHistoryEntry[]) => void;
   getFocusEntries?: () => FocusLogEntry[];
   setFocusEntries?: (next: FocusLogEntry[]) => void;
+  getItemHistoryEntries?: () => ItemHistoryEntry[];
+  setItemHistoryEntries?: (next: ItemHistoryEntry[]) => boolean | void;
   getTripArchiveEntries?: () => ShoppingTripArchiveEntry[];
   /** Returns false when the restored archive could not be saved. */
   setTripArchiveEntries?: (next: ShoppingTripArchiveEntry[]) => boolean | void;
@@ -532,6 +537,30 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
         failureChanged: "Focus history changed while Undo was running.",
       };
     },
+  }),
+  defineClearSlot<ItemHistoryEntry>({
+    id: "itemHistoryClear",
+    store: itemHistoryClearUndoStore,
+    buildRecord: createItemHistoryClearUndoRecord,
+    apply: (access, record) => {
+      if (!access.getItemHistoryEntries || !access.setItemHistoryEntries) return false;
+      const live = access.getItemHistoryEntries();
+      if (!liveEntriesMatchCleared(live, record.entries)) return false;
+      const restored = normalizeItemHistory([...live, ...record.entries]);
+      if (!restoredAllCleared(restored, record.entries) || !restoredAllCleared(restored, live)) return false;
+      return access.setItemHistoryEntries(restored) !== false;
+    },
+    recovery: (record) => ({
+      label: "Pantry item history clear",
+      restores: `${record.entries.length} cleared item history ${record.entries.length === 1 ? "row" : "rows"}`,
+    }),
+    copyForCount: (count) => ({
+      command: `Clear item history (${count} ${count === 1 ? "row" : "rows"})`,
+      notice: { message: `${count} cleared item history ${count === 1 ? "row is" : "rows are"} kept for Undo for 24 hours.`, actionLabel: "Undo clear" },
+      success: { title: "Item history restored", description: "The cleared rows are back. Newer history stays too.", tone: "success" },
+      failureTitle: "Could not undo item history clear",
+      failureChanged: "Item history changed, or newer rows fill the 100 saved places.",
+    }),
   }),
   defineClearSlot<ShoppingTripArchiveEntry>({
     id: "shoppingTripArchive",

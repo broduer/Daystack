@@ -58,7 +58,8 @@ import {
   getBrowserUndoStorage,
   notifyBrowserStorageKey,
   readBrowserStorageValue,
-  removeBrowserStorageValueStrict,
+  readBrowserStorageValueStrict,
+  replaceBrowserStorageValues,
   restoreBrowserStorageValue,
 } from "@/lib/browser-storage";
 import { BACKUP_HEALTH_STORAGE_KEY } from "@/lib/backup-health";
@@ -146,7 +147,7 @@ import type {
   ShoppingOrderState,
 } from "@/lib/shopping-order";
 import type { ItemHistoryRestoreOutcome } from "@/lib/item-history-restore";
-import type { ItemHistoryEntry } from "@/lib/item-history";
+import { ITEM_HISTORY_STORAGE_KEY, parseItemHistory, serializeItemHistory, type ItemHistoryEntry } from "@/lib/item-history";
 import type { ShoppingState, ShoppingUndoToken } from "@/lib/shopping";
 import type {
   CompleteResult,
@@ -249,6 +250,9 @@ interface AppContextValue {
   focusHistoryUndo: KeptClearUndoInfo | null;
   /** Saves a kept copy when the focus history is cleared. */
   recordFocusHistoryClear: (entries: FocusLogEntry[]) => boolean;
+  /** The last cleared Pantry history is kept for Undo for up to 24 hours. */
+  itemHistoryClearUndo: KeptClearUndoInfo | null;
+  clearItemHistory: (expected: ItemHistoryEntry[]) => boolean;
   /** The last cleared shopping trip archive is kept for Undo for up to 24 hours. */
   shoppingTripArchiveUndo: KeptClearUndoInfo | null;
   /** Clears the saved trip archive after keeping one Undo copy. */
@@ -449,6 +453,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setReviewEntries: setReviewLogEntries,
       getReminderEntries,
       setReminderEntries,
+      getItemHistoryEntries: () => parseItemHistory(readBrowserStorageValueStrict(ITEM_HISTORY_STORAGE_KEY)),
+      setItemHistoryEntries: (entries: ItemHistoryEntry[]) => {
+        const raw = serializeItemHistory(entries);
+        const ok = writeLocalStorageValue(ITEM_HISTORY_STORAGE_KEY, raw, { warnLabel: "[daystack] Could not save item history." });
+        if (ok) notifyBrowserStorageKey(ITEM_HISTORY_STORAGE_KEY, raw);
+        return ok;
+      },
       ...focusHistoryAccess,
       ...tripArchiveAccess,
     }),
@@ -488,6 +499,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     reminderHistoryUndo,
     focusHistoryUndo,
     shoppingTripArchiveUndo,
+    itemHistoryClearUndo,
+    clearItemHistory,
     clearReviewLog,
     clearReminderHistory,
     recordFocusHistoryClear,
@@ -1114,7 +1127,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearShoppingOrderLocal();
     clearStoredShoppingTripDraft();
     clearStoredShoppingTripSummary();
-    clearBrowserStorageValue(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY);
     clearBrowserStorageValue(BACKUP_HEALTH_STORAGE_KEY);
   }, [
     clearKeptUndos,
@@ -1155,9 +1167,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (hasActiveSafetyCopy() && !options?.replaceSafety) return -1;
       const previousSafety = readBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY);
       if (!saveSafetyBeforeAction("demo")) return -1;
-      if (!removeBrowserStorageValueStrict(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)) {
-        if (previousSafety !== null) restoreBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY, previousSafety);
-        else clearBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY);
+      let rollbackFailed = false;
+      if (!replaceBrowserStorageValues([
+        { key: WEEK_DIGEST_ARCHIVE_STORAGE_KEY, value: null },
+        { key: SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, value: null },
+      ], () => { rollbackFailed = true; })) {
+        if (!rollbackFailed) {
+          if (previousSafety !== null) restoreBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY, previousSafety);
+          else clearBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY);
+        }
         return -1;
       }
       return performLoadDemo();
@@ -1170,9 +1188,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (hasActiveSafetyCopy() && !options?.replaceSafety) return false;
       const previousSafety = readBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY);
       if (!saveSafetyBeforeAction("reset")) return false;
-      if (!removeBrowserStorageValueStrict(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)) {
-        if (previousSafety !== null) restoreBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY, previousSafety);
-        else clearBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY);
+      let rollbackFailed = false;
+      if (!replaceBrowserStorageValues([
+        { key: WEEK_DIGEST_ARCHIVE_STORAGE_KEY, value: null },
+        { key: SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, value: null },
+      ], () => { rollbackFailed = true; })) {
+        if (!rollbackFailed) {
+          if (previousSafety !== null) restoreBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY, previousSafety);
+          else clearBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY);
+        }
         return false;
       }
       performResetAll();
@@ -1210,6 +1234,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       focusHistoryUndo,
       recordFocusHistoryClear,
       shoppingTripArchiveUndo,
+      itemHistoryClearUndo,
+      clearItemHistory,
       clearTripArchive,
       restockState,
       itemHistory,
@@ -1258,6 +1284,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       focusHistoryUndo,
       recordFocusHistoryClear,
       shoppingTripArchiveUndo,
+      itemHistoryClearUndo,
+      clearItemHistory,
       clearTripArchive,
       restockState,
       itemHistory,

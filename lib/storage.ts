@@ -61,6 +61,7 @@ import {
 } from "./shopping-order";
 
 import { normalizeWeekDigestArchive, type WeekDigestArchive } from "./week-digest-archive";
+import { SHOPPING_TRIP_ARCHIVE_LIMIT, normalizeShoppingTripArchive, type ShoppingTripArchive } from "./shopping-trip-archive";
 
 export const STORAGE_KEY = "daystack:v1";
 export const STORAGE_VERSION = 1;
@@ -166,6 +167,13 @@ const backupSchema = z
     calendarReminderMinutes: calendarReminderBackupSchema.optional(),
     weekPlan: pantryWeekPlanBackupSchema.optional(),
     shoppingOrder: shoppingOrderBackupSchema.optional(),
+    shoppingTripArchive: z.unknown().optional().refine((value) => {
+      if (value === undefined) return true;
+      if (!value || typeof value !== "object") return false;
+      const archive = value as { version?: unknown; entries?: unknown };
+      return archive.version === 1 && Array.isArray(archive.entries) && archive.entries.length <= SHOPPING_TRIP_ARCHIVE_LIMIT &&
+        normalizeShoppingTripArchive(value).entries.length === archive.entries.length;
+    }, { message: "Invalid shopping trip archive" }),
     weekDigestArchive: z.unknown().optional().refine((value) => {
       if (value === undefined) return true;
       if (!value || typeof value !== "object") return false;
@@ -309,6 +317,7 @@ export interface BackupExtras {
   weekPlan?: PantryWeekPlan;
   shoppingOrder?: ShoppingOrderState;
   weekDigestArchive?: WeekDigestArchive;
+  shoppingTripArchive?: ShoppingTripArchive;
 }
 
 export interface ParsedBackup extends PersistedState {
@@ -341,6 +350,8 @@ export interface ParsedBackup extends PersistedState {
   shoppingOrder: ShoppingOrderState | null;
   /** null when an older file did not include saved digests. */
   weekDigestArchive: WeekDigestArchive | null;
+  /** null when an older file did not include shopping trips. */
+  shoppingTripArchive: ShoppingTripArchive | null;
 }
 
 /** Human-readable JSON file for manual backup, version 6 with all saved sections. */
@@ -373,6 +384,7 @@ export function serializeBackup(
       weekPlan: normalizePantryWeekPlan(extras.weekPlan ?? emptyPantryWeekPlan()),
       shoppingOrder: normalizeShoppingOrder(extras.shoppingOrder ?? emptyShoppingOrder()),
       ...(extras.weekDigestArchive !== undefined ? { weekDigestArchive: normalizeWeekDigestArchive(extras.weekDigestArchive) } : {}),
+      ...(extras.shoppingTripArchive !== undefined ? { shoppingTripArchive: normalizeShoppingTripArchive(extras.shoppingTripArchive) } : {}),
     },
     null,
     2,
@@ -450,6 +462,7 @@ export function parseBackup(raw: string | null, now: Date = new Date()): ParsedB
       weekPlan,
       shoppingOrder,
       weekDigestArchive: data.weekDigestArchive === undefined ? null : normalizeWeekDigestArchive(data.weekDigestArchive),
+      shoppingTripArchive: data.shoppingTripArchive === undefined ? null : normalizeShoppingTripArchive(data.shoppingTripArchive),
     };
   } catch {
     return null;

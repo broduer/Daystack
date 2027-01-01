@@ -203,7 +203,7 @@ describe("backup restore preview", () => {
 
     expect(preview.totals).toEqual({ added: 2, removed: 3, changed: 5, total: 10 });
     expect(preview.changedSections).toBe(6);
-    expect(preview.sections).toHaveLength(16);
+    expect(preview.sections).toHaveLength(17);
   });
 
   it("reduces changes when a section is kept and leaves missing sections empty", () => {

@@ -543,6 +543,13 @@ function seedAll(storage: ReturnType<typeof fakeStorage>) {
   );
   persistStoredShoppingTripSummary(storage, makeTripSummary());
   storage.setItem(
+    KEPT_UNDO_KEYS.itemHistoryClear,
+    JSON.stringify({ version: 1, clearedAt: NOW.toISOString(), entries: [{
+      id: "history-clear", itemId: "milk", itemTitle: "Milk", changedAt: NOW.toISOString(),
+      kind: "added", quantityAdded: 1, quantityBefore: 0, quantityAfter: 1, unit: "L", expiryBefore: null, expiryAfter: null,
+    }] }),
+  );
+  storage.setItem(
     KEPT_UNDO_KEYS.shoppingTripArchive,
     JSON.stringify({
       version: 1,
@@ -575,6 +582,7 @@ describe("kept Undo recovery catalog", () => {
         "reminderHistory",
         "focusHistory",
         "shoppingTripArchive",
+        "itemHistoryClear",
         "deletedItem",
         "restock",
         "shoppingRow",
@@ -758,6 +766,7 @@ describe("kept Undo recovery catalog", () => {
         KEPT_UNDO_KEYS.reminderHistory,
         KEPT_UNDO_KEYS.focusHistory,
         KEPT_UNDO_KEYS.shoppingTripArchive,
+        KEPT_UNDO_KEYS.itemHistoryClear,
         KEPT_UNDO_KEYS.deletedItem,
         KEPT_UNDO_KEYS.restock,
         KEPT_UNDO_KEYS.shoppingRow,

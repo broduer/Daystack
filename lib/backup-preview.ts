@@ -261,6 +261,13 @@ function sectionEntities(
   itemTitles: Map<string, string>,
 ): PreviewEntity[] {
   switch (id) {
+    case "shoppingTripArchive":
+      return ((value as LocalBackupState["shoppingTripArchive"])?.entries ?? []).map((entry) => ({
+        id: entry.id,
+        label: `Shopping trip ${entry.completedAt.slice(0, 10)}`,
+        detail: `${entry.count} ${entry.count === 1 ? "row" : "rows"}`,
+        value: entry,
+      }));
     case "weekDigestArchive":
       return ((value as LocalBackupState["weekDigestArchive"])?.entries ?? []).map((entry) => ({
         id: entry.id,
@@ -544,7 +551,8 @@ export function buildLocalStatePreview(
         BACKUP_SECTION_LABELS[id],
         local.sections,
         next.sections,
-        id === "weekDigestArchive" && next.sections.weekDigestArchive === undefined ? "absent" : "replaced",
+        (id === "weekDigestArchive" && next.sections.weekDigestArchive === undefined) ||
+        (id === "shoppingTripArchive" && next.sections.shoppingTripArchive === undefined) ? "absent" : "replaced",
         itemTitles,
       ),
     ),

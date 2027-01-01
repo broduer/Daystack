@@ -131,6 +131,7 @@ function emptyKeptUndos() {
     itemHistoryRestore: null,
     shoppingTrip: null,
     shoppingTripArchive: null,
+    itemHistoryClear: null,
   };
 }
 

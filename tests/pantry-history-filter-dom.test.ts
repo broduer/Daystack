@@ -9,7 +9,9 @@ import { CalendarSettingsProvider } from "../components/calendar-settings";
 import { PantryView } from "../components/pantry-view";
 import { ToastProvider } from "../components/ui/toast";
 import { addDays } from "../lib/dates";
-import { buildPantryHistoryEntry, recordItemHistory } from "../lib/item-history";
+import { ITEM_HISTORY_STORAGE_KEY, buildPantryHistoryEntry, parseItemHistory, recordItemHistory, serializeItemHistory } from "../lib/item-history";
+import { KEPT_UNDO_KEYS } from "../lib/kept-undo-keys";
+import { loadKeptUndoRecoveryEntries } from "../lib/kept-undo-catalog";
 import { emptyRestockState } from "../lib/pantry";
 import { emptyShoppingState } from "../lib/shopping";
 import { emptyShoppingExtras } from "../lib/shopping-extras";
@@ -141,6 +143,109 @@ function historyList(container: HTMLElement): HTMLElement {
 }
 
 describe("Pantry item history filters UI", () => {
+  it("confirms the full count while filtered and restores cleared and newer rows", async () => {
+    const captured = { api: null as ReturnType<typeof useApp> | null };
+    function Probe() { captured.api = useApp(); return null; }
+    seedHistory(new Date());
+    const { container, root } = await mountAsync(React.createElement(ToastProvider, null,
+      React.createElement(AppProvider, null, React.createElement(CalendarSettingsProvider, null,
+        React.createElement(PantryView), React.createElement(Probe)))));
+    roots.push(root);
+    const select = container.querySelector<HTMLSelectElement>("#pantry-history-item-filter")!;
+    await React.act(async () => { setSelectValue(select, "Soup"); });
+    await React.act(async () => { buttonByText("Clear item history", container).click(); });
+    const dialog = document.querySelector<HTMLDialogElement>("dialog[open]")!;
+    expect(dialog.textContent).toContain("all 4 rows");
+    expect(dialog.textContent).toContain("hidden by filters");
+    await React.act(async () => { buttonByText("Cancel", dialog).click(); });
+    expect(captured.api!.itemHistory).toHaveLength(4);
+    await React.act(async () => { buttonByText("Clear item history", container).click(); });
+    await React.act(async () => { buttonByText("Clear history", document.querySelector("dialog[open]")!).click(); });
+    expect(captured.api!.itemHistory).toHaveLength(0);
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.itemHistoryClear)).toBeTruthy();
+    expect(loadKeptUndoRecoveryEntries(window.localStorage).find((entry) => entry.id === "itemHistoryClear")?.restores).toBe("4 cleared item history rows");
+    const milk = captured.api!.items.find((item) => item.id === "milk")!;
+    const newer = buildPantryHistoryEntry("stock-edit", milk, { ...milk, quantity: 4 }, new Date().toISOString(), "newer");
+    const raw = serializeItemHistory([newer]);
+    window.localStorage.setItem(ITEM_HISTORY_STORAGE_KEY, raw);
+    await React.act(async () => { window.dispatchEvent(new StorageEvent("storage", { key: ITEM_HISTORY_STORAGE_KEY, newValue: raw })); });
+    await React.act(async () => { expect(captured.api!.undoKeptCopy("itemHistoryClear").undone).toBe(true); });
+    expect(parseItemHistory(window.localStorage.getItem(ITEM_HISTORY_STORAGE_KEY))).toHaveLength(5);
+    expect(captured.api!.itemHistory.some((entry) => entry.id === "newer")).toBe(true);
+  });
+
+  it("refuses a stale confirmation and preserves a previous copy when clearing storage fails", async () => {
+    const captured = { api: null as ReturnType<typeof useApp> | null };
+    function Probe() { captured.api = useApp(); return null; }
+    seedHistory(new Date());
+    const { container, root } = await mountAsync(React.createElement(ToastProvider, null,
+      React.createElement(AppProvider, null, React.createElement(CalendarSettingsProvider, null,
+        React.createElement(PantryView), React.createElement(Probe)))));
+    roots.push(root);
+    await React.act(async () => { buttonByText("Clear item history", container).click(); });
+    const old = captured.api!.itemHistory;
+    const milk = captured.api!.items.find((item) => item.id === "milk")!;
+    const extra = buildPantryHistoryEntry("stock-edit", milk, milk, new Date().toISOString(), "extra");
+    window.localStorage.setItem(ITEM_HISTORY_STORAGE_KEY, serializeItemHistory([extra, ...old]));
+    await React.act(async () => { buttonByText("Clear history", document.querySelector("dialog[open]")!).click(); });
+    expect(parseItemHistory(window.localStorage.getItem(ITEM_HISTORY_STORAGE_KEY))).toHaveLength(5);
+    expect(toastByTitle("Could not clear item history")).toBeTruthy();
+    const now = new Date();
+    const prior = JSON.stringify({ version: 1, clearedAt: now.toISOString(), entries: [old[0]] });
+    window.localStorage.setItem(KEPT_UNDO_KEYS.itemHistoryClear, prior);
+    await React.act(async () => { window.dispatchEvent(new StorageEvent("storage", { key: KEPT_UNDO_KEYS.itemHistoryClear, newValue: prior })); });
+    const real = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key === ITEM_HISTORY_STORAGE_KEY) throw new Error("blocked");
+      real.call(this, key, value);
+    });
+    await React.act(async () => { expect(captured.api!.clearItemHistory(parseItemHistory(window.localStorage.getItem(ITEM_HISTORY_STORAGE_KEY)))).toBe(false); });
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.itemHistoryClear)).toBe(prior);
+    expect(parseItemHistory(window.localStorage.getItem(ITEM_HISTORY_STORAGE_KEY))).toHaveLength(5);
+  });
+  it("reports a blocked history read without clearing or leaving the dialog open", async () => {
+    seedHistory(new Date());
+    const { container, root } = await mountAsync(React.createElement(ToastProvider, null,
+      React.createElement(AppProvider, null, React.createElement(CalendarSettingsProvider, null,
+        React.createElement(PantryView)))));
+    roots.push(root);
+    await React.act(async () => { buttonByText("Clear item history", container).click(); });
+    const real = Storage.prototype.getItem;
+    const spy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key) {
+      if (key === ITEM_HISTORY_STORAGE_KEY) throw new Error("blocked");
+      return real.call(this, key);
+    });
+    await React.act(async () => { buttonByText("Clear history", document.querySelector("dialog[open]")!).click(); });
+    expect(toastByTitle("Could not clear item history")).toBeTruthy();
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    spy.mockRestore();
+    expect(parseItemHistory(window.localStorage.getItem(ITEM_HISTORY_STORAGE_KEY))).toHaveLength(4);
+  });
+
+  it("keeps the Undo copy when restoring history is blocked", async () => {
+    const captured = { api: null as ReturnType<typeof useApp> | null };
+    function Probe() { captured.api = useApp(); return null; }
+    seedHistory(new Date());
+    const { container, root } = await mountAsync(React.createElement(ToastProvider, null,
+      React.createElement(AppProvider, null, React.createElement(CalendarSettingsProvider, null,
+        React.createElement(PantryView), React.createElement(Probe)))));
+    roots.push(root);
+    await React.act(async () => { buttonByText("Clear item history", container).click(); });
+    await React.act(async () => { buttonByText("Clear history", document.querySelector("dialog[open]")!).click(); });
+    const stored = window.localStorage.getItem(KEPT_UNDO_KEYS.itemHistoryClear);
+    const real = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key === ITEM_HISTORY_STORAGE_KEY) throw new Error("blocked");
+      real.call(this, key, value);
+    });
+    await React.act(async () => { expect(captured.api!.undoKeptCopy("itemHistoryClear").undone).toBe(false); });
+    expect(window.localStorage.getItem(KEPT_UNDO_KEYS.itemHistoryClear)).toBe(stored);
+    expect(captured.api!.itemHistory).toHaveLength(0);
+    spy.mockRestore();
+    await React.act(async () => { expect(captured.api!.undoKeptCopy("itemHistoryClear").undone).toBe(true); });
+    expect(captured.api!.itemHistory).toHaveLength(4);
+  });
+
   it("filters by item name and change type with counts, empty state, reset, and working Undo", async () => {
     const captured = { api: null as ReturnType<typeof useApp> | null };
     function Probe() {

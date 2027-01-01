@@ -380,6 +380,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           ) : (
             <BootScreen heading={bootHeading} />
           )}
+          {hydrated && settingsActive ? (
+            <div className="mt-8 lg:hidden">
+              <button
+                type="button"
+                onClick={openClearDialog}
+                className="min-h-11 rounded-xl border border-line px-4 text-sm font-semibold text-danger hover:border-line-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                Reset All
+              </button>
+            </div>
+          ) : null}
         </div>
       </main>
 

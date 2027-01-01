@@ -3,6 +3,11 @@
 import * as React from "react";
 import { ItemHistoryList } from "@/components/item-history-list";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useToast } from "@/components/ui/toast";
+import { useKeptActionToast } from "@/components/use-kept-action-toast";
+import { clearKeptUndoOutcomeToast } from "@/lib/kept-undo-catalog";
+import type { KeptClearUndoInfo, KeptUndoOutcome } from "@/lib/kept-undo";
 import {
   filterItemHistory,
   itemHistoryKindCounts,
@@ -18,11 +23,31 @@ export function PantryHistoryPanel({
   entries,
   onRestore,
   canRestore,
+  keptUndo = null,
+  onClear,
+  onUndoClear,
+  getUndoToken,
 }: {
   entries: ItemHistoryEntry[];
   onRestore?: (entry: ItemHistoryEntry) => void;
   canRestore?: (entry: ItemHistoryEntry) => boolean;
+  keptUndo?: KeptClearUndoInfo | null;
+  onClear: (expected: ItemHistoryEntry[]) => boolean;
+  onUndoClear: (expectedToken?: string) => KeptUndoOutcome;
+  getUndoToken: () => string | null;
 }) {
+  const { toast } = useToast();
+  const { runWithKeptCopy, keptCopyActions } = useKeptActionToast();
+  const [confirmOpen, setConfirmOpen] = React.useState(false);
+  const summaryRef = React.useRef<HTMLElement>(null);
+  const focusSummaryAfterClear = React.useRef(false);
+  React.useEffect(() => {
+    if (!confirmOpen && focusSummaryAfterClear.current) {
+      focusSummaryAfterClear.current = false;
+      summaryRef.current?.focus();
+    }
+  }, [confirmOpen]);
+  const [pendingClear, setPendingClear] = React.useState<ItemHistoryEntry[]>([]);
   const [kind, setKind] = React.useState<ItemHistoryKindFilter>("all");
   const [itemName, setItemName] = React.useState("");
   const nameOptions = React.useMemo(() => itemHistoryNameOptions(entries, kind), [entries, kind]);
@@ -50,11 +75,30 @@ export function PantryHistoryPanel({
     if (!present) setItemName("");
   }, [itemName, nameOptions]);
 
-  if (entries.length === 0) return null;
+  if (entries.length === 0 && !keptUndo) return null;
+  const handleClear = () => {
+    const count = pendingClear.length;
+    const { result, keptToken } = runWithKeptCopy("itemHistoryClear", () => onClear(pendingClear), getUndoToken);
+    focusSummaryAfterClear.current = true;
+    setConfirmOpen(false);
+    if (!result) {
+      toast({ title: "Could not clear item history", description: "History changed or browser storage is full or blocked. Nothing was cleared.", tone: "danger" });
+      return;
+    }
+    toast({
+      title: "Item history cleared",
+      description: `${count} ${count === 1 ? "row" : "rows"} cleared. Undo is kept for 24 hours.`,
+      tone: "success",
+      duration: 7000,
+      ...keptCopyActions("itemHistoryClear", keptToken, (token) => toast(clearKeptUndoOutcomeToast("itemHistoryClear", count, onUndoClear(token)))),
+    });
+  };
   return (
+    <>
     <section aria-labelledby="pantry-history-title" className="mt-8">
       <details className="rounded-3xl border border-line bg-surface/60 px-4 py-3 shadow-card sm:px-5">
         <summary
+          ref={summaryRef}
           id="pantry-history-title"
           className="flex min-h-11 cursor-pointer select-none items-center text-sm font-semibold text-ink"
         >
@@ -63,7 +107,7 @@ export function PantryHistoryPanel({
         <p className="mt-1 text-[11px] leading-relaxed text-faint">
           Every Pantry stock change, newest first, including items deleted from Pantry.
         </p>
-        <div className="mt-3 space-y-2.5">
+        {entries.length === 0 ? <p className="mt-2 text-xs text-muted">Item history is empty. The last clear is kept for Undo.</p> : <div className="mt-3 space-y-2.5">
           <div>
             <label
               htmlFor="pantry-history-item-filter"
@@ -150,9 +194,21 @@ export function PantryHistoryPanel({
               canRestore={canRestore}
             />
           )}
-        </div>
+          <Button type="button" variant="ghost" size="sm" onClick={() => { setPendingClear(entries); setConfirmOpen(true); }} className="h-11 px-3 text-xs text-danger">
+            Clear item history
+          </Button>
+        </div>}
       </details>
     </section>
+    <ConfirmDialog
+      open={confirmOpen}
+      onClose={() => setConfirmOpen(false)}
+      title="Clear item history?"
+      description={`This removes all ${pendingClear.length} ${pendingClear.length === 1 ? "row" : "rows"}, including rows hidden by filters. Pantry items stay as they are. Undo keeps newer history too when all rows fit in the 100-row limit.`}
+      confirmLabel="Clear history"
+      onConfirm={handleClear}
+    />
+    </>
   );
 }
 

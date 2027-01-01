@@ -262,6 +262,7 @@ describe("useRestoreUndo hook", () => {
       itemHistoryRestore: null,
       shoppingTrip: null,
       shoppingTripArchive: null,
+      itemHistoryClear: null,
     });
     // Node has no browser storage, so there is nothing to undo here.
     expect(api.undo()).toBe(false);

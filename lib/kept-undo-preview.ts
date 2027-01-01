@@ -533,11 +533,14 @@ function applyKeptUndoCopy(input: KeptUndoPreviewInput): KeptUndoApplyResult {
     };
   }
 
+  let itemHistory = cloneValue(local.sections.itemHistory);
   let reviewMoveLog = cloneValue(local.sections.reviewMoveLog);
   let reminderHistory = cloneValue(local.sections.reminderHistory);
   let focusHistory = cloneValue(local.sections.focusHistory);
   const applied = slot.apply(
     {
+      getItemHistoryEntries: () => itemHistory,
+      setItemHistoryEntries: (next) => { itemHistory = next; },
       getReviewEntries: () => reviewMoveLog,
       setReviewEntries: (next) => {
         reviewMoveLog = next;
@@ -556,6 +559,7 @@ function applyKeptUndoCopy(input: KeptUndoPreviewInput): KeptUndoApplyResult {
   if (!applied) return failure("changed");
   const nextSections: LocalBackupState = {
     ...local.sections,
+    itemHistory,
     reviewMoveLog,
     reminderHistory,
     focusHistory,

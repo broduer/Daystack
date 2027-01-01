@@ -99,6 +99,10 @@ export function PantryView() {
     loadDemo,
     restockState,
     itemHistory,
+    itemHistoryClearUndo,
+    clearItemHistory,
+    undoKeptCopy,
+    getKeptUndoCopyToken,
     restoreItemFromHistory,
     buyRestock,
     laterRestock,
@@ -320,8 +324,8 @@ export function PantryView() {
       if (safetyUndo) setReplaceSafetyOpen(true);
       else {
         toast({
-          title: "Could not save a safety copy",
-          description: "Nothing changed. Free some browser storage and try again.",
+          title: "Could not load demo mode",
+          description: "Browser storage blocked the change. Some saved archives may have changed. Check Safety Undo and try again.",
           tone: "danger",
         });
       }
@@ -341,8 +345,8 @@ export function PantryView() {
       });
     } else {
       toast({
-        title: "Could not save a safety copy",
-        description: "Nothing changed. Free some browser storage and try again.",
+        title: "Could not load demo mode",
+        description: "Browser storage blocked the change. Some saved archives may have changed. Check Safety Undo and try again.",
         tone: "danger",
       });
     }
@@ -836,6 +840,10 @@ export function PantryView() {
         entries={history.all}
         onRestore={handleHistoryRestore}
         canRestore={canRestoreHistoryEntry}
+        keptUndo={itemHistoryClearUndo}
+        onClear={clearItemHistory}
+        onUndoClear={(token) => undoKeptCopy("itemHistoryClear", token)}
+        getUndoToken={() => getKeptUndoCopyToken("itemHistoryClear")}
       />
 
       {mergePreview ? (

@@ -1,4 +1,5 @@
 import type { LocalBackupState } from "../../lib/backup-restore";
+import { createItemHistoryClearUndoRecord, itemHistoryClearUndoStore } from "../../lib/item-history-clear-undo";
 import { addDays, toDateInputValue } from "../../lib/dates";
 import {
   FOCUS_LOG_STORAGE_KEY,
@@ -145,6 +146,7 @@ export const ALL_KEPT_UNDO_KINDS: readonly KeptUndoKind[] = [
   "reminderHistory",
   "focusHistory",
   "shoppingTripArchive",
+  "itemHistoryClear",
   "cardMerge",
   "pantryWeekPlan",
   "shoppingOrder",
@@ -733,6 +735,23 @@ export function buildKeptUndoScenario(
         recoveryLabel: "Focus history clear",
         recoveryRestores: "2 cleared focus sessions",
         restoreExpectation: { focusLog: sessions },
+      };
+    }
+
+    case "itemHistoryClear": {
+      const entry = buildPantryHistoryEntry("added", null, milk, savedAt.toISOString(), "history-milk");
+      return {
+        id,
+        storage: {
+          ...buildKeptUndoBaseStorage(now, [milk]),
+          [copyKey]: itemHistoryClearUndoStore.serialize(createItemHistoryClearUndoRecord([entry], savedAt)),
+        },
+        copyKey,
+        noticeMessage: "1 cleared item history row is kept for Undo for 24 hours.",
+        noticeAction: "Undo clear",
+        recoveryLabel: "Pantry item history clear",
+        recoveryRestores: "1 cleared item history row",
+        restoreExpectation: { itemHistoryCount: 1 },
       };
     }
 

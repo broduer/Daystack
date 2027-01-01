@@ -12,8 +12,8 @@ import {
   type BackupRestoreSession,
 } from "@/lib/backup-restore-session";
 import {
-  clearBrowserStorageValue,
   readBrowserStorageValueStrict,
+  replaceBrowserStorageValues,
   restoreBrowserStorageValue,
 } from "@/lib/browser-storage";
 import { weekKey } from "@/lib/dates";
@@ -108,15 +108,16 @@ export function useBackupTools({
         return null;
       }
       const plan = resolveBackupRestore(session.parsed, session.local.sections, session.choices);
-      const digestWrite = plan.storageWrites.find((write) => write.key === WEEK_DIGEST_ARCHIVE_STORAGE_KEY);
-      if (session.status === "open" && digestWrite && !restoreBrowserStorageValue(digestWrite.key, digestWrite.value)) return null;
+      const archiveWrites = plan.storageWrites.filter((write) =>
+        write.key === WEEK_DIGEST_ARCHIVE_STORAGE_KEY || write.key === SHOPPING_TRIP_ARCHIVE_STORAGE_KEY,
+      );
+      if (session.status === "open" && !replaceBrowserStorageValues(archiveWrites)) return null;
       const result = commitBackupRestore(session, {
         applyMain: (items, reset) => {
           commit({ items, reset });
           clearKeptUndos();
           clearStoredShoppingTripDraft();
           clearStoredShoppingTripSummary();
-          clearBrowserStorageValue(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY);
         },
         applySections: (sections) => {
           setReviewEntries(sections.reviewMoveLog);
@@ -131,7 +132,7 @@ export function useBackupTools({
           setShoppingOrder(sections.shoppingOrder);
         },
         writeStorage: (key, value) => {
-          if (key !== WEEK_DIGEST_ARCHIVE_STORAGE_KEY) restoreBrowserStorageValue(key, value);
+          if (key !== WEEK_DIGEST_ARCHIVE_STORAGE_KEY && key !== SHOPPING_TRIP_ARCHIVE_STORAGE_KEY) restoreBrowserStorageValue(key, value);
         },
       });
       if (!result) return null;

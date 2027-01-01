@@ -81,8 +81,8 @@ export function useShellDialogs({
     const count = loadDemo();
     if (count < 0) {
       toast({
-        title: "Could not save a safety copy",
-        description: "Nothing changed. Free some browser storage and try again.",
+        title: "Could not load demo mode",
+        description: "Browser storage blocked the change. Some saved archives may have changed. Check Safety Undo and try again.",
         tone: "danger",
       });
       return;
@@ -129,8 +129,8 @@ export function useShellDialogs({
     if (ok === false) {
       dispatch({ type: "close" });
       toast({
-        title: "Could not save a safety copy",
-        description: "Nothing was cleared. Free some browser storage and try again.",
+        title: "Could not clear local data",
+        description: "Browser storage blocked the change. Some saved archives may have changed. Check Safety Undo and try again.",
         tone: "danger",
       });
       return;
@@ -145,8 +145,8 @@ export function useShellDialogs({
       else {
         closeDialog();
         toast({
-          title: "Could not save a safety copy",
-          description: "Nothing changed. Free some browser storage and try again.",
+          title: "Could not load demo mode",
+          description: "Browser storage blocked the change. Some saved archives may have changed. Check Safety Undo and try again.",
           tone: "danger",
         });
       }
@@ -157,8 +157,8 @@ export function useShellDialogs({
       if (ok === false) {
         closeDialog();
         toast({
-          title: "Could not save a safety copy",
-          description: "Nothing was cleared. Free some browser storage and try again.",
+          title: "Could not clear local data",
+          description: "Browser storage blocked the change. Some saved archives may have changed. Check Safety Undo and try again.",
           tone: "danger",
         });
         return;

@@ -176,6 +176,7 @@ describe("kept Undo for bulk card changes", () => {
       "reviewLog",
       "reminderHistory",
       "focusHistory",
+      "itemHistoryClear",
       "shoppingTripArchive",
       "deletedItem",
       "restock",

@@ -22,6 +22,7 @@ import { buildBackupRestorePreview } from "../lib/backup-preview";
 import { buildWeekDigest } from "../lib/week-digest";
 import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, emptyWeekDigestArchive, saveWeekDigestToArchive } from "../lib/week-digest-archive";
 import { emptyShoppingOrder } from "../lib/shopping-order";
+import { SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, emptyShoppingTripArchive, serializeShoppingTripArchive } from "../lib/shopping-trip-archive";
 import { normalizeShoppingState } from "../lib/shopping";
 import { normalizeRestockState } from "../lib/pantry";
 import type { ItemHistoryEntry } from "../lib/item-history";
@@ -119,6 +120,15 @@ const SEARCHES = [
   makeSavedSearch("Open bills", { ...defaultSearchFilters(), query: "bill" }, NOW, "saved-bills"),
 ];
 
+describe("archive backup safety", () => {
+  it("refuses to export an invalid saved trip archive instead of an empty one", () => {
+    expect(() => readLocalBackupState(
+      (key) => key === SHOPPING_TRIP_ARCHIVE_STORAGE_KEY ? "not json" : null,
+      { pantry: { itemHistory: [], restockState: normalizeRestockState({ hiddenUntil: {}, purchases: [] }), shoppingState: { rows: {} }, shoppingExtras: { extras: [] } }, reminderHistory: [], reviewMoveLog: [] },
+    )).toThrow();
+  });
+});
+
 function makeLocal(): LocalBackupState {
   return {
     focusHistory: [],
@@ -177,6 +187,25 @@ function makeVersionFourRaw(): string {
 }
 
 describe("backup restore choices", () => {
+  it("exports, previews and restores trip archives, while older backups keep them", () => {
+    const archive = { version: 1 as const, entries: [{ id: "trip-1", completedAt: NOW.toISOString(), count: 1, totalQuantity: 2, added: [{ itemId: "milk", title: "Milk", unit: "L", quantityAdded: 2 }], clearedExtras: [] }] };
+    const local = { ...makeLocal(), shoppingTripArchive: archive };
+    const raw = serializeBackup({ items: [], reset: emptyReset(NOW) }, NOW, backupExtrasFromLocal(local));
+    const parsed = parseBackup(raw, NOW)!;
+    expect(parsed.shoppingTripArchive).toEqual(archive);
+    expect(backupSectionSummaries(parsed).find((section) => section.id === "shoppingTripArchive")?.count).toBe(1);
+    const emptyLocal = { ...makeLocal(), shoppingTripArchive: emptyShoppingTripArchive() };
+    const plan = resolveBackupRestore(parsed, emptyLocal);
+    expect(plan.statuses.shoppingTripArchive).toBe("replaced");
+    expect(plan.storageWrites.find((write) => write.key === SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)?.value).toBe(serializeShoppingTripArchive(archive));
+    expect(resolveBackupRestore(parsed, emptyLocal, { shoppingTripArchive: "keep" }).sections.shoppingTripArchive).toEqual(emptyShoppingTripArchive());
+    expect(buildBackupRestorePreview(parsed, { items: [], reset: emptyReset(NOW), sections: emptyLocal }).sections.find((section) => section.id === "shoppingTripArchive")?.total).toBe(1);
+    const old = JSON.parse(raw); delete old.shoppingTripArchive;
+    expect(resolveBackupRestore(parseBackup(JSON.stringify(old), NOW)!, local).statuses.shoppingTripArchive).toBe("absent");
+    expect(resolveBackupRestore(parseBackup(JSON.stringify(old), NOW)!, local).sections.shoppingTripArchive).toEqual(archive);
+    const invalid = JSON.parse(raw); invalid.shoppingTripArchive.entries[0].count = 2;
+    expect(parseBackup(JSON.stringify(invalid), NOW)).toBeNull();
+  });
   it("exports, previews and restores saved digests while older files keep local digests", () => {
     const archive = saveWeekDigestToArchive(emptyWeekDigestArchive(), buildWeekDigest([], [], NOW), NOW, "saved-1").archive;
     const local = { ...makeLocal(), weekDigestArchive: archive };
@@ -239,7 +268,7 @@ describe("backup restore choices", () => {
   it("shows counts and values for every version 6 section", () => {
     const summaries = backupSectionSummaries(makeV5Parsed());
     const byId = new Map(summaries.map((summary) => [summary.id, summary]));
-    expect(summaries).toHaveLength(14);
+    expect(summaries).toHaveLength(15);
     expect(byId.get("focusHistory")).toMatchObject({ count: 2, countLabel: "2 sessions" });
     expect(byId.get("savedSearches")).toMatchObject({ count: 1, countLabel: "1 search" });
     expect(byId.get("itemHistory")).toMatchObject({ count: 1, countLabel: "1 entry" });
@@ -308,7 +337,7 @@ describe("backup restore choices", () => {
     expect(plan.replaced).toEqual(["reviewMoveLog"]);
     expect(plan.kept).toHaveLength(12);
     expect(plan.kept).toContain("heatmapRange");
-    expect(plan.absent).toEqual(["weekDigestArchive"]);
+    expect(plan.absent).toEqual(["weekDigestArchive", "shoppingTripArchive"]);
     expect(plan.sections.reviewMoveLog).toEqual(MOVES);
     expect(plan.sections.heatmapRange).toBe(local.heatmapRange);
     expect(plan.sections.focusGoalMinutes).toBe(local.focusGoalMinutes);
@@ -405,6 +434,7 @@ describe("backup restore choices", () => {
       "heatmapRange",
       "calendarReminderMinutes",
       "weekPlan",
+      "shoppingTripArchive",
       "weekDigestArchive",
       "shoppingOrder",
     ]);

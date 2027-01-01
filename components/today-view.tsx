@@ -82,8 +82,8 @@ export function TodayView() {
       if (safetyUndo) setReplaceSafetyOpen(true);
       else {
         toast({
-          title: "Could not save a safety copy",
-          description: "Nothing changed. Free some browser storage and try again.",
+          title: "Could not load demo mode",
+          description: "Browser storage blocked the change. Some saved archives may have changed. Check Safety Undo and try again.",
           tone: "danger",
         });
       }
@@ -103,8 +103,8 @@ export function TodayView() {
       });
     } else {
       toast({
-        title: "Could not save a safety copy",
-        description: "Nothing changed. Free some browser storage and try again.",
+        title: "Could not load demo mode",
+        description: "Browser storage blocked the change. Some saved archives may have changed. Check Safety Undo and try again.",
         tone: "danger",
       });
     }

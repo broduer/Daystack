@@ -476,6 +476,7 @@ export function useKeptUndoSlots({
         console.warn("[daystack] Could not undo the kept change.", error);
         applied = false;
       }
+      if (!applied && id === "itemHistoryClear") return { undone: false, reason: "changed" };
       if (applied) forgetClearedToken(id, readToken(id, current));
       else rememberClearedRecord(id, current, "changed");
       clearBrowserStorageValue(slot.key);

@@ -25,7 +25,8 @@ import {
   SHOPPING_ORDER_STORAGE_KEY,
   type ShoppingOrderState,
 } from "../lib/shopping-order";
-import { emptyReset, serializeBackup } from "../lib/storage";
+import { emptyReset, parseBackup, serializeBackup } from "../lib/storage";
+import { SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, serializeShoppingTripArchive } from "../lib/shopping-trip-archive";
 import { buildWeekDigest } from "../lib/week-digest";
 import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, emptyWeekDigestArchive, saveWeekDigestToArchive, serializeWeekDigestArchive } from "../lib/week-digest-archive";
 import {
@@ -193,6 +194,83 @@ async function clickChoice(
 }
 
 describe("backup version 6 with shop order and week plan", () => {
+  it("exports a trip archive and restores it after Reset All", async () => {
+    const fixture = makeFixture();
+    seedFixture(fixture);
+    const archive = { version: 1 as const, entries: [{ id: "trip", completedAt: fixture.now.toISOString(), count: 1, totalQuantity: 1, added: [], clearedExtras: ["Milk"] }] };
+    const rawArchive = serializeShoppingTripArchive(archive);
+    window.localStorage.setItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, rawArchive);
+    const captured = { api: null as ReturnType<typeof useApp> | null };
+    const container = await mountBackup(captured);
+    const exported = captured.api!.exportBackup();
+    expect(parseBackup(exported)?.shoppingTripArchive).toEqual(archive);
+    await React.act(async () => { expect(captured.api!.resetAll()).toBe(true); });
+    expect(window.localStorage.getItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).toBeNull();
+    const dialog = await pickBackupFile(container, exported);
+    await React.act(async () => { buttonByText("Restore backup", dialog).click(); });
+    expect(window.localStorage.getItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).toBe(rawArchive);
+  });
+  it("restores trip archive and returns the previous trips with Restore Undo", async () => {
+    const fixture = makeFixture();
+    seedFixture(fixture);
+    const makeArchive = (id: string) => ({ version: 1 as const, entries: [{ id, completedAt: fixture.now.toISOString(), count: 1, totalQuantity: 1, added: [], clearedExtras: [id] }] });
+    const local = makeArchive("local");
+    const saved = makeArchive("saved");
+    window.localStorage.setItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, serializeShoppingTripArchive(local));
+    const raw = serializeBackup({ items: fixture.backupItems, reset: emptyReset(fixture.now) }, fixture.now, { shoppingTripArchive: saved });
+    const captured = { api: null as ReturnType<typeof useApp> | null };
+    const container = await mountBackup(captured);
+    const dialog = await pickBackupFile(container, raw);
+    expect(byAria("Shopping trip archive restore choice", dialog)).toBeTruthy();
+    expect(byAria("Shopping trip archive preview", dialog).textContent).toContain("Shopping trip");
+    await React.act(async () => { buttonByText("Restore backup", dialog).click(); });
+    expect(window.localStorage.getItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).toBe(serializeShoppingTripArchive(saved));
+    await React.act(async () => { expect(captured.api!.undoRestore()).toBe(true); });
+    expect(window.localStorage.getItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).toBe(serializeShoppingTripArchive(local));
+  });
+
+  it("keeps the current trip archive for an older file or when Keep is chosen", async () => {
+    const fixture = makeFixture();
+    const local = { version: 1 as const, entries: [{ id: "local", completedAt: fixture.now.toISOString(), count: 1, totalQuantity: 1, added: [], clearedExtras: ["Milk"] }] };
+    const saved = { version: 1 as const, entries: [] };
+    seedFixture(fixture);
+    window.localStorage.setItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, serializeShoppingTripArchive(local));
+    const captured = { api: null as ReturnType<typeof useApp> | null };
+    const container = await mountBackup(captured);
+    let dialog = await pickBackupFile(container, fixture.raw);
+    await React.act(async () => { buttonByText("Restore backup", dialog).click(); });
+    expect(window.localStorage.getItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).toBe(serializeShoppingTripArchive(local));
+    const raw = serializeBackup({ items: fixture.backupItems, reset: emptyReset(fixture.now) }, fixture.now, { shoppingTripArchive: saved });
+    dialog = await pickBackupFile(container, raw);
+    await clickChoice(dialog, "Shopping trip archive", "Keep");
+    await React.act(async () => { buttonByText("Restore backup", dialog).click(); });
+    expect(window.localStorage.getItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).toBe(serializeShoppingTripArchive(local));
+  });
+
+  it("rolls back both archives if the trip archive cannot be saved", async () => {
+    const fixture = makeFixture();
+    seedFixture(fixture);
+    const saved = { version: 1 as const, entries: [{ id: "saved", completedAt: fixture.now.toISOString(), count: 1, totalQuantity: 1, added: [], clearedExtras: ["Milk"] }] };
+    const digest = saveWeekDigestToArchive(emptyWeekDigestArchive(), buildWeekDigest([], [], fixture.now), fixture.now, "imported").archive;
+    const localDigest = serializeWeekDigestArchive(saveWeekDigestToArchive(emptyWeekDigestArchive(), buildWeekDigest([], [], fixture.now), fixture.now, "local").archive);
+    window.localStorage.setItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY, localDigest);
+    const raw = serializeBackup({ items: fixture.backupItems, reset: emptyReset(fixture.now) }, fixture.now, { shoppingTripArchive: saved, weekDigestArchive: digest });
+    const captured = { api: null as ReturnType<typeof useApp> | null };
+    const container = await mountBackup(captured);
+    const dialog = await pickBackupFile(container, raw);
+    const original = Storage.prototype.setItem;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    Storage.prototype.setItem = function (key, value) {
+      if (key === SHOPPING_TRIP_ARCHIVE_STORAGE_KEY) throw new Error("Blocked");
+      return original.call(this, key, value);
+    };
+    try {
+      await React.act(async () => { buttonByText("Restore backup", dialog).click(); });
+      expect(captured.api!.items.map((item) => item.id).sort()).toEqual(["milk", "pasta"]);
+      expect(window.localStorage.getItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)).toBe(localDigest);
+      expect(window.localStorage.getItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).toBeNull();
+    } finally { Storage.prototype.setItem = original; warn.mockRestore(); }
+  });
   it("previews saved digests and aborts restore if the archive write fails", async () => {
     const fixture = makeFixture();
     seedFixture(fixture);

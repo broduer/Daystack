@@ -56,6 +56,7 @@ export interface RestoreUndoKeptUndos {
   itemHistoryRestore: string | null;
   shoppingTrip: string | null;
   shoppingTripArchive: string | null;
+  itemHistoryClear: string | null;
 }
 
 export interface RestoreUndoRecord {
@@ -103,6 +104,7 @@ export const EMPTY_RESTORE_KEPT_UNDOS: RestoreUndoKeptUndos = {
   itemHistoryRestore: null,
   shoppingTrip: null,
   shoppingTripArchive: null,
+  itemHistoryClear: null,
 };
 
 const isoString = z.string().refine((value) => !Number.isNaN(new Date(value).getTime()), {
@@ -135,6 +137,7 @@ const keptUndosFileSchema = z.object({
   itemHistoryRestore: keptUndoRawSchema.optional(),
   shoppingTrip: keptUndoRawSchema.optional(),
   shoppingTripArchive: keptUndoRawSchema.optional(),
+  itemHistoryClear: keptUndoRawSchema.optional(),
 });
 
 const restoreUndoFileSchema = z.object({
@@ -171,6 +174,7 @@ function normalizeKeptUndos(
     itemHistoryRestore: value?.itemHistoryRestore ?? null,
     shoppingTrip: value?.shoppingTrip ?? null,
     shoppingTripArchive: value?.shoppingTripArchive ?? null,
+    itemHistoryClear: value?.itemHistoryClear ?? null,
   };
 }
 
@@ -206,6 +210,7 @@ export function fullSectionsFromBackup(parsed: ParsedBackup): LocalBackupState |
     weekPlan: parsed.weekPlan ?? emptyPantryWeekPlan(),
     shoppingOrder: parsed.shoppingOrder ?? emptyShoppingOrder(),
     ...(parsed.weekDigestArchive ? { weekDigestArchive: parsed.weekDigestArchive } : {}),
+    ...(parsed.shoppingTripArchive ? { shoppingTripArchive: parsed.shoppingTripArchive } : {}),
   };
 }
 
@@ -332,10 +337,12 @@ export function restoreUndoStorageWrites(sections: LocalBackupState): BackupStor
     "heatmapRange",
     "calendarReminderMinutes",
     "weekDigestArchive",
+    "shoppingTripArchive",
   ] as const;
   const writes: BackupStorageWrite[] = [];
   for (const id of ids) {
     if (id === "weekDigestArchive" && sections.weekDigestArchive === undefined) continue;
+    if (id === "shoppingTripArchive" && sections.shoppingTripArchive === undefined) continue;
     const write = backupStorageWriteForSection(id, sections);
     if (write) writes.push(write);
   }

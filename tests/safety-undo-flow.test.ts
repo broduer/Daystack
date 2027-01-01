@@ -12,6 +12,7 @@ import { parsePersisted, serializePersisted, STORAGE_KEY } from "../lib/storage"
 import { makeScenarioItem } from "./helpers/kept-undo-scenarios";
 import { buildWeekDigest } from "../lib/week-digest";
 import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, emptyWeekDigestArchive, saveWeekDigestToArchive, serializeWeekDigestArchive } from "../lib/week-digest-archive";
+import { SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, serializeShoppingTripArchive } from "../lib/shopping-trip-archive";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -104,6 +105,99 @@ function storedItemIds(): string[] {
 }
 
 describe("Reset All and Load Demo safety Undo", () => {
+  for (const action of ["reset", "demo"] as const) {
+    it(`restores trip archives after ${action} with Safety Undo`, async () => {
+      seedBeforeReset();
+      const archive = { version: 1 as const, entries: [{ id: "trip", completedAt: NOW.toISOString(), count: 1, totalQuantity: 2, added: [{ itemId: "milk", title: "Milk", unit: "L", quantityAdded: 2 }], clearedExtras: [] }] };
+      const raw = serializeShoppingTripArchive(archive);
+      window.localStorage.setItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, raw);
+      const captured = await mountApp();
+      await React.act(async () => {
+        if (action === "reset") expect(captured.api!.resetAll()).toBe(true);
+        else expect(captured.api!.loadDemo()).toBeGreaterThan(0);
+      });
+      expect(window.localStorage.getItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).toBeNull();
+      await React.act(async () => { expect(captured.api!.undoSafety()).toBe(true); });
+      expect(window.localStorage.getItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).toBe(raw);
+    });
+  }
+
+  it("keeps both archives and cards if trip archive removal fails", async () => {
+    seedBeforeReset();
+    const digest = serializeWeekDigestArchive(saveWeekDigestToArchive(emptyWeekDigestArchive(), buildWeekDigest([], [], NOW), NOW, "digest").archive);
+    const trip = serializeShoppingTripArchive({ version: 1, entries: [{ id: "trip", completedAt: NOW.toISOString(), count: 1, totalQuantity: 1, added: [], clearedExtras: ["Milk"] }] });
+    window.localStorage.setItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY, digest);
+    window.localStorage.setItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, trip);
+    const captured = await mountApp();
+    const original = Storage.prototype.removeItem;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    Storage.prototype.removeItem = function (key) {
+      if (key === SHOPPING_TRIP_ARCHIVE_STORAGE_KEY) throw new Error("Blocked");
+      return original.call(this, key);
+    };
+    try {
+      await React.act(async () => { expect(captured.api!.resetAll()).toBe(false); });
+      expect(captured.api!.items.map((item) => item.id)).toEqual(["milk"]);
+      expect(window.localStorage.getItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).toBe(trip);
+      expect(window.localStorage.getItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)).toBe(digest);
+    } finally { Storage.prototype.removeItem = original; warn.mockRestore(); }
+  });
+
+  it("keeps a recovery copy if archive removal and rollback are both blocked", async () => {
+    seedBeforeReset();
+    const digest = serializeWeekDigestArchive(saveWeekDigestToArchive(emptyWeekDigestArchive(), buildWeekDigest([], [], NOW), NOW, "digest").archive);
+    const trip = serializeShoppingTripArchive({ version: 1, entries: [{ id: "trip", completedAt: NOW.toISOString(), count: 1, totalQuantity: 1, added: [], clearedExtras: ["Milk"] }] });
+    window.localStorage.setItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY, digest);
+    window.localStorage.setItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, trip);
+    const captured = await mountApp();
+    const remove = Storage.prototype.removeItem;
+    const set = Storage.prototype.setItem;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    Storage.prototype.removeItem = function (key) {
+      if (key === SHOPPING_TRIP_ARCHIVE_STORAGE_KEY) throw new Error("blocked removal");
+      return remove.call(this, key);
+    };
+    Storage.prototype.setItem = function (key, value) {
+      if (key === WEEK_DIGEST_ARCHIVE_STORAGE_KEY) throw new Error("blocked rollback");
+      return set.call(this, key, value);
+    };
+    try {
+      await React.act(async () => { expect(captured.api!.resetAll()).toBe(false); });
+      expect(window.localStorage.getItem(SAFETY_UNDO_STORAGE_KEY)).not.toBeNull();
+      expect(captured.api!.items.map((item) => item.id)).toEqual(["milk"]);
+    } finally {
+      Storage.prototype.removeItem = remove;
+      Storage.prototype.setItem = set;
+      warn.mockRestore();
+    }
+    await React.act(async () => { expect(captured.api!.undoSafety()).toBe(true); });
+    expect(window.localStorage.getItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)).toBe(digest);
+  });
+
+  it("keeps the safety copy and rolls back the digest if trip archive restoration fails", async () => {
+    seedBeforeReset();
+    const digest = serializeWeekDigestArchive(saveWeekDigestToArchive(emptyWeekDigestArchive(), buildWeekDigest([], [], NOW), NOW, "digest").archive);
+    const trip = serializeShoppingTripArchive({ version: 1, entries: [{ id: "trip", completedAt: NOW.toISOString(), count: 1, totalQuantity: 1, added: [], clearedExtras: ["Milk"] }] });
+    window.localStorage.setItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY, digest);
+    window.localStorage.setItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, trip);
+    const captured = await mountApp();
+    await React.act(async () => { expect(captured.api!.resetAll()).toBe(true); });
+    const original = Storage.prototype.setItem;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    Storage.prototype.setItem = function (key, value) {
+      if (key === SHOPPING_TRIP_ARCHIVE_STORAGE_KEY) throw new Error("Blocked");
+      return original.call(this, key, value);
+    };
+    try {
+      await React.act(async () => { expect(captured.api!.undoSafety()).toBe(false); });
+      expect(captured.api!.items).toEqual([]);
+      expect(window.localStorage.getItem(SAFETY_UNDO_STORAGE_KEY)).not.toBeNull();
+      expect(window.localStorage.getItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).toBeNull();
+      expect(window.localStorage.getItem(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)).toBeNull();
+    } finally { Storage.prototype.setItem = original; warn.mockRestore(); }
+    await React.act(async () => { expect(captured.api!.undoSafety()).toBe(true); });
+    expect(window.localStorage.getItem(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).toBe(trip);
+  });
   it("saves the digest archive before Reset All and restores it with Safety Undo", async () => {
     seedBeforeReset();
     const archive = saveWeekDigestToArchive(emptyWeekDigestArchive(), buildWeekDigest([], [], NOW), NOW, "saved-digest").archive;

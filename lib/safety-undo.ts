@@ -97,6 +97,7 @@ const keptUndosFileSchema = z.object({
   itemHistoryRestore: keptUndoRawSchema.optional(),
   shoppingTrip: keptUndoRawSchema.optional(),
   shoppingTripArchive: keptUndoRawSchema.optional(),
+  itemHistoryClear: keptUndoRawSchema.optional(),
 });
 
 const safetyUndoFileSchema = z.object({
@@ -137,6 +138,7 @@ function normalizeKeptUndos(
     itemHistoryRestore: value?.itemHistoryRestore ?? null,
     shoppingTrip: value?.shoppingTrip ?? null,
     shoppingTripArchive: value?.shoppingTripArchive ?? null,
+    itemHistoryClear: value?.itemHistoryClear ?? null,
   };
 }
 

@@ -8,6 +8,7 @@ import {
   notifyBrowserStorageKey,
   readBrowserStorageValue,
   readBrowserStorageValueStrict,
+  replaceBrowserStorageValues,
   restoreBrowserStorageValue,
 } from "@/lib/browser-storage";
 import {
@@ -37,7 +38,7 @@ import {
   clearStoredShoppingTripDraft,
   clearStoredShoppingTripSummary,
 } from "@/lib/shopping-trip";
-import { SHOPPING_TRIP_ARCHIVE_STORAGE_KEY } from "@/lib/shopping-trip-archive";
+import { SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, serializeShoppingTripArchive } from "@/lib/shopping-trip-archive";
 import type { PersistedState } from "@/lib/storage";
 import { resetStorageFullNotice } from "@/lib/storage-write";
 import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, serializeWeekDigestArchive } from "@/lib/week-digest-archive";
@@ -197,17 +198,18 @@ export function useSafetyUndo({
     ) {
       return { undone: false, reason: "replaced" };
     }
-    const archive = stored.snapshot.sections.weekDigestArchive;
-    if (archive && !restoreBrowserStorageValue(WEEK_DIGEST_ARCHIVE_STORAGE_KEY, serializeWeekDigestArchive(archive))) {
-      return { undone: false, reason: "unavailable" };
-    }
+    const { weekDigestArchive, shoppingTripArchive } = stored.snapshot.sections;
+    const archiveWrites = [
+      ...(weekDigestArchive ? [{ key: WEEK_DIGEST_ARCHIVE_STORAGE_KEY, value: serializeWeekDigestArchive(weekDigestArchive) }] : []),
+      ...(shoppingTripArchive ? [{ key: SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, value: serializeShoppingTripArchive(shoppingTripArchive) }] : []),
+    ];
+    if (!replaceBrowserStorageValues(archiveWrites)) return { undone: false, reason: "unavailable" };
     applySafetyUndoRecord(stored, {
       applyMain: (items, reset) => {
         commit({ items, reset });
         clearKeptUndos();
         clearStoredShoppingTripDraft();
         clearStoredShoppingTripSummary();
-        clearBrowserStorageValue(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY);
       },
       applySections: (sections) => {
         setReviewEntries(sections.reviewMoveLog);
@@ -222,7 +224,7 @@ export function useSafetyUndo({
       applyWeekPlan: (plan) => setWeekPlan(plan),
       applyShoppingOrder: (order) => setShoppingOrder(order),
       writeStorage: (key, value) => {
-        if (key !== WEEK_DIGEST_ARCHIVE_STORAGE_KEY) restoreBrowserStorageValue(key, value);
+        if (key !== WEEK_DIGEST_ARCHIVE_STORAGE_KEY && key !== SHOPPING_TRIP_ARCHIVE_STORAGE_KEY) restoreBrowserStorageValue(key, value);
       },
       applyKeptUndos: (kept) => {
         clearKeptUndos();

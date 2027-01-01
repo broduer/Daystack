@@ -352,6 +352,7 @@ describe("restore Undo", () => {
       itemHistoryRestore: null,
       shoppingTrip: null,
       shoppingTripArchive: null,
+      itemHistoryClear: null,
     };
     const record = createRestoreUndoRecord(makeState(), makeSections(), NOW, kept);
     expect(record.keptUndos).toEqual(kept);
@@ -390,6 +391,7 @@ describe("restore Undo", () => {
       itemHistoryRestore: null,
       shoppingTrip: null,
       shoppingTripArchive: null,
+      itemHistoryClear: null,
     });
 
     // A pre-round version 5 restore snapshot without shopping extras still loads.
