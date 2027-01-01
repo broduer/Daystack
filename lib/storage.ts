@@ -60,6 +60,8 @@ import {
   type ShoppingOrderState,
 } from "./shopping-order";
 
+import { normalizeWeekDigestArchive, type WeekDigestArchive } from "./week-digest-archive";
+
 export const STORAGE_KEY = "daystack:v1";
 export const STORAGE_VERSION = 1;
 export const BACKUP_VERSION = 6;
@@ -164,6 +166,13 @@ const backupSchema = z
     calendarReminderMinutes: calendarReminderBackupSchema.optional(),
     weekPlan: pantryWeekPlanBackupSchema.optional(),
     shoppingOrder: shoppingOrderBackupSchema.optional(),
+    weekDigestArchive: z.unknown().optional().refine((value) => {
+      if (value === undefined) return true;
+      if (!value || typeof value !== "object") return false;
+      const archive = value as { version?: unknown; entries?: unknown };
+      return archive.version === 1 && Array.isArray(archive.entries) && archive.entries.length <= 4 &&
+        normalizeWeekDigestArchive(value).entries.length === archive.entries.length;
+    }, { message: "Invalid saved digest archive" }),
   })
   .superRefine((data, ctx) => {
     if (data.version >= 3 && data.itemHistory === undefined) {
@@ -299,6 +308,7 @@ export interface BackupExtras {
   calendarReminderMinutes?: ReminderOffset;
   weekPlan?: PantryWeekPlan;
   shoppingOrder?: ShoppingOrderState;
+  weekDigestArchive?: WeekDigestArchive;
 }
 
 export interface ParsedBackup extends PersistedState {
@@ -329,6 +339,8 @@ export interface ParsedBackup extends PersistedState {
   weekPlan: PantryWeekPlan | null;
   /** null when the backup file predates the shop order, so the local order stays untouched. */
   shoppingOrder: ShoppingOrderState | null;
+  /** null when an older file did not include saved digests. */
+  weekDigestArchive: WeekDigestArchive | null;
 }
 
 /** Human-readable JSON file for manual backup, version 6 with all saved sections. */
@@ -360,6 +372,7 @@ export function serializeBackup(
       calendarReminderMinutes: normalizeReminderMinutes(extras.calendarReminderMinutes ?? 0),
       weekPlan: normalizePantryWeekPlan(extras.weekPlan ?? emptyPantryWeekPlan()),
       shoppingOrder: normalizeShoppingOrder(extras.shoppingOrder ?? emptyShoppingOrder()),
+      ...(extras.weekDigestArchive !== undefined ? { weekDigestArchive: normalizeWeekDigestArchive(extras.weekDigestArchive) } : {}),
     },
     null,
     2,
@@ -436,6 +449,7 @@ export function parseBackup(raw: string | null, now: Date = new Date()): ParsedB
       calendarReminderMinutes,
       weekPlan,
       shoppingOrder,
+      weekDigestArchive: data.weekDigestArchive === undefined ? null : normalizeWeekDigestArchive(data.weekDigestArchive),
     };
   } catch {
     return null;

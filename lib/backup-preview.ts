@@ -261,6 +261,13 @@ function sectionEntities(
   itemTitles: Map<string, string>,
 ): PreviewEntity[] {
   switch (id) {
+    case "weekDigestArchive":
+      return ((value as LocalBackupState["weekDigestArchive"])?.entries ?? []).map((entry) => ({
+        id: entry.id,
+        label: entry.digest.rangeLabel,
+        detail: `Saved ${entry.digest.madeLabel}`,
+        value: entry,
+      }));
     case "focusHistory":
       return (value as LocalBackupState["focusHistory"]).map((entry) => ({
         id: entry.id,
@@ -537,7 +544,7 @@ export function buildLocalStatePreview(
         BACKUP_SECTION_LABELS[id],
         local.sections,
         next.sections,
-        "replaced",
+        id === "weekDigestArchive" && next.sections.weekDigestArchive === undefined ? "absent" : "replaced",
         itemTitles,
       ),
     ),

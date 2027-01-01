@@ -9,6 +9,7 @@ import type { CardMergeChange } from "./card-merge";
 import type { PantryMergeChange } from "./pantry-merge";
 import {
   normalizePantryWeekPlan,
+  pantryWeekPlanUndoSchema,
   weekPlanChangeCounts,
   type PantryWeekPlanChange,
 } from "./pantry-week-plan";
@@ -971,27 +972,9 @@ export interface PantryWeekPlanUndoPayload {
   change: PantryWeekPlanChange;
 }
 
-const weekPlanServingsSchema = z.record(z.string().max(10), z.number().finite());
-
-const weekPlanFileSchema = z.object({
-  version: z.literal(1),
-  startKey: z.string().max(10),
-  days: z.record(z.string().max(10), z.array(z.string().min(1).max(120)).max(50)),
-  servings: weekPlanServingsSchema.optional(),
-  addedExtras: z.array(z.string().min(1).max(120)).max(50).optional(),
-  nextWeek: z
-    .object({
-      startKey: z.string().max(10),
-      days: z.record(z.string().max(10), z.array(z.string().min(1).max(120)).max(50)),
-      servings: weekPlanServingsSchema.optional(),
-      addedExtras: z.array(z.string().min(1).max(120)).max(50).optional(),
-    })
-    .optional(),
-});
-
 const pantryWeekPlanChangeSchema = z.object({
-  planBefore: weekPlanFileSchema,
-  planAfter: weekPlanFileSchema,
+  planBefore: pantryWeekPlanUndoSchema,
+  planAfter: pantryWeekPlanUndoSchema,
   extrasBefore: z.array(shoppingExtraSchema).max(50),
   extrasAfter: z.array(shoppingExtraSchema).max(50),
   addedIngredients: z.array(z.string().min(1).max(80)).max(50).default([]),

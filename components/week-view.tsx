@@ -32,6 +32,9 @@ import { SafetyReplaceDialog } from "@/components/safety-replace-dialog";
 import { WeekDigestDialog } from "@/components/week-digest-dialog";
 import { useWeekDigestArchive } from "@/components/use-week-digest-archive";
 import { buildWeekDigest } from "@/lib/week-digest";
+import { readBrowserStorageValue } from "@/lib/browser-storage";
+import { PANTRY_WEEK_PLAN_UNDO_STORAGE_KEY, pantryWeekPlanUndoStore } from "@/lib/kept-action-undo";
+import { isPantryWeekPlanChangeUsable } from "@/lib/pantry-week-plan";
 import { FieldLabel, Input } from "@/components/ui/input";
 import { ConnectorHelpers } from "@/components/connector-helpers";
 import { useApp } from "@/components/app-provider";
@@ -87,7 +90,7 @@ function weekRangeLabel(days: WeekDay[]): string {
 
 export function WeekView() {
   const router = useRouter();
-  const { items, reset, hydrated, toggleResetStep, loadDemo, undoKeptCopy, safetyUndo, reviewLog } = useApp();
+  const { items, reset, hydrated, toggleResetStep, loadDemo, undoKeptCopy, safetyUndo, reviewLog, weekPlan, itemHistory, shoppingExtras, keptActionInfo } = useApp();
   const {
     history: focusHistory,
     focusHistoryUndo,
@@ -127,7 +130,15 @@ export function WeekView() {
   );
   const loops = React.useMemo(() => loopsClosedThisWeek(items, now), [items, now]);
   const saved = React.useMemo(() => foodSavedThisWeek(items, now), [items, now]);
-  const digest = React.useMemo(() => buildWeekDigest(items, reviewLog, now), [items, reviewLog, now]);
+  const planUndoInfo = keptActionInfo("pantryWeekPlan");
+  const planUndo = hydrated && planUndoInfo
+    ? pantryWeekPlanUndoStore.parse(readBrowserStorageValue(PANTRY_WEEK_PLAN_UNDO_STORAGE_KEY), now)
+    : null;
+  const cooked = planUndo?.payload.change.cooked;
+  const lastCooked = cooked && planUndo && isPantryWeekPlanChangeUsable(
+    { items, weekPlan, itemHistory, shoppingExtras }, planUndo.payload.change,
+  ) ? { cooked, savedAt: planUndo.savedAt } : null;
+  const digest = buildWeekDigest(items, reviewLog, now, { weekPlan, itemHistory, lastCooked });
   const {
     archive: digestArchive,
     saveDigest: saveDigestToArchive,

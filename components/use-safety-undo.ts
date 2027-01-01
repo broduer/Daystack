@@ -7,6 +7,7 @@ import {
   getBrowserUndoStorage,
   notifyBrowserStorageKey,
   readBrowserStorageValue,
+  readBrowserStorageValueStrict,
   restoreBrowserStorageValue,
 } from "@/lib/browser-storage";
 import {
@@ -39,6 +40,7 @@ import {
 import { SHOPPING_TRIP_ARCHIVE_STORAGE_KEY } from "@/lib/shopping-trip-archive";
 import type { PersistedState } from "@/lib/storage";
 import { resetStorageFullNotice } from "@/lib/storage-write";
+import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, serializeWeekDigestArchive } from "@/lib/week-digest-archive";
 
 interface UseSafetyUndoOptions {
   stateRef: { current: PersistedState };
@@ -116,7 +118,7 @@ export function useSafetyUndo({
   /** Snapshots live cards, sections, week plan, and kept copies before reset or demo. */
   const capture = React.useCallback(
     (kind: SafetyUndoKind): SafetyUndoRecord => {
-      const sections = readLocalBackupState(readBrowserStorageValue, {
+      const sections = readLocalBackupState(readBrowserStorageValueStrict, {
         pantry: getPantrySections(),
         reminderHistory: getReminderEntries(),
         reviewMoveLog: getReviewEntries(),
@@ -195,6 +197,10 @@ export function useSafetyUndo({
     ) {
       return { undone: false, reason: "replaced" };
     }
+    const archive = stored.snapshot.sections.weekDigestArchive;
+    if (archive && !restoreBrowserStorageValue(WEEK_DIGEST_ARCHIVE_STORAGE_KEY, serializeWeekDigestArchive(archive))) {
+      return { undone: false, reason: "unavailable" };
+    }
     applySafetyUndoRecord(stored, {
       applyMain: (items, reset) => {
         commit({ items, reset });
@@ -215,7 +221,9 @@ export function useSafetyUndo({
       },
       applyWeekPlan: (plan) => setWeekPlan(plan),
       applyShoppingOrder: (order) => setShoppingOrder(order),
-      writeStorage: restoreBrowserStorageValue,
+      writeStorage: (key, value) => {
+        if (key !== WEEK_DIGEST_ARCHIVE_STORAGE_KEY) restoreBrowserStorageValue(key, value);
+      },
       applyKeptUndos: (kept) => {
         clearKeptUndos();
         restoreKeptUndoRawValues(restoreBrowserStorageValue, kept, new Date());

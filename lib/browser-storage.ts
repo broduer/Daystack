@@ -40,6 +40,22 @@ export function clearBrowserStorageValue(key: string): void {
   notifyBrowserStorageKey(key, null);
 }
 
+export function readBrowserStorageValueStrict(key: string): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(key);
+}
+
+export function removeBrowserStorageValueStrict(key: string): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    window.localStorage.removeItem(key);
+    notifyBrowserStorageKey(key, null);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function readBrowserStorageValue(key: string): string | null {
   if (typeof window === "undefined") return null;
   try {
@@ -82,10 +98,11 @@ export function getBrowserSessionStorage(): KeptUndoStorage | null {
 
 // Writes a restored section and notifies this same tab's providers, since
 // browsers only send storage events to other tabs.
-export function restoreBrowserStorageValue(key: string, value: string): void {
-  if (typeof window === "undefined") return;
+export function restoreBrowserStorageValue(key: string, value: string): boolean {
+  if (typeof window === "undefined") return false;
   const saved = writeStoredValue(window.localStorage, key, value, {
     warnLabel: "[daystack] Could not restore saved data.",
   });
   if (saved) notifyBrowserStorageKey(key, value);
+  return saved;
 }

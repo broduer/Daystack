@@ -22,9 +22,9 @@ const isoString = z.string().refine((value) => !Number.isNaN(new Date(value).get
 });
 
 const digestEntrySchema = z.object({
-  id: z.string().min(1).max(200),
-  title: z.string().max(300),
-  detail: z.string().max(300),
+  id: z.string().min(1),
+  title: z.string(),
+  detail: z.string(),
 });
 
 const weekDigestSchema = z.object({
@@ -36,6 +36,13 @@ const weekDigestSchema = z.object({
   savings: z.number().finite(),
   savingsLabel: z.string().min(1).max(40),
   moveLog: z.array(digestEntrySchema).max(200),
+  weekPlan: z.object({
+    days: z.array(digestEntrySchema).max(7),
+    missingIngredients: z.array(z.string().min(1).max(300)).max(50),
+    cookedCount: z.number().int().min(1).max(50).nullable(),
+    cookedDate: z.string().min(1).max(80).nullable(),
+    cookedRowsThisWeek: z.number().int().min(0).max(100).optional(),
+  }).refine((plan) => (plan.cookedCount === null) === (plan.cookedDate === null)).optional(),
   counts: z.object({
     overdue: z.number().int().min(0).max(500),
     dueThisWeek: z.number().int().min(0).max(500),

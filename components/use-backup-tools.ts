@@ -13,7 +13,7 @@ import {
 } from "@/lib/backup-restore-session";
 import {
   clearBrowserStorageValue,
-  readBrowserStorageValue,
+  readBrowserStorageValueStrict,
   restoreBrowserStorageValue,
 } from "@/lib/browser-storage";
 import { weekKey } from "@/lib/dates";
@@ -26,6 +26,8 @@ import type { ReviewMoveLogEntry } from "@/lib/review-log";
 import { clearStoredShoppingTripDraft, clearStoredShoppingTripSummary } from "@/lib/shopping-trip";
 import { SHOPPING_TRIP_ARCHIVE_STORAGE_KEY } from "@/lib/shopping-trip-archive";
 import { emptyReset, serializeBackup, type ParsedBackup, type PersistedState } from "@/lib/storage";
+import { resolveBackupRestore } from "@/lib/backup-restore";
+import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY } from "@/lib/week-digest-archive";
 
 interface UseBackupToolsOptions {
   stateRef: { current: PersistedState };
@@ -67,7 +69,7 @@ export function useBackupTools({
     const now = new Date();
     const current = stateRef.current;
     const reset = current.reset.weekKey === weekKey(now) ? current.reset : emptyReset(now);
-    const local = readLocalBackupState(readBrowserStorageValue, {
+    const local = readLocalBackupState(readBrowserStorageValueStrict, {
       pantry: getPantrySections(),
       reminderHistory: getReminderEntries(),
       reviewMoveLog: getReviewEntries(),
@@ -77,7 +79,7 @@ export function useBackupTools({
 
   const createRestoreSession = React.useCallback(
     (parsed: ParsedBackup, choices: RestoreChoices = {}): BackupRestoreSession => {
-      const sections = readLocalBackupState(readBrowserStorageValue, {
+      const sections = readLocalBackupState(readBrowserStorageValueStrict, {
         pantry: getPantrySections(),
         reminderHistory: getReminderEntries(),
         reviewMoveLog: getReviewEntries(),
@@ -99,7 +101,15 @@ export function useBackupTools({
     (session: BackupRestoreSession): number | null => {
       // Capture the real pre-restore state right before the write gate. Undo
       // restores exactly this state; a second restore replaces the saved copy.
-      const before = session.status === "open" ? captureRestoreUndo() : null;
+      let before: RestoreUndoRecord | null;
+      try {
+        before = session.status === "open" ? captureRestoreUndo() : null;
+      } catch {
+        return null;
+      }
+      const plan = resolveBackupRestore(session.parsed, session.local.sections, session.choices);
+      const digestWrite = plan.storageWrites.find((write) => write.key === WEEK_DIGEST_ARCHIVE_STORAGE_KEY);
+      if (session.status === "open" && digestWrite && !restoreBrowserStorageValue(digestWrite.key, digestWrite.value)) return null;
       const result = commitBackupRestore(session, {
         applyMain: (items, reset) => {
           commit({ items, reset });
@@ -120,7 +130,9 @@ export function useBackupTools({
           setWeekPlan(sections.weekPlan);
           setShoppingOrder(sections.shoppingOrder);
         },
-        writeStorage: restoreBrowserStorageValue,
+        writeStorage: (key, value) => {
+          if (key !== WEEK_DIGEST_ARCHIVE_STORAGE_KEY) restoreBrowserStorageValue(key, value);
+        },
       });
       if (!result) return null;
       if (before) saveRestoreUndo(before);

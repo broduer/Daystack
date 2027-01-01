@@ -3,13 +3,18 @@
 import * as React from "react";
 import { Archive, Copy, Printer, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { WeekDigestComparison } from "@/components/week-digest-comparison";
 import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { formatShortDate, parseIso } from "@/lib/dates";
 import {
   formatWeekDigestText,
+  weekDigestCookedText,
+  WEEK_DIGEST_COOKED_LIMIT,
+  WEEK_DIGEST_HISTORY_LIMIT,
   WEEK_DIGEST_EMPTY_TEXT,
+  type WeekDigestPlan,
   type WeekDigest,
   type WeekDigestEntry,
 } from "@/lib/week-digest";
@@ -86,6 +91,28 @@ function PrintDigestList({
   );
 }
 
+function DigestPlan({ plan, print = false }: { plan: WeekDigestPlan; print?: boolean }) {
+  const content = (
+    <>
+      {plan.days.length ? (
+        <ul>
+          {plan.days.map((day) => <li key={day.id}>{day.title}: {day.detail}</li>)}
+        </ul>
+      ) : <p>No food planned.</p>}
+      <p>Missing ingredients: {plan.missingIngredients.length ? plan.missingIngredients.join(", ") : "None."}</p>
+      <p>{weekDigestCookedText(plan)}</p>
+      <p>{plan.cookedRowsThisWeek !== undefined ? WEEK_DIGEST_HISTORY_LIMIT : WEEK_DIGEST_COOKED_LIMIT}</p>
+    </>
+  );
+  if (print) return <div><h2>Week plan (next 7 days)</h2>{content}</div>;
+  return (
+    <section className="mt-4 break-words text-xs leading-relaxed text-muted" aria-label="Week plan summary">
+      <h3 className="text-[10.5px] font-bold uppercase tracking-[0.16em] text-faint">Week plan (next 7 days)</h3>
+      <div className="mt-1.5 space-y-1">{content}</div>
+    </section>
+  );
+}
+
 function savedDateLabel(savedAt: string): string {
   const date = parseIso(savedAt);
   return date ? formatShortDate(date) : savedAt;
@@ -121,12 +148,13 @@ export function WeekDigestDialog({
   onClose: () => void;
   onSaveDigest: (digest: WeekDigest, now: Date) => { replaced: boolean; count: number } | null;
   onRemoveDigest: (id: string) => boolean;
-  onRestoreArchive: (archive: WeekDigestArchive) => boolean;
+  onRestoreArchive: (archive: WeekDigestArchive, expected: WeekDigestArchive) => boolean;
 }) {
   const { toast } = useToast();
   const [lastRemoved, setLastRemoved] = React.useState<{
     entry: WeekDigestArchiveEntry;
     previous: WeekDigestArchive;
+    expected: WeekDigestArchive;
   } | null>(null);
   const [status, setStatus] = React.useState<{ tone: "success" | "danger"; text: string } | null>(null);
   const statusRef = React.useRef<HTMLParagraphElement>(null);
@@ -217,7 +245,7 @@ export function WeekDigestDialog({
     }
     focusUndoRef.current = true;
     skipStatusFocusRef.current = true;
-    setLastRemoved({ entry, previous });
+    setLastRemoved({ entry, previous, expected: { version: 1, entries: previous.entries.filter((saved) => saved.id !== entry.id) } });
     setStatus({
       tone: "success",
       text: `Saved digest for ${entry.digest.rangeLabel} removed. Use Undo under Saved digests to put it back.`,
@@ -231,8 +259,8 @@ export function WeekDigestDialog({
 
   const handleUndoRemove = () => {
     if (!lastRemoved) return;
-    const { entry, previous } = lastRemoved;
-    if (onRestoreArchive(previous)) {
+    const { entry, previous, expected } = lastRemoved;
+    if (onRestoreArchive(previous, expected)) {
       setLastRemoved(null);
       setStatus({ tone: "success", text: `Saved digest for ${entry.digest.rangeLabel} restored.` });
       toast({
@@ -242,11 +270,11 @@ export function WeekDigestDialog({
       });
       return;
     }
-    const text = "Could not restore digest. Browser storage is full or blocked. Nothing changed.";
+    const text = "Could not restore digest. The archive changed or browser storage is full or blocked. Nothing changed.";
     setStatus({ tone: "danger", text });
     toast({
       title: "Could not restore digest",
-      description: "Browser storage is full or blocked. Nothing changed.",
+      description: "The archive changed or browser storage is full or blocked. Nothing changed.",
       tone: "danger",
     });
   };
@@ -338,6 +366,7 @@ export function WeekDigestDialog({
           entries={digest.moveLog}
           emptyText={WEEK_DIGEST_EMPTY_TEXT.moveLog}
         />
+        {digest.weekPlan ? <DigestPlan plan={digest.weekPlan} /> : null}
       </div>
 
       <section
@@ -416,6 +445,17 @@ export function WeekDigestDialog({
                     Remove
                   </button>
                 </div>
+                <WeekDigestComparison current={digest} saved={entry} />
+                {entry.digest.weekPlan ? (
+                  <details className="mt-1 text-muted">
+                    <summary className="flex min-h-11 cursor-pointer items-center text-xs font-bold text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                      Saved week plan
+                    </summary>
+                    <DigestPlan plan={entry.digest.weekPlan} />
+                  </details>
+                ) : (
+                  <p className="mt-2 text-xs leading-relaxed text-muted">Week plan was not included in this saved digest.</p>
+                )}
               </li>
             ))}
           </ul>
@@ -458,6 +498,7 @@ export function WeekDigestDialog({
           entries={digest.moveLog}
           emptyText={WEEK_DIGEST_EMPTY_TEXT.moveLog}
         />
+        {digest.weekPlan ? <DigestPlan plan={digest.weekPlan} print /> : null}
       </section>
     </Modal>
   );

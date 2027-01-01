@@ -4,6 +4,7 @@ import * as React from "react";
 import { notifyBrowserStorageKey, readBrowserStorageValue } from "@/lib/browser-storage";
 import { writeLocalStorageValue } from "@/lib/storage-write";
 import { uid } from "@/lib/utils";
+import { deepEqual } from "@/lib/deep-equal";
 import type { WeekDigest } from "@/lib/week-digest";
 import {
   emptyWeekDigestArchive,
@@ -41,7 +42,9 @@ export function useWeekDigestArchive() {
 
   const persist = React.useCallback(
     (next: WeekDigestArchive): boolean => {
-      const raw = serializeWeekDigestArchive(next);
+      const normalized = normalizeWeekDigestArchive(next);
+      if (!deepEqual(normalized, next)) return false;
+      const raw = serializeWeekDigestArchive(normalized);
       const ok = writeLocalStorageValue(WEEK_DIGEST_ARCHIVE_STORAGE_KEY, raw, {
         warnLabel: "[daystack] Could not save the week digest archive.",
       });
@@ -72,7 +75,11 @@ export function useWeekDigestArchive() {
   );
 
   const restoreArchive = React.useCallback(
-    (previous: WeekDigestArchive): boolean => persist(normalizeWeekDigestArchive(previous)),
+    (previous: WeekDigestArchive, expected: WeekDigestArchive): boolean => {
+      const current = parseWeekDigestArchive(readBrowserStorageValue(WEEK_DIGEST_ARCHIVE_STORAGE_KEY));
+      if (!deepEqual(current, expected)) return false;
+      return persist(normalizeWeekDigestArchive(previous));
+    },
     [persist],
   );
 

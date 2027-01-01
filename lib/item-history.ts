@@ -24,6 +24,8 @@ export interface ItemHistoryEntry {
   /** ISO timestamp when the change happened. */
   changedAt: string;
   kind: ItemHistoryKind;
+  /** Marks rows created by the week plan Cooked action. */
+  origin?: "week-plan";
   /** Positive stock added by a Restock or an add; zero for other changes. */
   quantityAdded: number;
   quantityBefore: number;
@@ -52,6 +54,7 @@ export const itemHistoryEntrySchema = z
     itemTitle: z.string().min(1).max(200),
     changedAt: isoString,
     kind: z.enum(ITEM_HISTORY_KINDS),
+    origin: z.literal("week-plan").optional(),
     quantityAdded: z.number().finite().min(0).max(999),
     quantityBefore: z.number().finite().min(0).max(999),
     quantityAfter: z.number().finite().min(0).max(999),

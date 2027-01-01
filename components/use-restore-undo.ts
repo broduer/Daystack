@@ -7,6 +7,7 @@ import {
   getBrowserUndoStorage,
   notifyBrowserStorageKey,
   readBrowserStorageValue,
+  readBrowserStorageValueStrict,
   restoreBrowserStorageValue,
 } from "@/lib/browser-storage";
 import {
@@ -38,6 +39,7 @@ import {
 import { SHOPPING_TRIP_ARCHIVE_STORAGE_KEY } from "@/lib/shopping-trip-archive";
 import type { PersistedState } from "@/lib/storage";
 import { resetStorageFullNotice } from "@/lib/storage-write";
+import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, serializeWeekDigestArchive } from "@/lib/week-digest-archive";
 
 interface UseRestoreUndoOptions {
   stateRef: { current: PersistedState };
@@ -113,7 +115,7 @@ export function useRestoreUndo({
 
   /** Snapshots the live state at confirm time, before the restore writes anything. */
   const capture = React.useCallback((): RestoreUndoRecord => {
-    const sections = readLocalBackupState(readBrowserStorageValue, {
+    const sections = readLocalBackupState(readBrowserStorageValueStrict, {
       pantry: getPantrySections(),
       reminderHistory: getReminderEntries(),
       reviewMoveLog: getReviewEntries(),
@@ -178,6 +180,10 @@ export function useRestoreUndo({
     ) {
       return { undone: false, reason: "replaced" };
     }
+    const archive = stored.snapshot.sections.weekDigestArchive;
+    if (archive && !restoreBrowserStorageValue(WEEK_DIGEST_ARCHIVE_STORAGE_KEY, serializeWeekDigestArchive(archive))) {
+      return { undone: false, reason: "unavailable" };
+    }
     applyRestoreUndoRecord(stored, {
       applyMain: (items, reset) => {
         commit({ items, reset });
@@ -198,7 +204,9 @@ export function useRestoreUndo({
         setWeekPlan(sections.weekPlan);
         setShoppingOrder(sections.shoppingOrder);
       },
-      writeStorage: restoreBrowserStorageValue,
+      writeStorage: (key, value) => {
+        if (key !== WEEK_DIGEST_ARCHIVE_STORAGE_KEY) restoreBrowserStorageValue(key, value);
+      },
       applyKeptUndos: (kept) => {
         clearKeptUndos();
         restoreKeptUndoRawValues(restoreBrowserStorageValue, kept, new Date());

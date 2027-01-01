@@ -205,6 +205,7 @@ export function fullSectionsFromBackup(parsed: ParsedBackup): LocalBackupState |
     // Older restore snapshots kept before these sections load with empty copies.
     weekPlan: parsed.weekPlan ?? emptyPantryWeekPlan(),
     shoppingOrder: parsed.shoppingOrder ?? emptyShoppingOrder(),
+    ...(parsed.weekDigestArchive ? { weekDigestArchive: parsed.weekDigestArchive } : {}),
   };
 }
 
@@ -330,9 +331,11 @@ export function restoreUndoStorageWrites(sections: LocalBackupState): BackupStor
     "focusGoalMinutes",
     "heatmapRange",
     "calendarReminderMinutes",
+    "weekDigestArchive",
   ] as const;
   const writes: BackupStorageWrite[] = [];
   for (const id of ids) {
+    if (id === "weekDigestArchive" && sections.weekDigestArchive === undefined) continue;
     const write = backupStorageWriteForSection(id, sections);
     if (write) writes.push(write);
   }

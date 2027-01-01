@@ -53,6 +53,7 @@ import {
   type ShoppingOrderState,
 } from "./shopping-order";
 import type { BackupExtras, ParsedBackup } from "./storage";
+import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, emptyWeekDigestArchive, normalizeWeekDigestArchive, parseWeekDigestArchive, serializeWeekDigestArchive, type WeekDigestArchive } from "./week-digest-archive";
 
 export const BACKUP_SECTION_IDS = [
   "focusHistory",
@@ -68,6 +69,7 @@ export const BACKUP_SECTION_IDS = [
   "calendarReminderMinutes",
   "weekPlan",
   "shoppingOrder",
+  "weekDigestArchive",
 ] as const;
 
 export type BackupSectionId = (typeof BACKUP_SECTION_IDS)[number];
@@ -87,6 +89,7 @@ export const BACKUP_SECTION_LABELS: Record<BackupSectionId, string> = {
   calendarReminderMinutes: "Calendar reminder",
   weekPlan: "Week plan",
   shoppingOrder: "Shop order",
+  weekDigestArchive: "Saved week digests",
 };
 export type RestoreChoice = "replace" | "keep";
 export type RestoreChoices = Partial<Record<BackupSectionId, RestoreChoice>>;
@@ -106,6 +109,8 @@ export interface LocalBackupState {
   calendarReminderMinutes: ReminderOffset;
   weekPlan: PantryWeekPlan;
   shoppingOrder: ShoppingOrderState;
+  /** Missing only in snapshots made before this section existed. */
+  weekDigestArchive?: WeekDigestArchive;
 }
 
 export interface LocalBackupLiveState {
@@ -165,6 +170,7 @@ export function readLocalBackupState(
     calendarReminderMinutes: parseCalendarSettings(safeRead(read, CALENDAR_STORAGE_KEY)).reminderMinutes,
     weekPlan: parsePantryWeekPlan(safeRead(read, PANTRY_WEEK_PLAN_STORAGE_KEY)),
     shoppingOrder: parseShoppingOrder(safeRead(read, SHOPPING_ORDER_STORAGE_KEY)),
+    weekDigestArchive: parseWeekDigestArchive(read(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)),
   };
 }
 
@@ -183,6 +189,7 @@ export function backupExtrasFromLocal(local: LocalBackupState): BackupExtras {
     calendarReminderMinutes: local.calendarReminderMinutes,
     weekPlan: local.weekPlan,
     shoppingOrder: local.shoppingOrder,
+    weekDigestArchive: local.weekDigestArchive,
   };
 }
 
@@ -259,6 +266,13 @@ export function resolveBackupRestore(
     normalizeShoppingOrder,
   );
 
+  const digestArchive = decideSection(
+    parsed.weekDigestArchive ?? null,
+    local.weekDigestArchive ?? emptyWeekDigestArchive(),
+    choices.weekDigestArchive,
+    normalizeWeekDigestArchive,
+  );
+
   const pantryChoices: PantrySectionChoices = {
     itemHistory: choices.itemHistory,
     restockState: choices.restockState,
@@ -290,6 +304,7 @@ export function resolveBackupRestore(
     calendarReminderMinutes: calendar.value,
     weekPlan: weekPlan.value,
     shoppingOrder: shoppingOrder.value,
+    weekDigestArchive: digestArchive.value,
   };
 
   const statuses: Record<BackupSectionId, RestoreStatus> = {
@@ -306,6 +321,7 @@ export function resolveBackupRestore(
     calendarReminderMinutes: calendar.status,
     weekPlan: weekPlan.status,
     shoppingOrder: shoppingOrder.status,
+    weekDigestArchive: digestArchive.status,
   };
 
   const replaced = BACKUP_SECTION_IDS.filter((id) => statuses[id] === "replaced");
@@ -328,6 +344,8 @@ export function backupStorageWriteForSection(
   sections: LocalBackupState,
 ): BackupStorageWrite | null {
   switch (id) {
+    case "weekDigestArchive":
+      return { key: WEEK_DIGEST_ARCHIVE_STORAGE_KEY, value: serializeWeekDigestArchive(sections.weekDigestArchive ?? emptyWeekDigestArchive()) };
     case "focusHistory":
       return { key: FOCUS_LOG_STORAGE_KEY, value: serializeFocusLog(sections.focusHistory) };
     case "savedSearches":
@@ -491,6 +509,13 @@ export function backupSectionSummaries(parsed: ParsedBackup): BackupSectionSumma
       weekPlan === null
         ? null
         : `${weekPlanDays} planned ${weekPlanDays === 1 ? "day" : "days"}${weekPlan.nextWeek ? ` · next week copied (${nextWeekRows} ${nextWeekRows === 1 ? "row" : "rows"})` : ""}`,
+    ),
+    entry(
+      "weekDigestArchive",
+      BACKUP_SECTION_LABELS.weekDigestArchive,
+      parsed.weekDigestArchive == null ? null : parsed.weekDigestArchive.entries.length,
+      "digest",
+      "digests",
     ),
     entry(
       "shoppingOrder",

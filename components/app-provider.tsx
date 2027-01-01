@@ -33,6 +33,7 @@ import {
 } from "@/lib/restore-undo";
 import {
   loadStoredSafetyUndo,
+  SAFETY_UNDO_STORAGE_KEY,
   safetyUndoSummary,
   type SafetyUndoRecord,
   type SafetyUndoSummary,
@@ -57,9 +58,11 @@ import {
   getBrowserUndoStorage,
   notifyBrowserStorageKey,
   readBrowserStorageValue,
+  removeBrowserStorageValueStrict,
   restoreBrowserStorageValue,
 } from "@/lib/browser-storage";
 import { BACKUP_HEALTH_STORAGE_KEY } from "@/lib/backup-health";
+import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY } from "@/lib/week-digest-archive";
 import { persistClearedUndoSnapshot } from "@/lib/kept-undo-cleared";
 import { persistStoredPendingUndoAll } from "@/lib/kept-undo-pending";
 import { persistStoredSkippedUndoAllCopies } from "@/lib/kept-undo-skipped";
@@ -409,8 +412,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     () => ({
       getFocusEntries: (): FocusLogEntry[] =>
         parseFocusLog(readBrowserStorageValue(FOCUS_LOG_STORAGE_KEY)),
-      setFocusEntries: (entries: FocusLogEntry[]): void =>
-        restoreBrowserStorageValue(FOCUS_LOG_STORAGE_KEY, serializeFocusLog(entries)),
+      setFocusEntries: (entries: FocusLogEntry[]): void => {
+        restoreBrowserStorageValue(FOCUS_LOG_STORAGE_KEY, serializeFocusLog(entries));
+      },
     }),
     [],
   );
@@ -1149,7 +1153,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const loadDemo = React.useCallback(
     (options?: { replaceSafety?: boolean }): number => {
       if (hasActiveSafetyCopy() && !options?.replaceSafety) return -1;
+      const previousSafety = readBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY);
       if (!saveSafetyBeforeAction("demo")) return -1;
+      if (!removeBrowserStorageValueStrict(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)) {
+        if (previousSafety !== null) restoreBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY, previousSafety);
+        else clearBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY);
+        return -1;
+      }
       return performLoadDemo();
     },
     [hasActiveSafetyCopy, saveSafetyBeforeAction, performLoadDemo],
@@ -1158,7 +1168,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const resetAll = React.useCallback(
     (options?: { replaceSafety?: boolean }): boolean => {
       if (hasActiveSafetyCopy() && !options?.replaceSafety) return false;
+      const previousSafety = readBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY);
       if (!saveSafetyBeforeAction("reset")) return false;
+      if (!removeBrowserStorageValueStrict(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)) {
+        if (previousSafety !== null) restoreBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY, previousSafety);
+        else clearBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY);
+        return false;
+      }
       performResetAll();
       return true;
     },

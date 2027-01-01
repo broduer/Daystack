@@ -132,7 +132,14 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
   const handleExport = () => {
     if (!hydrated) return;
     const filename = backupFilename();
-    const blob = new Blob([exportBackup()], { type: "application/json" });
+    let backup: string;
+    try {
+      backup = exportBackup();
+    } catch {
+      toast({ title: "Could not export backup", description: "Saved digests could not be read. Check browser storage and try again.", tone: "danger" });
+      return;
+    }
+    const blob = new Blob([backup], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -140,7 +147,8 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     document.body.appendChild(link);
     link.click();
     link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const revokeObjectURL = URL.revokeObjectURL.bind(URL);
+    window.setTimeout(() => revokeObjectURL(url), 1000);
     const record = backupHealthRecord(new Date());
     const saved = serializeBackupHealth(record);
     if (
@@ -228,10 +236,14 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       return;
     }
 
-    setPending({
-      name: file.name,
-      session: createRestoreSession(parsed, defaultRestoreChoices(parsed)),
-    });
+    try {
+      setPending({
+        name: file.name,
+        session: createRestoreSession(parsed, defaultRestoreChoices(parsed)),
+      });
+    } catch {
+      toast({ title: "Could not open restore preview", description: "Saved digests could not be read. Check browser storage and try again.", tone: "danger" });
+    }
   };
 
   const setPendingChoice = (id: BackupSectionId, choice: RestoreChoice) => {
@@ -284,7 +296,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     if (count === null) {
       toast({
         title: "Could not restore that backup",
-        description: "The file did not match the Daystack schema. Nothing was changed.",
+        description: "The backup could not be applied. Check browser storage and try again. Nothing was changed.",
         tone: "danger",
       });
       return;
