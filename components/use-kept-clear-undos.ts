@@ -11,6 +11,7 @@ import {
   clearReminderHistory as clearReminderHistoryEntries,
   type ReminderHistoryEntry,
 } from "@/lib/reminder-history";
+import type { ShoppingTripArchiveEntry } from "@/lib/shopping-trip-archive";
 
 export interface UseKeptClearUndosOptions {
   getReviewEntries: () => ReviewMoveLogEntry[];
@@ -19,6 +20,8 @@ export interface UseKeptClearUndosOptions {
   setReminderEntries: (next: ReminderHistoryEntry[]) => void;
   getFocusEntries: () => FocusLogEntry[];
   setFocusEntries: (next: FocusLogEntry[]) => void;
+  getTripArchiveEntries?: () => ShoppingTripArchiveEntry[];
+  setTripArchiveEntries?: (next: ShoppingTripArchiveEntry[]) => boolean | void;
 }
 
 function clearInfo(record: KeptSlotRecord | null): KeptClearUndoInfo | null {
@@ -39,10 +42,12 @@ export function useKeptClearUndoApi(
     setReviewEntries,
     getReminderEntries,
     setReminderEntries,
+    getTripArchiveEntries,
+    setTripArchiveEntries,
   }: UseKeptClearUndosOptions,
 ) {
   const saveClear = React.useCallback(
-    (id: "reviewLog" | "reminderHistory" | "focusHistory", entries: unknown[], now: Date) => {
+    (id: "reviewLog" | "reminderHistory" | "focusHistory" | "shoppingTripArchive", entries: unknown[], now: Date) => {
       const slot = keptUndoSlot(id);
       if (slot.kind !== "clear") return false;
       const record = slot.buildRecord(entries, now);
@@ -81,34 +86,53 @@ export function useKeptClearUndoApi(
     [saveClear],
   );
 
+  const clearTripArchive = React.useCallback((): boolean => {
+    if (!getTripArchiveEntries || !setTripArchiveEntries) return false;
+    const current = getTripArchiveEntries();
+    if (current.length === 0) return false;
+    if (!saveClear("shoppingTripArchive", current, new Date())) return false;
+    if (setTripArchiveEntries([]) === false) {
+      // Keep the archive on screen when the empty write fails, and drop the unused copy.
+      slots.clear("shoppingTripArchive");
+      return false;
+    }
+    return true;
+  }, [getTripArchiveEntries, setTripArchiveEntries, saveClear, slots.clear]);
+
   /** Removes all kept clear-log snapshots, such as on reset, demo, or backup restore. */
   const clearKeptUndos = React.useCallback(() => {
     slots.clear("reviewLog");
     slots.clear("reminderHistory");
     slots.clear("focusHistory");
+    slots.clear("shoppingTripArchive");
   }, [slots.clear]);
 
   const reviewLogUndo = clearInfo(slots.getRecord("reviewLog"));
   const reminderHistoryUndo = clearInfo(slots.getRecord("reminderHistory"));
   const focusHistoryUndo = clearInfo(slots.getRecord("focusHistory"));
+  const shoppingTripArchiveUndo = clearInfo(slots.getRecord("shoppingTripArchive"));
 
   return React.useMemo(
     () => ({
       reviewLogUndo,
       reminderHistoryUndo,
       focusHistoryUndo,
+      shoppingTripArchiveUndo,
       clearReviewLog,
       clearReminderHistory,
       recordFocusHistoryClear,
+      clearTripArchive,
       clearKeptUndos,
     }),
     [
       reviewLogUndo,
       reminderHistoryUndo,
       focusHistoryUndo,
+      shoppingTripArchiveUndo,
       clearReviewLog,
       clearReminderHistory,
       recordFocusHistoryClear,
+      clearTripArchive,
       clearKeptUndos,
     ],
   );

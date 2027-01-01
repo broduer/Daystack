@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Download, Upload } from "lucide-react";
+import { Clock, Download, Upload } from "lucide-react";
 import { useApp } from "@/components/app-provider";
 import { RestorePreview } from "@/components/restore-preview";
 import { useToast } from "@/components/ui/toast";
@@ -10,12 +10,15 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import {
   BACKUP_HEALTH_STORAGE_KEY,
+  BACKUP_SNOOZE_DAYS,
   backupHealthRecord,
   backupHealthStatus,
   parseBackupHealth,
   serializeBackupHealth,
+  snoozeBackupReminder,
   type BackupHealthRecord,
 } from "@/lib/backup-health";
+import { formatShortDate, parseIso } from "@/lib/dates";
 import { notifyBrowserStorageKey, readBrowserStorageValue } from "@/lib/browser-storage";
 import { BACKUP_MAX_BYTES, backupFilename, parseBackup, type ParsedBackup } from "@/lib/storage";
 import { writeLocalStorageValue } from "@/lib/storage-write";
@@ -99,6 +102,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
   const [pending, setPending] = React.useState<PendingRestore | null>(null);
   const [backupHealth, setBackupHealth] = React.useState<BackupHealthRecord | null>(null);
   const [backupHealthLoaded, setBackupHealthLoaded] = React.useState(false);
+  const [, setHealthTick] = React.useState(0);
 
   React.useEffect(() => {
     const sync = () => {
@@ -113,6 +117,17 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, []);
+
+  // Recompute the status when an active snooze reaches its due time while the card stays open.
+  React.useEffect(() => {
+    if (!backupHealth?.snoozedUntil) return;
+    const until = parseIso(backupHealth.snoozedUntil);
+    if (!until) return;
+    const delay = until.getTime() - Date.now();
+    if (delay <= 0) return;
+    const timer = window.setTimeout(() => setHealthTick((value) => value + 1), Math.min(delay, 2_147_483_647));
+    return () => window.clearTimeout(timer);
+  }, [backupHealth]);
 
   const handleExport = () => {
     if (!hydrated) return;
@@ -140,6 +155,38 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     toast({
       title: "Backup downloaded",
       description: `${cardCount(items.length)} saved to ${filename}.`,
+      tone: "success",
+    });
+  };
+
+  const handleSnooze = () => {
+    if (!hydrated || !backupHealth) return;
+    const now = new Date();
+    const record = snoozeBackupReminder(backupHealth, now);
+    if (!record) {
+      toast({
+        title: "Could not snooze reminder",
+        description: "A snooze is only available when the 30-day backup reminder is due.",
+        tone: "danger",
+      });
+      return;
+    }
+    const saved = serializeBackupHealth(record);
+    const ok = writeLocalStorageValue(BACKUP_HEALTH_STORAGE_KEY, saved, {
+      title: "Could not snooze reminder",
+      warnLabel: "[daystack] Could not save backup reminder snooze.",
+    });
+    // A failed write already shows the one shared storage-full notice; keep the due reminder as is.
+    if (!ok) return;
+    setBackupHealth(record);
+    setBackupHealthLoaded(true);
+    notifyBrowserStorageKey(BACKUP_HEALTH_STORAGE_KEY, saved);
+    const until = record.snoozedUntil ? parseIso(record.snoozedUntil) : null;
+    toast({
+      title: "Backup reminder snoozed",
+      description: until
+        ? `The reminder comes back on ${formatShortDate(until)}. Exporting a backup clears the snooze early.`
+        : `The reminder is paused for ${BACKUP_SNOOZE_DAYS} days. Exporting a backup clears the snooze early.`,
       tone: "success",
     });
   };
@@ -420,6 +467,20 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
             </p>
             <p className="mt-1 text-[11px] leading-relaxed text-muted">{healthStatus.detail}</p>
           </div>
+        ) : null}
+        {healthStatus?.state === "due" ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={handleSnooze}
+            disabled={!hydrated}
+            aria-label={`Snooze backup reminder for ${BACKUP_SNOOZE_DAYS} days`}
+            className="mt-2.5 h-11 w-full px-3 text-xs"
+          >
+            <Clock className="h-3.5 w-3.5" strokeWidth={2} />
+            Snooze {BACKUP_SNOOZE_DAYS} days
+          </Button>
         ) : null}
         <div className="mt-3.5 grid grid-cols-2 gap-2">
           <Button

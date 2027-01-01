@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { calendarDayDiff, parseIso } from "./dates";
+import { addDays, calendarDayDiff, formatShortDate, parseIso } from "./dates";
 
 /** Device-local key for the last backup export. It is not part of backup files. */
 export const BACKUP_HEALTH_STORAGE_KEY = "daystack:backup-health:v1";
@@ -7,18 +7,25 @@ export const BACKUP_HEALTH_STORAGE_KEY = "daystack:backup-health:v1";
 /** A backup is due after this many calendar days without an export. */
 export const BACKUP_DUE_DAYS = 30;
 
+/** Days a user can snooze the due backup reminder. */
+export const BACKUP_SNOOZE_DAYS = 7;
+
 export interface BackupHealthRecord {
   version: 1;
   lastExportAt: string;
+  /** ISO time when a snoozed reminder comes back. Absent or null when not snoozed. */
+  snoozedUntil?: string | null;
 }
 
-export type BackupHealthState = "never" | "current" | "due";
+export type BackupHealthState = "never" | "current" | "due" | "snoozed";
 
 export interface BackupHealthStatus {
   state: BackupHealthState;
   backupDue: boolean;
   lastExportAt: string | null;
   daysSince: number | null;
+  /** ISO time when a snoozed reminder comes back, or null when none is active. */
+  snoozedUntil: string | null;
   title: string;
   detail: string;
 }
@@ -26,6 +33,7 @@ export interface BackupHealthStatus {
 const backupHealthSchema = z.object({
   version: z.literal(1),
   lastExportAt: z.string().min(1),
+  snoozedUntil: z.string().nullable().optional(),
 });
 
 /** Reads the saved export record. Missing, broken, or impossible dates count as no backup yet. */
@@ -35,22 +43,44 @@ export function parseBackupHealth(raw: string | null): BackupHealthRecord | null
     const parsed = backupHealthSchema.safeParse(JSON.parse(raw));
     if (!parsed.success) return null;
     if (!parseIso(parsed.data.lastExportAt)) return null;
-    return { version: 1, lastExportAt: parsed.data.lastExportAt };
+    const record: BackupHealthRecord = { version: 1, lastExportAt: parsed.data.lastExportAt };
+    const snoozedUntil = parsed.data.snoozedUntil;
+    if (snoozedUntil && parseIso(snoozedUntil)) record.snoozedUntil = snoozedUntil;
+    return record;
   } catch {
     return null;
   }
 }
 
 export function serializeBackupHealth(record: BackupHealthRecord): string {
-  return JSON.stringify({ version: 1, lastExportAt: record.lastExportAt });
+  return JSON.stringify({
+    version: 1,
+    lastExportAt: record.lastExportAt,
+    ...(record.snoozedUntil ? { snoozedUntil: record.snoozedUntil } : {}),
+  });
 }
 
-/** Creates the record to save right after a backup file is downloaded. */
+/** Creates the record to save right after a backup file is downloaded. A fresh export clears any snooze. */
 export function backupHealthRecord(now: Date): BackupHealthRecord {
   return { version: 1, lastExportAt: now.toISOString() };
 }
 
-/** Words for the Backup card: no backup yet, a recent export, or a reminder to export a fresh copy. */
+/**
+ * Pushes a due reminder back by seven days. Returns null when there is no saved
+ * export yet, when the reminder is not due, or when a snooze is already active.
+ */
+export function snoozeBackupReminder(record: BackupHealthRecord | null, now: Date): BackupHealthRecord | null {
+  if (!record) return null;
+  const status = backupHealthStatus(record, now);
+  if (status.state !== "due") return null;
+  return {
+    version: 1,
+    lastExportAt: record.lastExportAt,
+    snoozedUntil: addDays(now, BACKUP_SNOOZE_DAYS).toISOString(),
+  };
+}
+
+/** Words for the Backup card: no backup yet, a recent export, a snoozed reminder, or a due reminder. */
 export function backupHealthStatus(record: BackupHealthRecord | null, now: Date): BackupHealthStatus {
   const exported = record ? parseIso(record.lastExportAt) : null;
   if (!record || !exported) {
@@ -59,6 +89,7 @@ export function backupHealthStatus(record: BackupHealthRecord | null, now: Date)
       backupDue: false,
       lastExportAt: null,
       daysSince: null,
+      snoozedUntil: null,
       title: "No backup yet",
       detail: "Export a copy to keep your stack safe.",
     };
@@ -71,11 +102,24 @@ export function backupHealthStatus(record: BackupHealthRecord | null, now: Date)
         ? "Last backup: 1 day ago"
         : `Last backup: ${daysSince} days ago`;
   if (daysSince >= BACKUP_DUE_DAYS) {
+    const snoozeUntil = record.snoozedUntil ? parseIso(record.snoozedUntil) : null;
+    if (snoozeUntil && snoozeUntil.getTime() > now.getTime()) {
+      return {
+        state: "snoozed",
+        backupDue: false,
+        lastExportAt: record.lastExportAt,
+        daysSince,
+        snoozedUntil: record.snoozedUntil ?? snoozeUntil.toISOString(),
+        title: `Backup reminder snoozed until ${formatShortDate(snoozeUntil)}`,
+        detail: `${title}. Export a fresh copy to clear the snooze.`,
+      };
+    }
     return {
       state: "due",
       backupDue: true,
       lastExportAt: record.lastExportAt,
       daysSince,
+      snoozedUntil: null,
       title,
       detail: "Export a fresh copy to keep your stack safe.",
     };
@@ -85,6 +129,7 @@ export function backupHealthStatus(record: BackupHealthRecord | null, now: Date)
     backupDue: false,
     lastExportAt: record.lastExportAt,
     daysSince,
+    snoozedUntil: null,
     title,
     detail: "You exported a backup recently. Keep it off this device.",
   };

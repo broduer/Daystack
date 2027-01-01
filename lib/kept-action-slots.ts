@@ -117,8 +117,14 @@ import {
 import { restoreReviewMoveLog, type ReviewMoveLogEntry } from "./review-log";
 import { restoreReviewDates } from "./week-review";
 import type { KeptUndoStore } from "./kept-undo-store";
+import {
+  createShoppingTripArchiveClearUndoRecord,
+  restoreShoppingTripArchive,
+  shoppingTripArchiveClearUndoStore,
+  type ShoppingTripArchiveEntry,
+} from "./shopping-trip-archive";
 
-export type KeptClearSlotId = "reviewLog" | "reminderHistory" | "focusHistory";
+export type KeptClearSlotId = "reviewLog" | "reminderHistory" | "focusHistory" | "shoppingTripArchive";
 export type KeptSlotId = PantryKeptActionId | KeptClearSlotId;
 export type KeptSlotRecord = KeptActionRecord<unknown> | KeptClearUndoRecord<unknown>;
 
@@ -130,6 +136,9 @@ export interface KeptUndoClearAccess {
   setReminderEntries?: (next: ReminderHistoryEntry[]) => void;
   getFocusEntries?: () => FocusLogEntry[];
   setFocusEntries?: (next: FocusLogEntry[]) => void;
+  getTripArchiveEntries?: () => ShoppingTripArchiveEntry[];
+  /** Returns false when the restored archive could not be saved. */
+  setTripArchiveEntries?: (next: ShoppingTripArchiveEntry[]) => boolean | void;
 }
 
 /** One Pantry/card slot in the kept Undo table. */
@@ -521,6 +530,44 @@ export const KEPT_UNDO_SLOTS: readonly KeptUndoSlotSpec[] = [
         },
         failureTitle: "Could not undo clear",
         failureChanged: "Focus history changed while Undo was running.",
+      };
+    },
+  }),
+  defineClearSlot<ShoppingTripArchiveEntry>({
+    id: "shoppingTripArchive",
+    store: shoppingTripArchiveClearUndoStore,
+    buildRecord: createShoppingTripArchiveClearUndoRecord,
+    apply: (access, record) => {
+      if (!access.getTripArchiveEntries || !access.setTripArchiveEntries) return false;
+      const live = access.getTripArchiveEntries();
+      if (!liveEntriesMatchCleared(live, record.entries)) return false;
+      const restored = restoreShoppingTripArchive(live, record.entries);
+      if (!restoredAllCleared(restored.entries, record.entries)) return false;
+      return access.setTripArchiveEntries(restored.entries) !== false;
+    },
+    recovery: (record) => {
+      const count = record.entries.length;
+      return {
+        label: "Shopping trip archive clear",
+        restores: `${count} cleared ${count === 1 ? "trip" : "trips"} in the shopping trip archive`,
+      };
+    },
+    copyForCount: (count) => {
+      const trips = count === 1 ? "trip" : "trips";
+      return {
+        command: `Clear shopping trip archive (${count} ${trips})`,
+        notice: {
+          message: `${count} cleared ${trips} ${count === 1 ? "is" : "are"} kept for Undo for 24 hours.`,
+          actionLabel: "Undo clear",
+        },
+        success: {
+          title: "Trip archive restored",
+          description: `${count === 1 ? "1 trip is" : `${count} trips are`} back. Newer trips stay too.`,
+          tone: "success",
+        },
+        failureTitle: "Could not undo clear",
+        failureChanged:
+          "Shopping trip archive changed while Undo was running, or newer trips fill the five saved places.",
       };
     },
   }),

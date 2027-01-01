@@ -55,6 +55,7 @@ export interface RestoreUndoKeptUndos {
   shoppingOrder: string | null;
   itemHistoryRestore: string | null;
   shoppingTrip: string | null;
+  shoppingTripArchive: string | null;
 }
 
 export interface RestoreUndoRecord {
@@ -101,6 +102,7 @@ export const EMPTY_RESTORE_KEPT_UNDOS: RestoreUndoKeptUndos = {
   shoppingOrder: null,
   itemHistoryRestore: null,
   shoppingTrip: null,
+  shoppingTripArchive: null,
 };
 
 const isoString = z.string().refine((value) => !Number.isNaN(new Date(value).getTime()), {
@@ -132,6 +134,7 @@ const keptUndosFileSchema = z.object({
   shoppingOrder: keptUndoRawSchema.optional(),
   itemHistoryRestore: keptUndoRawSchema.optional(),
   shoppingTrip: keptUndoRawSchema.optional(),
+  shoppingTripArchive: keptUndoRawSchema.optional(),
 });
 
 const restoreUndoFileSchema = z.object({
@@ -167,6 +170,7 @@ function normalizeKeptUndos(
     shoppingOrder: value?.shoppingOrder ?? null,
     itemHistoryRestore: value?.itemHistoryRestore ?? null,
     shoppingTrip: value?.shoppingTrip ?? null,
+    shoppingTripArchive: value?.shoppingTripArchive ?? null,
   };
 }
 

@@ -55,6 +55,7 @@ import {
   clearBrowserStorageValue,
   getBrowserSessionStorage,
   getBrowserUndoStorage,
+  notifyBrowserStorageKey,
   readBrowserStorageValue,
   restoreBrowserStorageValue,
 } from "@/lib/browser-storage";
@@ -99,6 +100,13 @@ import {
   shoppingTripSummaryExpiresAt,
   type ShoppingTripSummaryRecord,
 } from "@/lib/shopping-trip";
+import {
+  SHOPPING_TRIP_ARCHIVE_STORAGE_KEY,
+  parseShoppingTripArchive,
+  removeShoppingTripFromArchive,
+  serializeShoppingTripArchive,
+  type ShoppingTripArchiveEntry,
+} from "@/lib/shopping-trip-archive";
 import { parseIso, weekKey } from "@/lib/dates";
 import { nextRepeatDate } from "@/lib/repeat";
 import type { DueReminderSnoozeAction } from "@/lib/due-reminders";
@@ -238,6 +246,10 @@ interface AppContextValue {
   focusHistoryUndo: KeptClearUndoInfo | null;
   /** Saves a kept copy when the focus history is cleared. */
   recordFocusHistoryClear: (entries: FocusLogEntry[]) => boolean;
+  /** The last cleared shopping trip archive is kept for Undo for up to 24 hours. */
+  shoppingTripArchiveUndo: KeptClearUndoInfo | null;
+  /** Clears the saved trip archive after keeping one Undo copy. */
+  clearTripArchive: () => boolean;
   restockState: RestockState;
   itemHistory: ItemHistoryEntry[];
   shoppingState: ShoppingState;
@@ -402,6 +414,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }),
     [],
   );
+  const tripArchiveAccess = React.useMemo(
+    () => ({
+      getTripArchiveEntries: (): ShoppingTripArchiveEntry[] =>
+        parseShoppingTripArchive(readBrowserStorageValue(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).entries,
+      setTripArchiveEntries: (entries: ShoppingTripArchiveEntry[]): boolean => {
+        const raw = serializeShoppingTripArchive({ version: 1, entries });
+        const ok = writeLocalStorageValue(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, raw, {
+          warnLabel: "[daystack] Could not save the shopping trip archive.",
+        });
+        if (ok) notifyBrowserStorageKey(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, raw);
+        return ok;
+      },
+    }),
+    [],
+  );
   const { readPantryData, applyPantryData } = usePantryDataAccess({
     stateRef,
     commit,
@@ -419,6 +446,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       getReminderEntries,
       setReminderEntries,
       ...focusHistoryAccess,
+      ...tripArchiveAccess,
     }),
     [
       getReviewLogEntries,
@@ -426,6 +454,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       getReminderEntries,
       setReminderEntries,
       focusHistoryAccess,
+      tripArchiveAccess,
     ],
   );
   const toastContext = useOptionalToast();
@@ -454,9 +483,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     reviewLogUndo,
     reminderHistoryUndo,
     focusHistoryUndo,
+    shoppingTripArchiveUndo,
     clearReviewLog,
     clearReminderHistory,
     recordFocusHistoryClear,
+    clearTripArchive,
     clearKeptUndos: clearKeptClearUndos,
   } = useKeptClearUndoApi(keptUndoSlots, clearUndoAccess);
   const {
@@ -589,6 +620,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       clearStoredShoppingTripDraft();
       persistStoredShoppingTripSummary(storage, null);
+      // The archived trip row follows the trip Undo, whether it came from the toast, notice, or Recovery.
+      const archive = parseShoppingTripArchive(readBrowserStorageValue(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY));
+      const nextArchive = removeShoppingTripFromArchive(archive, stored.completedAt);
+      if (nextArchive.entries.length !== archive.entries.length) {
+        const rawArchive = serializeShoppingTripArchive(nextArchive);
+        const savedArchive = writeLocalStorageValue(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, rawArchive, {
+          warnLabel: "[daystack] Could not update the shopping trip archive after Undo.",
+        });
+        if (savedArchive) notifyBrowserStorageKey(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, rawArchive);
+      }
       return { undone: true };
     },
     [pantryActions],
@@ -1069,6 +1110,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearShoppingOrderLocal();
     clearStoredShoppingTripDraft();
     clearStoredShoppingTripSummary();
+    clearBrowserStorageValue(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY);
     clearBrowserStorageValue(BACKUP_HEALTH_STORAGE_KEY);
   }, [
     clearKeptUndos,
@@ -1151,6 +1193,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       clearReminderHistory,
       focusHistoryUndo,
       recordFocusHistoryClear,
+      shoppingTripArchiveUndo,
+      clearTripArchive,
       restockState,
       itemHistory,
       shoppingState,
@@ -1197,6 +1241,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       clearReminderHistory,
       focusHistoryUndo,
       recordFocusHistoryClear,
+      shoppingTripArchiveUndo,
+      clearTripArchive,
       restockState,
       itemHistory,
       shoppingState,

@@ -33,7 +33,13 @@ import { parseSafetyUndo, SAFETY_UNDO_STORAGE_KEY } from "./safety-undo";
 import {
   parseShoppingTripSummary,
   SHOPPING_TRIP_SUMMARY_STORAGE_KEY,
+  shoppingTripSummaryLine,
 } from "./shopping-trip";
+import {
+  parseShoppingTripArchive,
+  SHOPPING_TRIP_ARCHIVE_STORAGE_KEY,
+  type ShoppingTripArchiveEntry,
+} from "./shopping-trip-archive";
 
 export type KeptUndoRecoveryKind = KeptUndoKeyName;
 
@@ -131,7 +137,12 @@ export interface KeptUndoPreviewAppData {
 }
 
 type KeptUndoApplyResult =
-  | { ok: true; next: BackupPreviewLocal; shoppingOrder?: ShoppingOrderState }
+  | {
+      ok: true;
+      next: BackupPreviewLocal;
+      shoppingOrder?: ShoppingOrderState;
+      tripArchive?: ShoppingTripArchiveEntry[];
+    }
   | { ok: false; reason: KeptUndoFailureReason };
 
 function cloneValue<T>(value: T): T {
@@ -266,6 +277,69 @@ function buildShoppingOrderPreviewSection(
     status: total > 0 ? "changed" : "same",
     groups,
     total,
+  };
+}
+
+function readTripArchiveEntries(
+  readRaw: (key: string) => string | null,
+): ShoppingTripArchiveEntry[] | null {
+  const read = readRawValue(readRaw, SHOPPING_TRIP_ARCHIVE_STORAGE_KEY);
+  if (!read.ok) return null;
+  return parseShoppingTripArchive(read.raw).entries;
+}
+
+function withShoppingTripArchivePreview(
+  preview: BackupRestorePreview,
+  before: ShoppingTripArchiveEntry[] | null,
+  after: ShoppingTripArchiveEntry[] | undefined,
+): BackupRestorePreview {
+  if (!before || !after) return preview;
+  if (JSON.stringify(before) === JSON.stringify(after)) return preview;
+  const beforeById = new Map(before.map((entry) => [entry.id, entry]));
+  const afterById = new Map(after.map((entry) => [entry.id, entry]));
+  const added: Array<{ id: string; label: string; detail?: string; value: unknown }> = [];
+  const removed: Array<{ id: string; label: string; detail?: string; value: unknown }> = [];
+  const changed: Array<{ id: string; label: string; detail?: string; value: unknown }> = [];
+  const entity = (entry: ShoppingTripArchiveEntry) => ({
+    id: entry.id,
+    label: shoppingTripSummaryLine({
+      count: entry.count,
+      totalQuantity: entry.totalQuantity,
+      extrasRemoved: entry.clearedExtras,
+      added: entry.added,
+    }),
+    detail: `Completed ${entry.completedAt}`,
+    value: entry,
+  });
+  for (const entry of after) {
+    const prior = beforeById.get(entry.id);
+    if (!prior) added.push(entity(entry));
+    else if (JSON.stringify(prior) !== JSON.stringify(entry)) changed.push(entity(entry));
+  }
+  for (const entry of before) {
+    if (!afterById.has(entry.id)) removed.push(entity(entry));
+  }
+  const groups = [
+    { kind: "added" as const, count: added.length, items: added },
+    { kind: "removed" as const, count: removed.length, items: removed },
+    { kind: "changed" as const, count: changed.length, items: changed },
+  ].filter((group) => group.count > 0);
+  const total = added.length + removed.length + changed.length;
+  const section: BackupPreviewSection = {
+    id: "shoppingTripArchive",
+    label: "Shopping trip archive",
+    status: "changed",
+    groups,
+    total,
+  };
+  const sections = [...preview.sections.filter((entry) => entry.id !== section.id), section];
+  const totals = { ...preview.totals };
+  for (const group of groups) totals[group.kind] += group.count;
+  totals.total += total;
+  return {
+    sections,
+    totals,
+    changedSections: sections.filter((entry) => entry.total > 0).length,
   };
 }
 
@@ -438,6 +512,27 @@ function applyKeptUndoCopy(input: KeptUndoPreviewInput): KeptUndoApplyResult {
     };
   }
 
+  if (id === "shoppingTripArchive") {
+    const liveArchive = readTripArchiveEntries(input.readRaw);
+    if (!liveArchive) return failure("unavailable");
+    let restoredTrips: ShoppingTripArchiveEntry[] | null = null;
+    const applied = slot.apply(
+      {
+        getTripArchiveEntries: () => liveArchive,
+        setTripArchiveEntries: (next) => {
+          restoredTrips = next;
+        },
+      },
+      record,
+    );
+    if (!applied || !restoredTrips) return failure("changed");
+    return {
+      ok: true,
+      next: { items: local.items, reset: local.reset, sections: local.sections },
+      tripArchive: restoredTrips,
+    };
+  }
+
   let reviewMoveLog = cloneValue(local.sections.reviewMoveLog);
   let reminderHistory = cloneValue(local.sections.reminderHistory);
   let focusHistory = cloneValue(local.sections.focusHistory);
@@ -485,6 +580,13 @@ export function buildKeptUndoPreview(input: KeptUndoPreviewInput): KeptUndoPrevi
   const result = applyKeptUndoCopy(input);
   if (!result.ok) return result;
   let preview = buildLocalStatePreview(input.local, result.next);
+  if (result.tripArchive) {
+    preview = withShoppingTripArchivePreview(
+      preview,
+      readTripArchiveEntries(input.readRaw),
+      result.tripArchive,
+    );
+  }
   if (result.shoppingOrder) {
     preview = withShoppingOrderPreview(
       preview,
@@ -541,6 +643,8 @@ export function preflightKeptUndoBatch(
   let current = input.local;
   const orderBefore = readShoppingOrderState(input.readRaw);
   let orderAfter: ShoppingOrderState | undefined;
+  const archiveBefore = readTripArchiveEntries(input.readRaw);
+  let archiveAfter: ShoppingTripArchiveEntry[] | undefined;
   const ready: KeptUndoBatchPreflightEntry[] = [];
   const dropped: KeptUndoBatchPreflightDropped[] = [];
 
@@ -568,6 +672,7 @@ export function preflightKeptUndoBatch(
     }
     current = result.next;
     if (result.shoppingOrder) orderAfter = result.shoppingOrder;
+    if (result.tripArchive) archiveAfter = result.tripArchive;
     ready.push(entry);
   }
 
@@ -575,7 +680,11 @@ export function preflightKeptUndoBatch(
     ready,
     dropped,
     preview: withShoppingOrderPreview(
-      buildLocalStatePreview(input.local, current),
+      withShoppingTripArchivePreview(
+        buildLocalStatePreview(input.local, current),
+        archiveBefore,
+        archiveAfter,
+      ),
       orderBefore,
       orderAfter,
       input.local.items,
@@ -597,6 +706,8 @@ export function buildKeptUndoBatchPreview(
   let current = input.local;
   const orderBefore = readShoppingOrderState(input.readRaw);
   let orderAfter: ShoppingOrderState | undefined;
+  const archiveBefore = readTripArchiveEntries(input.readRaw);
+  let archiveAfter: ShoppingTripArchiveEntry[] | undefined;
   let restoredCount = 0;
   let stopped: KeptUndoBatchPreviewStopped | undefined;
 
@@ -619,6 +730,7 @@ export function buildKeptUndoBatchPreview(
     }
     current = result.next;
     if (result.shoppingOrder) orderAfter = result.shoppingOrder;
+    if (result.tripArchive) archiveAfter = result.tripArchive;
     restoredCount += 1;
   }
 
@@ -628,7 +740,11 @@ export function buildKeptUndoBatchPreview(
 
   return {
     preview: withShoppingOrderPreview(
-      buildLocalStatePreview(input.local, current),
+      withShoppingTripArchivePreview(
+        buildLocalStatePreview(input.local, current),
+        archiveBefore,
+        archiveAfter,
+      ),
       orderBefore,
       orderAfter,
       input.local.items,

@@ -12,6 +12,7 @@ import {
   type BackupRestoreSession,
 } from "@/lib/backup-restore-session";
 import {
+  clearBrowserStorageValue,
   readBrowserStorageValue,
   restoreBrowserStorageValue,
 } from "@/lib/browser-storage";
@@ -23,6 +24,7 @@ import type { ReminderHistoryEntry } from "@/lib/reminder-history";
 import type { RestoreUndoRecord } from "@/lib/restore-undo";
 import type { ReviewMoveLogEntry } from "@/lib/review-log";
 import { clearStoredShoppingTripDraft, clearStoredShoppingTripSummary } from "@/lib/shopping-trip";
+import { SHOPPING_TRIP_ARCHIVE_STORAGE_KEY } from "@/lib/shopping-trip-archive";
 import { emptyReset, serializeBackup, type ParsedBackup, type PersistedState } from "@/lib/storage";
 
 interface UseBackupToolsOptions {
@@ -104,6 +106,7 @@ export function useBackupTools({
           clearKeptUndos();
           clearStoredShoppingTripDraft();
           clearStoredShoppingTripSummary();
+          clearBrowserStorageValue(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY);
         },
         applySections: (sections) => {
           setReviewEntries(sections.reviewMoveLog);

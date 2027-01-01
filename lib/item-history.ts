@@ -239,7 +239,7 @@ export function serializeItemHistory(entries: ItemHistoryEntry[]): string {
   return JSON.stringify({ version: 1, entries: normalizeItemHistory(entries) });
 }
 
-const HISTORY_TITLES: Record<ItemHistoryKind, string> = {
+export const ITEM_HISTORY_KIND_LABELS: Record<ItemHistoryKind, string> = {
   restock: "Restocked",
   "stock-edit": "Stock edited",
   used: "Used",
@@ -247,6 +247,85 @@ const HISTORY_TITLES: Record<ItemHistoryKind, string> = {
   added: "Added",
   deleted: "Deleted",
 };
+
+export type ItemHistoryKindFilter = "all" | ItemHistoryKind;
+
+/** Type filter rows for history, with All first and then every kind in stored order. */
+export const ITEM_HISTORY_KIND_FILTERS: ReadonlyArray<{
+  id: ItemHistoryKindFilter;
+  label: string;
+}> = [
+  { id: "all", label: "All" },
+  ...ITEM_HISTORY_KINDS.map((kind) => ({ id: kind, label: ITEM_HISTORY_KIND_LABELS[kind] })),
+];
+
+/** Item names compare without case or extra spaces. */
+export function normalizeHistoryItemName(value: string): string {
+  return value.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/** Counts for each type filter, with the chosen item name filter applied. */
+export function itemHistoryKindCounts(
+  entries: readonly ItemHistoryEntry[],
+  itemName = "",
+): Record<ItemHistoryKindFilter, number> {
+  const wanted = normalizeHistoryItemName(itemName);
+  const counts: Record<ItemHistoryKindFilter, number> = {
+    all: 0,
+    restock: 0,
+    "stock-edit": 0,
+    used: 0,
+    "expiry-change": 0,
+    added: 0,
+    deleted: 0,
+  };
+  for (const entry of entries) {
+    if (wanted && normalizeHistoryItemName(entry.itemTitle) !== wanted) continue;
+    counts.all += 1;
+    counts[entry.kind] += 1;
+  }
+  return counts;
+}
+
+export interface ItemHistoryNameOption {
+  /** Canonical item name from the newest matching row, used as the filter value. */
+  name: string;
+  count: number;
+}
+
+/** Every item name in history, sorted by name, with its count under the chosen type filter. */
+export function itemHistoryNameOptions(
+  entries: readonly ItemHistoryEntry[],
+  kind: ItemHistoryKindFilter = "all",
+): ItemHistoryNameOption[] {
+  const byName = new Map<string, ItemHistoryNameOption>();
+  for (const entry of entries) {
+    const id = normalizeHistoryItemName(entry.itemTitle);
+    let option = byName.get(id);
+    if (!option) {
+      option = { name: entry.itemTitle.trim(), count: 0 };
+      byName.set(id, option);
+    }
+    if (kind === "all" || entry.kind === kind) option.count += 1;
+  }
+  return [...byName.values()].sort((left, right) => left.name.localeCompare(right.name));
+}
+
+/** Filters history rows by change type and by exact normalized item name. */
+export function filterItemHistory(
+  entries: readonly ItemHistoryEntry[],
+  kind: ItemHistoryKindFilter = "all",
+  itemName = "",
+): ItemHistoryEntry[] {
+  const wanted = normalizeHistoryItemName(itemName);
+  return entries.filter(
+    (entry) =>
+      (kind === "all" || entry.kind === kind) &&
+      (!wanted || normalizeHistoryItemName(entry.itemTitle) === wanted),
+  );
+}
+
+const HISTORY_TITLES: Record<ItemHistoryKind, string> = ITEM_HISTORY_KIND_LABELS;
 
 /** Plain text parts for the item history row: what changed in stock and expiry. */
 export function describeItemHistoryEntry(entry: ItemHistoryEntry): ItemHistoryDescription {

@@ -24,6 +24,7 @@ export const KEPT_UNDO_KEYS = {
   restore: "daystack:restore-undo:v1",
   safety: "daystack:safety-undo:v1",
   shoppingTrip: "daystack:shopping-trip-summary:v1",
+  shoppingTripArchive: "daystack:shopping-trip-archive-undo:v1",
 } as const;
 
 export type KeptUndoKeyName = keyof typeof KEPT_UNDO_KEYS;

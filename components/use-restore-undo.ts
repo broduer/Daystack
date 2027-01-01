@@ -35,6 +35,7 @@ import {
   clearStoredShoppingTripDraft,
   clearStoredShoppingTripSummary,
 } from "@/lib/shopping-trip";
+import { SHOPPING_TRIP_ARCHIVE_STORAGE_KEY } from "@/lib/shopping-trip-archive";
 import type { PersistedState } from "@/lib/storage";
 import { resetStorageFullNotice } from "@/lib/storage-write";
 
@@ -183,6 +184,7 @@ export function useRestoreUndo({
         clearKeptUndos();
         clearStoredShoppingTripDraft();
         clearStoredShoppingTripSummary();
+        clearBrowserStorageValue(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY);
       },
       applySections: (sections) => {
         setReviewEntries(sections.reviewMoveLog);

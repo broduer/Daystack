@@ -10,6 +10,7 @@ import { quantityLabel } from "@/lib/pantry";
 import type { PantryShoppingState } from "@/components/use-pantry-shopping";
 import { ShoppingShareDialog } from "@/components/shopping-share-dialog";
 import { ShoppingOrderDialog } from "@/components/shopping-order-dialog";
+import { ShoppingTripArchiveSection } from "@/components/shopping-trip-archive-section";
 import {
   buildShoppingSectionGroups,
   type ShoppingOrderState,
@@ -50,6 +51,11 @@ export function PantryShoppingPanel({
   tripHasInvalidQuantity,
   tripReady,
   tripSummary,
+  tripArchive,
+  tripArchiveUndo,
+  clearTripArchive,
+  undoTripArchiveClear,
+  getTripArchiveUndoToken,
   shareOpen,
   openShare,
   closeShare,
@@ -225,6 +231,14 @@ export function PantryShoppingPanel({
             </Button>
           </div>
         ) : null}
+
+        <ShoppingTripArchiveSection
+          entries={tripArchive}
+          keptUndo={tripArchiveUndo}
+          onClear={clearTripArchive}
+          onUndoClear={undoTripArchiveClear}
+          getUndoToken={getTripArchiveUndoToken}
+        />
 
         {tripMode ? (
           <section

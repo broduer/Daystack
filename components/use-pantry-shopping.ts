@@ -33,7 +33,17 @@ import {
   type ShoppingTripSummaryRecord,
 } from "@/lib/shopping-trip";
 import { formatShortDate, parseIso, toDateInputValue } from "@/lib/dates";
-import { keptUndoOutcomeToast } from "@/lib/kept-undo";
+import { notifyBrowserStorageKey, readBrowserStorageValue } from "@/lib/browser-storage";
+import {
+  SHOPPING_TRIP_ARCHIVE_STORAGE_KEY,
+  addShoppingTripToArchive,
+  createShoppingTripArchiveEntry,
+  emptyShoppingTripArchive,
+  parseShoppingTripArchive,
+  serializeShoppingTripArchive,
+  type ShoppingTripArchive,
+} from "@/lib/shopping-trip-archive";
+import { keptUndoOutcomeToast, type KeptUndoOutcome } from "@/lib/kept-undo";
 import { KEPT_UNDO_STORAGE_FULL_TITLE } from "@/lib/kept-undo-storage";
 import {
   handleStorageWriteFailure,
@@ -141,6 +151,10 @@ export function usePantryShopping(now: Date) {
     dismissShoppingOffer,
     completeShoppingTrip,
     undoShoppingTripSummary,
+    shoppingTripArchiveUndo,
+    clearTripArchive: clearTripArchiveKept,
+    undoKeptCopy,
+    getKeptUndoCopyToken,
   } = useApp();
   const { toast } = useToast();
   const { runKeptAction } = useKeptActionToast();
@@ -151,9 +165,12 @@ export function usePantryShopping(now: Date) {
   const [tripDraftLoaded, setTripDraftLoaded] = React.useState(false);
   const [tripSummaryRecord, setTripSummaryRecord] = React.useState<ShoppingTripSummaryRecord | null>(null);
   const tripSummary = tripSummaryRecord?.summary ?? null;
+  const [tripArchive, setTripArchive] = React.useState<ShoppingTripArchive>(() => emptyShoppingTripArchive());
   const tripDraftRef = React.useRef(tripDraft);
   const tripDraftLoadedRef = React.useRef(false);
+  const tripArchiveRef = React.useRef(tripArchive);
   tripDraftRef.current = tripDraft;
+  tripArchiveRef.current = tripArchive;
 
   const view = React.useMemo(
     () => buildShoppingRows(items, now, restockState, shoppingState, shoppingExtras),
@@ -180,6 +197,38 @@ export function usePantryShopping(now: Date) {
     setTripDraft(next);
     if (tripDraftLoadedRef.current) persistTripDraft(next);
   }, []);
+
+  const applyTripArchive = React.useCallback((next: ShoppingTripArchive) => {
+    tripArchiveRef.current = next;
+    setTripArchive(next);
+  }, []);
+
+  const saveTripArchiveEntry = React.useCallback(
+    (completed: Parameters<typeof createShoppingTripArchiveEntry>[0], now: Date): boolean => {
+      const entry = createShoppingTripArchiveEntry(completed, now.toISOString(), `trip-${now.getTime()}`);
+      const next = addShoppingTripToArchive(tripArchiveRef.current, entry);
+      const raw = serializeShoppingTripArchive(next);
+      const ok = writeLocalStorageValue(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, raw, {
+        warnLabel: "[daystack] Could not save the shopping trip archive.",
+      });
+      if (!ok) return false;
+      applyTripArchive(next);
+      notifyBrowserStorageKey(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, raw);
+      return true;
+    },
+    [applyTripArchive],
+  );
+
+  // Bring back the local trip archive and follow changes from this tab or another tab.
+  React.useEffect(() => {
+    applyTripArchive(parseShoppingTripArchive(readBrowserStorageValue(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)));
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== SHOPPING_TRIP_ARCHIVE_STORAGE_KEY) return;
+      applyTripArchive(parseShoppingTripArchive(readBrowserStorageValue(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)));
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [applyTripArchive]);
 
   // Bring back a kept trip draft and summary after a screen change or reload.
   React.useEffect(() => {
@@ -529,9 +578,11 @@ export function usePantryShopping(now: Date) {
       return;
     }
     applyTripDraft(emptyShoppingTripDraft());
+    const completedAt = new Date();
+    saveTripArchiveEntry(completed, completedAt);
     const record: ShoppingTripSummaryRecord = {
       summary: completed,
-      completedAt: new Date().toISOString(),
+      completedAt: completedAt.toISOString(),
     };
     if (!persistTripSummary(record)) {
       // Keep the earlier summary on screen when the new copy cannot be saved.
@@ -551,6 +602,17 @@ export function usePantryShopping(now: Date) {
     applyTripDraft(emptyShoppingTripDraft());
     setTripSummaryRecord(null);
   };
+
+  const clearTripArchive = (confirmed = true): boolean => {
+    if (!confirmed) return false;
+    return clearTripArchiveKept();
+  };
+
+  const undoTripArchiveClear = (expectedSavedAt?: string): KeptUndoOutcome =>
+    undoKeptCopy("shoppingTripArchive", expectedSavedAt);
+
+  const getTripArchiveUndoToken = (): string | null =>
+    getKeptUndoCopyToken("shoppingTripArchive");
 
   return {
     shopping,
@@ -573,6 +635,11 @@ export function usePantryShopping(now: Date) {
     tripHasInvalidQuantity,
     tripReady,
     tripSummary,
+    tripArchive: tripArchive.entries,
+    tripArchiveUndo: shoppingTripArchiveUndo,
+    clearTripArchive,
+    undoTripArchiveClear,
+    getTripArchiveUndoToken,
     shareOpen,
     openShare,
     closeShare,

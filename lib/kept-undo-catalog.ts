@@ -171,6 +171,7 @@ export function emptyKeptUndos(): RestoreUndoKeptUndos {
     shoppingOrder: null,
     itemHistoryRestore: null,
     shoppingTrip: null,
+    shoppingTripArchive: null,
   };
 }
 

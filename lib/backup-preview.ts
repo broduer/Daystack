@@ -24,7 +24,12 @@ import {
 } from "./shopping-order";
 
 export type BackupChangeKind = "added" | "removed" | "changed";
-export type BackupPreviewSectionId = "cards" | "reset" | "shoppingOrder" | BackupSectionId;
+export type BackupPreviewSectionId =
+  | "cards"
+  | "reset"
+  | "shoppingOrder"
+  | "shoppingTripArchive"
+  | BackupSectionId;
 export type BackupPreviewSectionStatus = "changed" | "same" | "kept" | "absent";
 
 export interface BackupPreviewItem {
