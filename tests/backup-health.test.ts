@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   BACKUP_DUE_DAYS,
+  BACKUP_SNOOZE_DAYS,
   backupHealthRecord,
   backupHealthStatus,
   parseBackupHealth,
   serializeBackupHealth,
+  snoozeBackupReminder,
   type BackupHealthRecord,
 } from "../lib/backup-health";
-import { addDays } from "../lib/dates";
+import { addDays, formatShortDate } from "../lib/dates";
 
 const NOW = new Date(2026, 11, 29, 9, 0, 0);
 
@@ -74,5 +76,87 @@ describe("backup health", () => {
   it("clamps a future timestamp to today instead of showing negative days", () => {
     const status = backupHealthStatus(recordFrom(-3), NOW);
     expect(status).toMatchObject({ state: "current", daysSince: 0, title: "Last backup: today" });
+  });
+
+  it("snoozes a due reminder for seven days and shows its due date", () => {
+    expect(BACKUP_SNOOZE_DAYS).toBe(7);
+    const snoozedUntil = addDays(NOW, 7).toISOString();
+    const snoozed = snoozeBackupReminder(recordFrom(31), NOW);
+    expect(snoozed).toEqual({
+      version: 1,
+      lastExportAt: recordFrom(31).lastExportAt,
+      snoozedUntil,
+    });
+    const status = backupHealthStatus(snoozed, NOW);
+    expect(status).toEqual({
+      state: "snoozed",
+      backupDue: false,
+      lastExportAt: recordFrom(31).lastExportAt,
+      daysSince: 31,
+      snoozedUntil,
+      title: `Backup reminder snoozed until ${formatShortDate(addDays(NOW, 7))}`,
+      detail: "Last backup: 31 days ago. Export a fresh copy to clear the snooze.",
+    });
+    expect(status.title).toContain(formatShortDate(addDays(NOW, 7)));
+  });
+
+  it("only snoozes when a backup is due and already snoozed reminders cannot be snoozed again", () => {
+    expect(snoozeBackupReminder(null, NOW)).toBeNull();
+    expect(snoozeBackupReminder(recordFrom(2), NOW)).toBeNull();
+    const once = snoozeBackupReminder(recordFrom(31), NOW)!;
+    expect(snoozeBackupReminder(once, addDays(NOW, 3))).toBeNull();
+  });
+
+  it("shows the reminder again when the snooze ends and allows a fresh snooze", () => {
+    const once = snoozeBackupReminder(recordFrom(31), NOW)!;
+    expect(backupHealthStatus(once, addDays(NOW, 6))).toMatchObject({
+      state: "snoozed",
+      backupDue: false,
+    });
+    const dueAtEnd = backupHealthStatus(once, addDays(NOW, 7));
+    expect(dueAtEnd).toMatchObject({
+      state: "due",
+      backupDue: true,
+      snoozedUntil: null,
+      title: `Last backup: ${31 + 7} days ago`,
+      detail: "Export a fresh copy to keep your stack safe.",
+    });
+    const later = addDays(NOW, 8);
+    const again = snoozeBackupReminder(once, later)!;
+    expect(again.snoozedUntil).toBe(addDays(later, 7).toISOString());
+  });
+
+  it("ignores a snooze while a backup is current and clears it with a fresh export", () => {
+    const current = { ...recordFrom(2), snoozedUntil: addDays(NOW, 7).toISOString() };
+    expect(backupHealthStatus(current, NOW)).toMatchObject({
+      state: "current",
+      snoozedUntil: null,
+      title: "Last backup: 2 days ago",
+    });
+    expect(backupHealthStatus({ version: 1, lastExportAt: recordFrom(31).lastExportAt, snoozedUntil: addDays(NOW, 3).toISOString() }, addDays(NOW, 4))).toMatchObject({
+      state: "due",
+      snoozedUntil: null,
+    });
+    const fresh = backupHealthRecord(NOW);
+    expect(fresh).toEqual({ version: 1, lastExportAt: NOW.toISOString() });
+    expect(fresh.snoozedUntil).toBeUndefined();
+    expect(backupHealthStatus(parseBackupHealth(serializeBackupHealth(fresh)), NOW).state).toBe(
+      "current",
+    );
+  });
+
+  it("round-trips an active snooze and ignores a malformed snooze time", () => {
+    const snoozed = snoozeBackupReminder(recordFrom(31), NOW)!;
+    expect(parseBackupHealth(serializeBackupHealth(snoozed))).toEqual(snoozed);
+    expect(serializeBackupHealth(snoozed)).toContain("snoozedUntil");
+    const malformed = parseBackupHealth(
+      JSON.stringify({ version: 1, lastExportAt: NOW.toISOString(), snoozedUntil: "later" }),
+    );
+    expect(malformed).toEqual({ version: 1, lastExportAt: NOW.toISOString() });
+    expect(malformed?.snoozedUntil).toBeUndefined();
+    const nullSnooze = parseBackupHealth(
+      JSON.stringify({ version: 1, lastExportAt: NOW.toISOString(), snoozedUntil: null }),
+    );
+    expect(nullSnooze).toEqual({ version: 1, lastExportAt: NOW.toISOString() });
   });
 });

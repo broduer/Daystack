@@ -130,6 +130,7 @@ function emptyKeptUndos() {
     shoppingOrder: null,
     itemHistoryRestore: null,
     shoppingTrip: null,
+    shoppingTripArchive: null,
   };
 }
 

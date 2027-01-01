@@ -10,10 +10,12 @@ import { ToastProvider } from "../components/ui/toast";
 import {
   BACKUP_HEALTH_STORAGE_KEY,
   backupHealthRecord,
+  backupHealthStatus,
   parseBackupHealth,
   serializeBackupHealth,
+  snoozeBackupReminder,
 } from "../lib/backup-health";
-import { addDays } from "../lib/dates";
+import { addDays, formatShortDate } from "../lib/dates";
 import {
   allowStorageWrites,
   byAria,
@@ -220,6 +222,139 @@ describe("Backup card status", () => {
     } finally {
       allowStorageWrites();
       restoreDownload();
+    }
+  });
+
+  it("snoozes a due reminder for 7 days, shows the due date, and clears the snooze on export", async () => {
+    const restoreDownload = stubDownload();
+    try {
+      const now = new Date();
+      seedStorage({
+        ...buildKeptUndoBaseStorage(now, [makeScenarioItem(now)]),
+        [BACKUP_HEALTH_STORAGE_KEY]: serializeBackupHealth(
+          backupHealthRecord(addDays(now, -31)),
+        ),
+      });
+      const container = await mountBackup();
+
+      const snooze = byAria("Snooze backup reminder for 7 days", container);
+      expect(snooze.textContent).toContain("Snooze 7 days");
+      expect(snooze.tagName).toBe("BUTTON");
+
+      await React.act(async () => {
+        snooze.click();
+      });
+
+      const dueLabel = formatShortDate(addDays(now, 7));
+      const status = byAria("Backup status", container);
+      expect(status.textContent).toContain(`Backup reminder snoozed until ${dueLabel}`);
+      expect(status.textContent).toContain(
+        "Last backup: 31 days ago. Export a fresh copy to clear the snooze.",
+      );
+      expect(container.querySelector('[aria-label="Snooze backup reminder for 7 days"]')).toBeNull();
+      expect(toastByTitle("Backup reminder snoozed").textContent).toContain(dueLabel);
+      const saved = parseBackupHealth(window.localStorage.getItem(BACKUP_HEALTH_STORAGE_KEY));
+      expect(saved?.snoozedUntil).toBeTruthy();
+      expect(Math.abs(new Date(saved!.snoozedUntil!).getTime() - addDays(now, 7).getTime())).toBeLessThan(60_000);
+
+      await React.act(async () => {
+        buttonByText("Export backup", container).click();
+      });
+      expect(byAria("Backup status", container).textContent).toContain("Last backup: today");
+      expect(container.querySelector('[aria-label="Snooze backup reminder for 7 days"]')).toBeNull();
+      const afterExport = parseBackupHealth(window.localStorage.getItem(BACKUP_HEALTH_STORAGE_KEY));
+      expect(afterExport?.snoozedUntil).toBeUndefined();
+      expect(serializeBackupHealth(afterExport!)).not.toContain("snoozedUntil");
+    } finally {
+      restoreDownload();
+    }
+  });
+
+  it("clears an active snooze on Load Demo and Reset All", async () => {
+    const now = new Date();
+    const due = backupHealthRecord(addDays(now, -31));
+    const snoozed = snoozeBackupReminder(due, now)!;
+    seedStorage({
+      ...buildKeptUndoBaseStorage(now, [makeScenarioItem(now)]),
+      [BACKUP_HEALTH_STORAGE_KEY]: serializeBackupHealth(snoozed),
+    });
+    const container = await mountBackup();
+    expect(byAria("Backup status", container).textContent).toContain("Backup reminder snoozed until");
+
+    await React.act(async () => {
+      buttonByText("Probe load demo", container).click();
+    });
+    expect(byAria("Backup status", container).textContent).toContain("No backup yet");
+    expect(window.localStorage.getItem(BACKUP_HEALTH_STORAGE_KEY)).toBeNull();
+    expect(container.querySelector('[aria-label="Snooze backup reminder for 7 days"]')).toBeNull();
+
+    const rawSnoozed = serializeBackupHealth(snoozed);
+    await React.act(async () => {
+      window.localStorage.setItem(BACKUP_HEALTH_STORAGE_KEY, rawSnoozed);
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: BACKUP_HEALTH_STORAGE_KEY, newValue: rawSnoozed }),
+      );
+    });
+    expect(byAria("Backup status", container).textContent).toContain("Backup reminder snoozed until");
+    expect(backupHealthStatus(snoozed, new Date()).state).toBe("snoozed");
+
+    await React.act(async () => {
+      buttonByText("Probe reset all", container).click();
+    });
+    expect(byAria("Backup status", container).textContent).toContain("No backup yet");
+    expect(window.localStorage.getItem(BACKUP_HEALTH_STORAGE_KEY)).toBeNull();
+    expect(container.querySelector('[aria-label="Snooze backup reminder for 7 days"]')).toBeNull();
+  });
+
+  it("shows the reminder again when an active snooze reaches its due time while open", async () => {
+    const now = new Date();
+    const snoozed: ReturnType<typeof backupHealthRecord> = {
+      ...backupHealthRecord(addDays(now, -31)),
+      snoozedUntil: new Date(now.getTime() + 700).toISOString(),
+    };
+    seedStorage({
+      ...buildKeptUndoBaseStorage(now, [makeScenarioItem(now)]),
+      [BACKUP_HEALTH_STORAGE_KEY]: serializeBackupHealth(snoozed),
+    });
+    const container = await mountBackup();
+    const status = byAria("Backup status", container);
+    expect(status.textContent).toContain("Backup reminder snoozed until");
+    expect(container.querySelector('[aria-label="Snooze backup reminder for 7 days"]')).toBeNull();
+
+    await React.act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+    });
+    expect(status.textContent).toContain("Last backup: 31 days ago");
+    expect(status.textContent).toContain("Export a fresh copy to keep your stack safe.");
+    expect(byAria("Snooze backup reminder for 7 days", container)).toBeTruthy();
+  });
+
+  it("keeps the due reminder unchanged when storage refuses the snooze write", async () => {
+    warnSpy = spyStorageWarnings();
+    try {
+      const now = new Date();
+      const due = backupHealthRecord(addDays(now, -31));
+      const beforeRaw = serializeBackupHealth(due);
+      seedStorage({
+        ...buildKeptUndoBaseStorage(now, [makeScenarioItem(now)]),
+        [BACKUP_HEALTH_STORAGE_KEY]: beforeRaw,
+      });
+      const container = await mountBackup();
+
+      failAllStorageWrites();
+      await React.act(async () => {
+        byAria("Snooze backup reminder for 7 days", container).click();
+      });
+
+      expect(toastByTitle("Could not snooze reminder")).toBeTruthy();
+      expect(document.body.textContent).not.toContain("Could not save changes");
+      const status = byAria("Backup status", container);
+      expect(status.textContent).toContain("Last backup: 31 days ago");
+      expect(status.textContent).toContain("Export a fresh copy to keep your stack safe.");
+      expect(window.localStorage.getItem(BACKUP_HEALTH_STORAGE_KEY)).toBe(beforeRaw);
+      expect(container.querySelector('[aria-label="Snooze backup reminder for 7 days"]')).toBeTruthy();
+    } finally {
+      allowStorageWrites();
     }
   });
 });

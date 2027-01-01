@@ -542,6 +542,23 @@ function seedAll(storage: ReturnType<typeof fakeStorage>) {
     createRestoreUndoRecord({ items: [], reset: emptyReset(NOW) }, SECTIONS, NOW),
   );
   persistStoredShoppingTripSummary(storage, makeTripSummary());
+  storage.setItem(
+    KEPT_UNDO_KEYS.shoppingTripArchive,
+    JSON.stringify({
+      version: 1,
+      clearedAt: NOW.toISOString(),
+      entries: [
+        {
+          id: "trip-1",
+          completedAt: new Date(NOW.getTime() - 60 * 60 * 1000).toISOString(),
+          count: 1,
+          totalQuantity: 2,
+          added: [{ itemId: "milk", title: "Milk", unit: "carton", quantityAdded: 2 }],
+          clearedExtras: [],
+        },
+      ],
+    }),
+  );
 }
 
 describe("kept Undo recovery catalog", () => {
@@ -557,6 +574,7 @@ describe("kept Undo recovery catalog", () => {
         "reviewLog",
         "reminderHistory",
         "focusHistory",
+        "shoppingTripArchive",
         "deletedItem",
         "restock",
         "shoppingRow",
@@ -583,6 +601,10 @@ describe("kept Undo recovery catalog", () => {
     expect(byId.get("reviewLog")?.restores).toBe("1 cleared move in the Week review move log");
     expect(byId.get("reminderHistory")?.restores).toBe("2 cleared reminders in reminder history");
     expect(byId.get("focusHistory")?.restores).toBe("2 cleared focus sessions");
+    expect(byId.get("shoppingTripArchive")?.label).toBe("Shopping trip archive clear");
+    expect(byId.get("shoppingTripArchive")?.restores).toBe(
+      "1 cleared trip in the shopping trip archive",
+    );
     expect(byId.get("deletedItem")?.restores).toBe("Deleted Pantry item “Milk” and its stock");
     expect(byId.get("restock")?.restores).toBe("Restock purchase for “Milk” on the shopping list");
     expect(byId.get("shoppingRow")?.restores).toBe("Shopping row “Milk” removed by Got it");
@@ -735,6 +757,7 @@ describe("kept Undo recovery catalog", () => {
         KEPT_UNDO_KEYS.reviewLog,
         KEPT_UNDO_KEYS.reminderHistory,
         KEPT_UNDO_KEYS.focusHistory,
+        KEPT_UNDO_KEYS.shoppingTripArchive,
         KEPT_UNDO_KEYS.deletedItem,
         KEPT_UNDO_KEYS.restock,
         KEPT_UNDO_KEYS.shoppingRow,

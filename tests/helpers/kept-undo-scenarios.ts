@@ -10,6 +10,11 @@ import {
   focusClearUndoStore,
 } from "../../lib/focus-clear-undo";
 import {
+  createShoppingTripArchiveClearUndoRecord,
+  shoppingTripArchiveClearUndoStore,
+  type ShoppingTripArchiveEntry,
+} from "../../lib/shopping-trip-archive";
+import {
   bulkCardsUndoStore,
   cardCompleteUndoStore,
   cardMergeUndoStore,
@@ -139,6 +144,7 @@ export const ALL_KEPT_UNDO_KINDS: readonly KeptUndoKind[] = [
   "reviewLog",
   "reminderHistory",
   "focusHistory",
+  "shoppingTripArchive",
   "cardMerge",
   "pantryWeekPlan",
   "shoppingOrder",
@@ -727,6 +733,42 @@ export function buildKeptUndoScenario(
         recoveryLabel: "Focus history clear",
         recoveryRestores: "2 cleared focus sessions",
         restoreExpectation: { focusLog: sessions },
+      };
+    }
+
+    case "shoppingTripArchive": {
+      const trips: ShoppingTripArchiveEntry[] = [
+        {
+          id: "trip-2",
+          completedAt: new Date(now.getTime() - 2 * HOUR).toISOString(),
+          count: 1,
+          totalQuantity: 2,
+          added: [{ itemId: "pasta", title: "Pasta", unit: "box", quantityAdded: 2 }],
+          clearedExtras: [],
+        },
+        {
+          id: "trip-1",
+          completedAt: new Date(now.getTime() - DAY).toISOString(),
+          count: 2,
+          totalQuantity: 3,
+          added: [{ itemId: "milk", title: "Milk", unit: "carton", quantityAdded: 2 }],
+          clearedExtras: ["Dish soap"],
+        },
+      ];
+      return {
+        id,
+        storage: {
+          ...buildKeptUndoBaseStorage(now, []),
+          [copyKey]: shoppingTripArchiveClearUndoStore.serialize(
+            createShoppingTripArchiveClearUndoRecord(trips, savedAt),
+          ),
+        },
+        copyKey,
+        noticeMessage: "2 cleared trips are kept for Undo for 24 hours.",
+        noticeAction: "Undo clear",
+        recoveryLabel: "Shopping trip archive clear",
+        recoveryRestores: "2 cleared trips in the shopping trip archive",
+        restoreExpectation: { tripArchive: trips },
       };
     }
 

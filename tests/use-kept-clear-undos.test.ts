@@ -12,6 +12,7 @@ import type { PantryStoredSections } from "../lib/pantry-store";
 import { RESTORE_UNDO_STORAGE_KEY } from "../lib/restore-undo";
 import type { ReviewMoveLogEntry } from "../lib/review-log";
 import type { FocusLogEntry } from "../lib/focus-log";
+import type { ShoppingTripArchiveEntry } from "../lib/shopping-trip-archive";
 import { emptyRestockState } from "../lib/pantry";
 import { emptyShoppingState } from "../lib/shopping";
 import { emptyReset, type PersistedState } from "../lib/storage";
@@ -78,6 +79,16 @@ describe("useKeptClearUndoApi hook", () => {
     let reviewEntries = [moveEntry(2), moveEntry(1)];
     let reminderEntries = [reminderEntry(2), reminderEntry(1)];
     let focusEntries = [focusEntry(2), focusEntry(1)];
+    const tripEntry = (id: string): ShoppingTripArchiveEntry => ({
+      id,
+      completedAt: NOW.toISOString(),
+      count: 1,
+      totalQuantity: 2,
+      added: [{ itemId: "milk", title: "Milk", unit: "carton", quantityAdded: 2 }],
+      clearedExtras: [],
+    });
+    let tripEntries = [tripEntry("trip-2"), tripEntry("trip-1")];
+    let refuseArchiveWrite = false;
 
     function Probe() {
       const options = {
@@ -93,6 +104,12 @@ describe("useKeptClearUndoApi hook", () => {
         setFocusEntries: (next: FocusLogEntry[]) => {
           focusEntries = next;
         },
+        getTripArchiveEntries: () => tripEntries,
+        setTripArchiveEntries: (next: ShoppingTripArchiveEntry[]) => {
+          if (refuseArchiveWrite) return false;
+          tripEntries = next;
+          return true;
+        },
       };
       const slots = useKeptUndoSlots({ clearAccess: options });
       const api = useKeptClearUndoApi(slots, options);
@@ -101,12 +118,12 @@ describe("useKeptClearUndoApi hook", () => {
       return React.createElement(
         "p",
         null,
-        `${api.reviewLogUndo === null}:${api.reminderHistoryUndo === null}:${typeof api.clearReviewLog}:${typeof api.clearReminderHistory}:${typeof api.clearKeptUndos}`,
+        `${api.reviewLogUndo === null}:${api.reminderHistoryUndo === null}:${typeof api.clearReviewLog}:${typeof api.clearReminderHistory}:${typeof api.clearKeptUndos}:${api.shoppingTripArchiveUndo === null}:${typeof api.clearTripArchive}`,
       );
     }
 
     const html = renderToStaticMarkup(React.createElement(Probe));
-    expect(html).toContain("true:true:function:function:function");
+    expect(html).toContain("true:true:function:function:function:true:function");
     const api = captured.api;
     const slots = captured.slots;
     if (!api || !slots) throw new Error("hook did not render");
@@ -115,6 +132,7 @@ describe("useKeptClearUndoApi hook", () => {
     expect(slots.undoWithReason("reviewLog")).toEqual({ undone: false, reason: "missing" });
     expect(slots.undoWithReason("reminderHistory")).toEqual({ undone: false, reason: "missing" });
     expect(slots.undoWithReason("focusHistory")).toEqual({ undone: false, reason: "missing" });
+    expect(slots.undoWithReason("shoppingTripArchive")).toEqual({ undone: false, reason: "missing" });
     api.clearReviewLog(false);
     expect(reviewEntries).toHaveLength(2);
     api.clearReminderHistory(false);
@@ -136,7 +154,23 @@ describe("useKeptClearUndoApi hook", () => {
     expect(slots.undoWithReason("focusHistory")).toEqual({ undone: true });
     expect(focusEntries.map((entry) => entry.id)).toEqual(["focus-1", "focus-2"]);
 
+    // Clearing the trip archive keeps one Undo copy that brings every trip back.
+    expect(api.clearTripArchive()).toBe(true);
+    expect(tripEntries).toEqual([]);
+    expect(slots.undoWithReason("shoppingTripArchive")).toEqual({ undone: true });
+    expect(tripEntries.map((entry) => entry.id)).toEqual(["trip-2", "trip-1"]);
+
+    // A failed empty-archive write keeps the trips and removes the unused Undo copy.
+    refuseArchiveWrite = true;
+    expect(api.clearTripArchive()).toBe(false);
+    expect(tripEntries.map((entry) => entry.id)).toEqual(["trip-2", "trip-1"]);
+    expect(slots.undoWithReason("shoppingTripArchive")).toEqual({ undone: false, reason: "missing" });
+    refuseArchiveWrite = false;
+
+    expect(api.clearTripArchive()).toBe(true);
+    expect(tripEntries).toEqual([]);
     api.clearKeptUndos();
+    expect(slots.undoWithReason("shoppingTripArchive")).toEqual({ undone: false, reason: "missing" });
     expect(reviewEntries).toHaveLength(2);
     expect(reminderEntries).toHaveLength(2);
     expect(focusEntries).toHaveLength(2);
@@ -227,6 +261,7 @@ describe("useRestoreUndo hook", () => {
       shoppingOrder: null,
       itemHistoryRestore: null,
       shoppingTrip: null,
+      shoppingTripArchive: null,
     });
     // Node has no browser storage, so there is nothing to undo here.
     expect(api.undo()).toBe(false);

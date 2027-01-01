@@ -23,6 +23,11 @@ import {
 import { STORAGE_KEY } from "../../lib/storage";
 import { parseShoppingOrder, SHOPPING_ORDER_STORAGE_KEY } from "../../lib/shopping-order";
 import type { Item } from "../../lib/types";
+import {
+  parseShoppingTripArchive,
+  SHOPPING_TRIP_ARCHIVE_STORAGE_KEY,
+  type ShoppingTripArchiveEntry,
+} from "../../lib/shopping-trip-archive";
 
 /** Every localStorage key that a kept Undo restore can change. */
 export const KEPT_UNDO_RESTORE_STORAGE_KEYS = [
@@ -33,6 +38,7 @@ export const KEPT_UNDO_RESTORE_STORAGE_KEYS = [
   REVIEW_MOVE_LOG_STORAGE_KEY,
   REMINDER_HISTORY_STORAGE_KEY,
   FOCUS_LOG_STORAGE_KEY,
+  SHOPPING_TRIP_ARCHIVE_STORAGE_KEY,
 ] as const;
 
 export type KeptUndoRestoreSnapshot = Record<string, string | null>;
@@ -79,6 +85,8 @@ export interface KeptUndoRestoreExpectation {
   shoppingOrderSections?: readonly string[];
   /** Expected item history row count after Undo. */
   itemHistoryCount?: number;
+  /** Full expected shopping trip archive entries after Undo. */
+  tripArchive?: readonly ShoppingTripArchiveEntry[];
 }
 
 function readItems(raw: KeptUndoRestoreSnapshot): Item[] {
@@ -264,6 +272,15 @@ export function keptUndoRestoreMismatch(
       "focus log",
       parseFocusLog(raw[FOCUS_LOG_STORAGE_KEY]),
       expected.focusLog,
+    );
+    if (mismatch) return mismatch;
+  }
+
+  if (expected.tripArchive) {
+    const mismatch = entryListMismatch(
+      "shopping trip archive",
+      parseShoppingTripArchive(raw[SHOPPING_TRIP_ARCHIVE_STORAGE_KEY] ?? null).entries,
+      expected.tripArchive,
     );
     if (mismatch) return mismatch;
   }
