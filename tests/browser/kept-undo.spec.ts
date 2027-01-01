@@ -1103,6 +1103,10 @@ test("the newest-copy command names the newest action, undoes it, and leaves the
     page.getByText("Repeat change for “Newer repeat” is kept for Undo for 24 hours."),
   ).toBeVisible();
 
+  // Check the card, not the "Repeat paused" message, which stays on screen for a few seconds.
+  const pausedOnCard = page.getByRole("main").getByText(/Paused by you/);
+  await expect(pausedOnCard).toHaveCount(1);
+
   const newest = page.locator("[data-kept-newest-undo]");
   await expect(newest).toContainText("Newest kept copy: Repeat change for “Newer repeat”");
   await page
@@ -1113,7 +1117,7 @@ test("the newest-copy command names the newest action, undoes it, and leaves the
   expect(await storedKey(page, KEPT_KEYS.cardEdit)).not.toBeNull();
   await expect(page.getByText("Card edit to “Older edited” is kept for Undo for 24 hours.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Older edited", exact: true })).toBeVisible();
-  await expect(page.getByText(/Paused by you/)).toHaveCount(0);
+  await expect(pausedOnCard).toHaveCount(0);
 
   // The older copy is still there and still undoable from its own notice.
   await expect(newest).toContainText("Newest kept copy: Card edit to “Older edited”");
