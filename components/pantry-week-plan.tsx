@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ArrowLeftRight, CalendarDays, ChefHat, Copy, Minus, Plus, ShoppingCart, Sparkles } from "lucide-react";
+import { ArrowLeftRight, CalendarDays, ChefHat, Copy, Minus, Plus, ShoppingCart, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { useApp } from "@/components/app-provider";
@@ -54,6 +54,8 @@ export function PantryWeekPlanSection({ items, now }: { items: Item[]; now: Date
     shoppingExtras,
     planPantryWeek,
     assignPantryWeekItem,
+    addPantryWeekItem,
+    removePantryWeekItem,
     replacePantryWeekItem,
     swapPantryWeekDays,
     setPantryWeekServings,
@@ -65,6 +67,12 @@ export function PantryWeekPlanSection({ items, now }: { items: Item[]; now: Date
   const { runKeptAction } = useKeptActionToast();
   const [swapTarget, setSwapTarget] = React.useState<SwapTarget | null>(null);
   const [daySwapTarget, setDaySwapTarget] = React.useState<string | null>(null);
+  const [addItemId, setAddItemId] = React.useState("");
+  const [addDayKey, setAddDayKey] = React.useState("");
+  const [removeFocusTick, setRemoveFocusTick] = React.useState(0);
+  const addFoodRef = React.useRef<HTMLSelectElement>(null);
+  const addSectionRef = React.useRef<HTMLDivElement>(null);
+  const focusAfterAddRef = React.useRef(false);
   const view = React.useMemo(
     () => buildPantryWeekPlanView(items, weekPlan, now),
     [items, weekPlan, now],
@@ -77,7 +85,7 @@ export function PantryWeekPlanSection({ items, now }: { items: Item[]; now: Date
     () => new Set(view.days.flatMap((day) => day.items.map((item) => item.id))),
     [view.days],
   );
-  const replacementCandidates = React.useMemo(
+  const addCandidates = React.useMemo(
     () =>
       items
         .filter(
@@ -97,6 +105,19 @@ export function PantryWeekPlanSection({ items, now }: { items: Item[]; now: Date
         .map(({ item, info }) => ({ id: item.id, title: item.title, detail: info.label })),
     [items, now, plannedIds],
   );
+  const replacementCandidates = addCandidates;
+
+  React.useEffect(() => {
+    if (!focusAfterAddRef.current) return;
+    focusAfterAddRef.current = false;
+    (addFoodRef.current ?? addSectionRef.current)?.focus({ preventScroll: true });
+  }, [addItemId, addDayKey]);
+
+  React.useEffect(() => {
+    if (removeFocusTick === 0) return;
+    const target = addFoodRef.current ?? addSectionRef.current;
+    target?.focus({ preventScroll: true });
+  }, [removeFocusTick, view.assignedCount]);
 
   const handlePlan = () => {
     const { result: outcome, keptActions } = runKeptAction("pantryWeekPlan", () => planPantryWeek());
@@ -135,6 +156,47 @@ export function PantryWeekPlanSection({ items, now }: { items: Item[]; now: Date
       ...keptActions,
     });
     return true;
+  };
+
+  const handleAddRow = () => {
+    if (!addItemId || !addDayKey) return;
+    const candidate = addCandidates.find((entry) => entry.id === addItemId);
+    const day = view.days.find((entry) => entry.key === addDayKey);
+    const { result: outcome, keptActions } = runKeptAction("pantryWeekPlan", () =>
+      addPantryWeekItem(addItemId, addDayKey),
+    );
+    if (!outcome.ok) {
+      toast({ title: "Could not add to the plan", description: outcome.error, tone: "danger" });
+      return;
+    }
+    focusAfterAddRef.current = true;
+    setAddItemId("");
+    setAddDayKey("");
+    const extra = extraChangeDescription(outcome);
+    toast({
+      title: `Added to plan · ${candidate?.title ?? "food"}`,
+      description: `${day ? `${day.weekday} ${day.dateLabel} now plans this row.` : "The day is set."}${extra ? ` ${extra}` : ""}`,
+      tone: "success",
+      ...keptActions,
+    });
+  };
+
+  const handleRemoveRow = (itemId: string, title: string, dayLabel: string) => {
+    const { result: outcome, keptActions } = runKeptAction("pantryWeekPlan", () =>
+      removePantryWeekItem(itemId),
+    );
+    if (!outcome.ok) {
+      toast({ title: "Could not remove from the plan", description: outcome.error, tone: "danger" });
+      return;
+    }
+    setRemoveFocusTick((tick) => tick + 1);
+    const extra = extraChangeDescription(outcome);
+    toast({
+      title: `Removed from plan · ${title}`,
+      description: `${dayLabel} no longer plans this row.${extra ? ` ${extra}` : ""}`,
+      tone: "success",
+      ...keptActions,
+    });
   };
 
   const handleReplaceItem = (replacementItemId: string) => {
@@ -282,8 +344,8 @@ export function PantryWeekPlanSection({ items, now }: { items: Item[]; now: Date
             Use-it-up week plan
           </h2>
           <p className="mt-2 max-w-xl text-xs leading-relaxed text-faint sm:text-[13px]">
-            Works offline. Assign food expiring in the next 7 days to days, adjust servings, swap meals, and
-            copy the plan to next week.
+            Works offline. Assign food expiring in the next 7 days to days, add or remove rows by hand, adjust
+            servings, swap meals, and copy the plan to next week.
           </p>
         </div>
         <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-canvas/50 px-2.5 py-1 text-[10.5px] font-bold uppercase tracking-[0.12em] text-muted">
@@ -292,11 +354,11 @@ export function PantryWeekPlanSection({ items, now }: { items: Item[]; now: Date
         </span>
       </div>
 
-      {view.expiring.length === 0 && !view.hasPlan ? (
+      {view.expiring.length === 0 && !view.hasPlan && addCandidates.length === 0 ? (
         <div className="rounded-3xl border border-line bg-surface/60 p-5">
           <p className="text-sm font-semibold text-ink">No food expires in the next 7 days.</p>
           <p className="mt-1 text-sm leading-relaxed text-muted">
-            When something has an expiry date within a week, it shows here so you can plan it into a day.
+            Add a stocked Food item in Pantry first, then add it to a day by hand here.
           </p>
         </div>
       ) : (
@@ -304,10 +366,14 @@ export function PantryWeekPlanSection({ items, now }: { items: Item[]; now: Date
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               <p className="text-xs font-bold text-ink">
-                {view.expiring.length} {view.expiring.length === 1 ? "row" : "rows"} expiring in the next 7 days
+                {view.expiring.length === 0
+                  ? "No food expires in the next 7 days."
+                  : `${view.expiring.length} ${view.expiring.length === 1 ? "row" : "rows"} expiring in the next 7 days`}
               </p>
               <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
-                Plan week assigns each row to its expiry day and adds every missing ingredient in one step.
+                {view.expiring.length === 0
+                  ? "Add any stocked Food item and a day by hand below. Missing ingredients update with the plan."
+                  : "Plan week assigns each row to its expiry day and adds every missing ingredient in one step."}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -324,18 +390,19 @@ export function PantryWeekPlanSection({ items, now }: { items: Item[]; now: Date
                   Copy to next week
                 </Button>
               ) : null}
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                onClick={handlePlan}
-                disabled={view.expiring.length === 0}
-                aria-label="Plan use-it-up week"
-                className="h-11 shrink-0 px-3.5 text-xs"
-              >
-                <CalendarDays className="h-3.5 w-3.5" strokeWidth={2} />
-                Plan week &amp; add missing
-              </Button>
+              {view.expiring.length > 0 ? (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={handlePlan}
+                  aria-label="Plan use-it-up week"
+                  className="h-11 shrink-0 px-3.5 text-xs"
+                >
+                  <CalendarDays className="h-3.5 w-3.5" strokeWidth={2} />
+                  Plan week &amp; add missing
+                </Button>
+              ) : null}
             </div>
           </div>
 
@@ -381,6 +448,76 @@ export function PantryWeekPlanSection({ items, now }: { items: Item[]; now: Date
               </ul>
             </div>
           ) : null}
+
+          <div
+            ref={addSectionRef}
+            tabIndex={-1}
+            data-week-plan-add
+            className="mt-4 rounded-2xl border border-line bg-canvas/35 p-3.5 outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <h3 className="text-[10.5px] font-bold uppercase tracking-[0.16em] text-faint">
+              Add a row by hand
+            </h3>
+            {addCandidates.length > 0 ? (
+              <>
+                <p className="mt-1 text-[11px] leading-relaxed text-muted">
+                  Pick any stocked Pantry food and a day in the next 7 days. Missing ingredients update with the
+                  plan.
+                </p>
+                <div className="mt-2.5 flex flex-col gap-2.5 sm:flex-row sm:items-end">
+                  <label className="min-w-0 flex-1 text-[11px] font-semibold text-muted">
+                    Food
+                    <select
+                      ref={addFoodRef}
+                      aria-label="Food to add to the plan"
+                      value={addItemId}
+                      onChange={(event) => setAddItemId(event.target.value)}
+                      className="mt-1 h-11 w-full rounded-xl border border-line bg-surface px-2.5 text-xs font-semibold text-ink"
+                    >
+                      <option value="">Choose food</option>
+                      {addCandidates.map((candidate) => (
+                        <option key={candidate.id} value={candidate.id}>
+                          {candidate.title} · {candidate.detail}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="min-w-0 flex-1 text-[11px] font-semibold text-muted">
+                    Day
+                    <select
+                      aria-label="Day for the added food"
+                      value={addDayKey}
+                      onChange={(event) => setAddDayKey(event.target.value)}
+                      className="mt-1 h-11 w-full rounded-xl border border-line bg-surface px-2.5 text-xs font-semibold text-ink"
+                    >
+                      <option value="">Choose a day</option>
+                      {view.days.map((day) => (
+                        <option key={day.key} value={day.key}>
+                          {day.weekday} {day.dateLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleAddRow}
+                    disabled={!addItemId || !addDayKey}
+                    aria-label="Add row to plan"
+                    className="h-11 shrink-0 px-3.5 text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                    Add row
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <p className="mt-1 text-[11px] leading-relaxed text-muted">
+                No stocked Pantry food is free to add. Every stocked item is already planned this week.
+              </p>
+            )}
+          </div>
 
           {view.hasPlan ? (
             <>
@@ -437,27 +574,41 @@ export function PantryWeekPlanSection({ items, now }: { items: Item[]; now: Date
                               <li
                                 key={item.id}
                                 data-week-plan-row={item.id}
-                                className="flex items-center justify-between gap-2"
+                                className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"
                               >
                                 <span className="min-w-0 break-words text-[11px] font-semibold text-muted">
                                   {item.title}
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setSwapTarget({
-                                      itemId: item.id,
-                                      title: item.title,
-                                      dayKey: day.key,
-                                      dayLabel: `${day.weekday} ${day.dateLabel}`,
-                                    })
-                                  }
-                                  aria-label={`Swap ${item.title} on ${day.weekday} ${day.dateLabel}`}
-                                  className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-full border border-accent/25 bg-canvas/30 px-2.5 text-[11px] font-bold text-accent transition hover:bg-accent/10 active:scale-95"
-                                >
-                                  <ArrowLeftRight className="h-3 w-3" strokeWidth={2} />
-                                  Swap
-                                </button>
+                                <span className="flex shrink-0 items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSwapTarget({
+                                        itemId: item.id,
+                                        title: item.title,
+                                        dayKey: day.key,
+                                        dayLabel: `${day.weekday} ${day.dateLabel}`,
+                                      })
+                                    }
+                                    aria-label={`Swap ${item.title} on ${day.weekday} ${day.dateLabel}`}
+                                    className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-full border border-accent/25 bg-canvas/30 px-2.5 text-[11px] font-bold text-accent transition hover:bg-accent/10 active:scale-95"
+                                  >
+                                    <ArrowLeftRight className="h-3 w-3" strokeWidth={2} />
+                                    Swap
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleRemoveRow(item.id, item.title, `${day.weekday} ${day.dateLabel}`)
+                                    }
+                                    aria-label={`Remove ${item.title} from ${day.weekday} ${day.dateLabel}`}
+                                    title="Remove from plan"
+                                    className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-full border border-line bg-canvas/40 px-2.5 text-[11px] font-bold text-muted transition hover:border-danger/40 hover:text-danger active:scale-95"
+                                  >
+                                    <Trash2 className="h-3 w-3" strokeWidth={2} />
+                                    Remove
+                                  </button>
+                                </span>
                               </li>
                             ))}
                           </ul>

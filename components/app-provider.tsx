@@ -260,6 +260,10 @@ interface AppContextValue {
   weekPlan: PantryWeekPlan;
   planPantryWeek: () => PantryWeekPlanOutcome<PantryDataState>;
   assignPantryWeekItem: (itemId: string, dayKey: string) => PantryWeekPlanOutcome<PantryDataState>;
+  /** Adds any stocked Pantry food row to a chosen day by hand. */
+  addPantryWeekItem: (itemId: string, dayKey: string) => PantryWeekPlanOutcome<PantryDataState>;
+  /** Removes one planned row from its day by hand. */
+  removePantryWeekItem: (itemId: string) => PantryWeekPlanOutcome<PantryDataState>;
   /** Swaps one planned row for another stocked Pantry item. */
   replacePantryWeekItem: (itemId: string, replacementItemId: string) => PantryWeekPlanOutcome<PantryDataState>;
   /** Swaps every row and the servings between two days. */

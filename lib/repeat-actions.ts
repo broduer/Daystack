@@ -166,6 +166,47 @@ export function repeatSummaryLine(item: Item, now: Date): string | null {
   return `Last done: ${formatShortDate(lastDone)} · ${schedule}`;
 }
 
+function repeatSeriesTitle(title: string): string {
+  return title.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/**
+ * Counts finished copies of a repeating card in this browser. A copy counts
+ * when it is a done repeating card with the same title and category. The last
+ * finish date is the newest completion across the series and this card.
+ */
+export function repeatFinishedCopies(
+  items: readonly Item[],
+  item: Pick<Item, "title" | "category" | "repeatCycle" | "status" | "completedAt" | "lastDoneAt">,
+): { count: number; lastDone: Date | null } {
+  if (item.repeatCycle === "none") return { count: 0, lastDone: null };
+  const seriesKey = repeatSeriesTitle(item.title);
+  let count = 0;
+  let lastDone = repeatLastDoneDate(item);
+  for (const entry of items) {
+    if (entry.status !== "done" || entry.repeatCycle === "none") continue;
+    if (entry.category !== item.category) continue;
+    if (repeatSeriesTitle(entry.title) !== seriesKey) continue;
+    count += 1;
+    const done = repeatLastDoneDate(entry);
+    if (done && (!lastDone || done.getTime() > lastDone.getTime())) lastDone = done;
+  }
+  return { count, lastDone };
+}
+
+/**
+ * Compact finish-count line for repeating cards, or null when this card has no
+ * finished copies on this device. Shows the count and the last finish date.
+ */
+export function repeatFinishCountLine(
+  items: readonly Item[],
+  item: Pick<Item, "title" | "category" | "repeatCycle" | "status" | "completedAt" | "lastDoneAt">,
+): string | null {
+  const { count, lastDone } = repeatFinishedCopies(items, item);
+  if (count === 0 || !lastDone) return null;
+  return `Finished ${count} ${count === 1 ? "time" : "times"} · Last ${formatShortDate(lastDone)}`;
+}
+
 function withoutPauseFields(item: Item): Item {
   const next = { ...item };
   delete next.repeatPausedBy;

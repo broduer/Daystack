@@ -13,6 +13,7 @@ import {
   isRepeatPaused,
   previewPauseRepeatUntil,
   previewQuickRepeatCycle,
+  repeatFinishCountLine,
   repeatPausedByLabel,
   repeatStatusLine,
   repeatSummaryLine,
@@ -595,11 +596,12 @@ export function RepeatSummaryLine({
   now: Date;
   className?: string;
 }) {
-  const { quickRepeatAction } = useApp();
+  const { quickRepeatAction, items } = useApp();
   const { toast } = useToast();
   const { runKeptAction } = useKeptActionToast();
   const line = repeatSummaryLine(item, now);
   if (!line) return null;
+  const finishLine = repeatFinishCountLine(items, item);
   const paused = isRepeatPaused(item, now);
   const canSkip = item.status !== "done";
 
@@ -648,6 +650,14 @@ export function RepeatSummaryLine({
         >
           Skip this cycle
         </button>
+      ) : null}
+      {finishLine ? (
+        <p
+          data-repeat-finish-count
+          className="w-full text-[11px] font-semibold leading-relaxed text-muted"
+        >
+          {finishLine}
+        </p>
       ) : null}
     </div>
   );

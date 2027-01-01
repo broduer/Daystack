@@ -89,3 +89,44 @@ export function buildWeekDigest(
     },
   };
 }
+
+export const WEEK_DIGEST_EMPTY_TEXT = {
+  overdue: "Nothing overdue.",
+  dueThisWeek: "Nothing due in the rest of this week.",
+  loopsClosed: "No loops closed this week yet.",
+  savings: "estimated food saved from waste.",
+  moveLog: "No Week moves recorded.",
+} as const;
+
+function digestTextSection(
+  title: string,
+  entries: readonly WeekDigestEntry[],
+  emptyText: string,
+): string[] {
+  const lines = [`${title} (${entries.length})`];
+  if (entries.length === 0) {
+    lines.push(emptyText);
+  } else {
+    for (const entry of entries) lines.push(`- ${entry.title}: ${entry.detail}`);
+  }
+  return lines;
+}
+
+/** Plain-text copy of a Week digest for the clipboard, built on device only. */
+export function formatWeekDigestText(digest: WeekDigest): string {
+  return [
+    "Daystack week digest",
+    `${digest.rangeLabel} · Made ${digest.madeLabel}`,
+    "",
+    ...digestTextSection("Overdue", digest.overdue, WEEK_DIGEST_EMPTY_TEXT.overdue),
+    "",
+    ...digestTextSection("Due this week", digest.dueThisWeek, WEEK_DIGEST_EMPTY_TEXT.dueThisWeek),
+    "",
+    ...digestTextSection("Loops closed", digest.loopsClosed, WEEK_DIGEST_EMPTY_TEXT.loopsClosed),
+    "",
+    "Food saved",
+    `${digest.savingsLabel} ${WEEK_DIGEST_EMPTY_TEXT.savings}`,
+    "",
+    ...digestTextSection("Move log", digest.moveLog, WEEK_DIGEST_EMPTY_TEXT.moveLog),
+  ].join("\n");
+}

@@ -843,6 +843,147 @@ export function applyAssignWeekPlanItem<T extends PantryWeekPlanData>(
 }
 
 /**
+ * Adds any stocked Pantry food row to a chosen day by hand. Rows already
+ * planned this week are refused, missing ingredients refresh, plan-managed
+ * shopping extras follow the new day, and one Undo copy restores both.
+ */
+export function applyAddWeekPlanItem<T extends PantryWeekPlanData>(
+  data: T,
+  itemId: string,
+  dayKey: string,
+  now: Date,
+  makeId: () => string = () => "unused",
+): PantryWeekPlanOutcome<T> {
+  const item = data.items.find((entry) => entry.id === itemId);
+  if (!item || item.category !== "Food" || item.status === "done" || item.quantity <= 0) {
+    return { ok: false, error: "Pick a stocked Pantry food item." };
+  }
+  const rawBefore = normalizePantryWeekPlan(weekPlanFromData(data));
+  const startKey = weekPlanStartKey(now);
+  if (!isWeekPlanDayKey(startKey, dayKey)) {
+    return { ok: false, error: "Pick a day in the next 7 days." };
+  }
+  const dayKeys = weekPlanDayKeys(now);
+  const activeBefore = activeWeekPlan(rawBefore, now);
+  if ((activeBefore.days[dayKey] ?? []).includes(itemId)) {
+    return { ok: false, error: "This food is already planned for that day." };
+  }
+  if (dayKeys.some((key) => (activeBefore.days[key] ?? []).includes(itemId))) {
+    return { ok: false, error: "This food is already planned this week." };
+  }
+  if ((activeBefore.days[dayKey] ?? []).length >= WEEK_PLAN_MAX_ITEMS_PER_DAY) {
+    return {
+      ok: false,
+      error: `That day already has ${WEEK_PLAN_MAX_ITEMS_PER_DAY} planned rows. Pick another day.`,
+    };
+  }
+  const days: Record<string, string[]> = {};
+  for (const key of dayKeys) {
+    const ids = [...(activeBefore.days[key] ?? [])];
+    if (key === dayKey) ids.push(itemId);
+    if (ids.length > 0) days[key] = ids;
+  }
+  const baseAfter = slicePlan(startKey, days, activeBefore.servings, activeBefore.addedExtras);
+  const extrasBefore = normalizeShoppingExtras(data.shoppingExtras).extras;
+  const refresh = refreshWeekPlanExtras(data, baseAfter, dayKeys, now, makeId);
+  const planAfter = slicePlan(
+    startKey,
+    baseAfter.days,
+    baseAfter.servings,
+    refresh.managedIds,
+    preservedNextWeek(rawBefore, startKey),
+  );
+  const extrasAfter = normalizeShoppingExtras({ extras: refresh.extrasAfter }).extras;
+  return {
+    ok: true,
+    data: {
+      ...data,
+      weekPlan: planAfter,
+      shoppingExtras: normalizeShoppingExtras({ extras: extrasAfter }),
+    },
+    change: {
+      planBefore: rawBefore,
+      planAfter,
+      extrasBefore,
+      extrasAfter,
+      addedIngredients: refresh.added,
+      updatedIngredients: refresh.updated,
+      removedIngredients: refresh.removed,
+    },
+    assignedCount: planRowCount(planAfter),
+    addedCount: refresh.added.length,
+    updatedCount: refresh.updated.length,
+    removedCount: refresh.removed.length,
+  };
+}
+
+/**
+ * Removes one planned row from its day by hand. An emptied day drops its
+ * servings too, missing ingredients refresh, plan-managed shopping extras
+ * leave the list, and one Undo copy restores the plan and extras.
+ */
+export function applyRemoveWeekPlanItem<T extends PantryWeekPlanData>(
+  data: T,
+  itemId: string,
+  now: Date,
+  makeId: () => string = () => "unused",
+): PantryWeekPlanOutcome<T> {
+  const rawBefore = normalizePantryWeekPlan(weekPlanFromData(data));
+  const startKey = weekPlanStartKey(now);
+  const dayKeys = weekPlanDayKeys(now);
+  const activeBefore = activeWeekPlan(rawBefore, now);
+  const currentDayKey = dayKeys.find((key) => (activeBefore.days[key] ?? []).includes(itemId));
+  if (!currentDayKey) {
+    return { ok: false, error: "Only planned food can be removed." };
+  }
+  const days: Record<string, string[]> = {};
+  for (const key of dayKeys) {
+    const ids = [...(activeBefore.days[key] ?? [])];
+    const nextIds = key === currentDayKey ? ids.filter((id) => id !== itemId) : ids;
+    if (nextIds.length > 0) days[key] = nextIds;
+  }
+  const servings: Record<string, number> = { ...(activeBefore.servings ?? {}) };
+  if (!days[currentDayKey]) delete servings[currentDayKey];
+  const baseAfter = slicePlan(
+    startKey,
+    days,
+    Object.keys(servings).length > 0 ? servings : undefined,
+    activeBefore.addedExtras,
+  );
+  const extrasBefore = normalizeShoppingExtras(data.shoppingExtras).extras;
+  const refresh = refreshWeekPlanExtras(data, baseAfter, dayKeys, now, makeId);
+  const planAfter = slicePlan(
+    startKey,
+    baseAfter.days,
+    baseAfter.servings,
+    refresh.managedIds,
+    preservedNextWeek(rawBefore, startKey),
+  );
+  const extrasAfter = normalizeShoppingExtras({ extras: refresh.extrasAfter }).extras;
+  return {
+    ok: true,
+    data: {
+      ...data,
+      weekPlan: planAfter,
+      shoppingExtras: normalizeShoppingExtras({ extras: extrasAfter }),
+    },
+    change: {
+      planBefore: rawBefore,
+      planAfter,
+      extrasBefore,
+      extrasAfter,
+      addedIngredients: refresh.added,
+      updatedIngredients: refresh.updated,
+      removedIngredients: refresh.removed,
+    },
+    assignedCount: planRowCount(planAfter),
+    addedCount: refresh.added.length,
+    updatedCount: refresh.updated.length,
+    removedCount: refresh.removed.length,
+  };
+}
+
+/**
  * Swaps one planned row for another stocked Pantry item on the same day.
  * The old row leaves the plan, missing ingredients refresh, plan-managed
  * shopping extras leave or join the list, and Undo restores both in one step.

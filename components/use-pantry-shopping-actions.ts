@@ -37,11 +37,13 @@ import {
   type CardMergePreviewOk,
 } from "@/lib/card-merge";
 import {
+  applyAddWeekPlanItem,
   applyAddWeekPlanMissing,
   applyAssignWeekPlanItem,
   applyCookWeekPlanDay,
   applyCopyWeekPlanToNextWeek,
   applyPlanUseItUpWeek,
+  applyRemoveWeekPlanItem,
   applyReplaceWeekPlanItem,
   applySetWeekPlanServings,
   applySwapWeekPlanDays,
@@ -234,6 +236,28 @@ export function usePantryShoppingActions({
     [applyPantryData, readPantryData, keptUndo],
   );
 
+  const addPantryWeekItem = React.useCallback(
+    (itemId: string, dayKey: string): PantryWeekPlanOutcome<PantryDataState> => {
+      const outcome = applyAddWeekPlanItem(readPantryData(), itemId, dayKey, new Date(), uid);
+      if (!outcome.ok) return outcome;
+      applyPantryData(outcome.data);
+      keptUndo?.record("pantryWeekPlan", { change: outcome.change });
+      return outcome;
+    },
+    [applyPantryData, readPantryData, keptUndo],
+  );
+
+  const removePantryWeekItem = React.useCallback(
+    (itemId: string): PantryWeekPlanOutcome<PantryDataState> => {
+      const outcome = applyRemoveWeekPlanItem(readPantryData(), itemId, new Date(), uid);
+      if (!outcome.ok) return outcome;
+      applyPantryData(outcome.data);
+      keptUndo?.record("pantryWeekPlan", { change: outcome.change });
+      return outcome;
+    },
+    [applyPantryData, readPantryData, keptUndo],
+  );
+
   const replacePantryWeekItem = React.useCallback(
     (itemId: string, replacementItemId: string): PantryWeekPlanOutcome<PantryDataState> => {
       const outcome = applyReplaceWeekPlanItem(readPantryData(), itemId, replacementItemId, new Date(), uid);
@@ -314,6 +338,8 @@ export function usePantryShoppingActions({
       mergeCards,
       planPantryWeek,
       assignPantryWeekItem,
+      addPantryWeekItem,
+      removePantryWeekItem,
       replacePantryWeekItem,
       swapPantryWeekDays,
       setPantryWeekServings,
@@ -339,6 +365,8 @@ export function usePantryShoppingActions({
       mergeCards,
       planPantryWeek,
       assignPantryWeekItem,
+      addPantryWeekItem,
+      removePantryWeekItem,
       replacePantryWeekItem,
       swapPantryWeekDays,
       setPantryWeekServings,

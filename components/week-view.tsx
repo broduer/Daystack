@@ -30,6 +30,7 @@ import { CalendarReminderCard } from "@/components/calendar-settings";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { SafetyReplaceDialog } from "@/components/safety-replace-dialog";
 import { WeekDigestDialog } from "@/components/week-digest-dialog";
+import { useWeekDigestArchive } from "@/components/use-week-digest-archive";
 import { buildWeekDigest } from "@/lib/week-digest";
 import { FieldLabel, Input } from "@/components/ui/input";
 import { ConnectorHelpers } from "@/components/connector-helpers";
@@ -127,6 +128,12 @@ export function WeekView() {
   const loops = React.useMemo(() => loopsClosedThisWeek(items, now), [items, now]);
   const saved = React.useMemo(() => foodSavedThisWeek(items, now), [items, now]);
   const digest = React.useMemo(() => buildWeekDigest(items, reviewLog, now), [items, reviewLog, now]);
+  const {
+    archive: digestArchive,
+    saveDigest: saveDigestToArchive,
+    removeDigest: removeSavedDigest,
+    restoreArchive: restoreDigestArchive,
+  } = useWeekDigestArchive();
   const focusMinutesWeek = React.useMemo(() => focusMinutesThisWeek(focusHistory, now), [focusHistory, now]);
   const streaks = React.useMemo(() => focusStreaks(focusHistory, now), [focusHistory, now]);
   const recentFocus = React.useMemo(() => recentFocusSessions(focusHistory, 10), [focusHistory]);
@@ -711,7 +718,15 @@ export function WeekView() {
       <WeekDigestDialog
         open={digestOpen}
         digest={digest}
+        archive={digestArchive}
+        now={now}
         onClose={() => setDigestOpen(false)}
+        onSaveDigest={(value, savedAt) => {
+          const saved = saveDigestToArchive(value, savedAt);
+          return saved ? { replaced: saved.replaced, count: saved.count } : null;
+        }}
+        onRemoveDigest={removeSavedDigest}
+        onRestoreArchive={restoreDigestArchive}
       />
       <ConfirmDialog
         open={confirmClear}
