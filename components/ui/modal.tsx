@@ -17,15 +17,20 @@ interface ModalProps {
 
 export function Modal({ open, onClose, title, description, children, footer, className, hideClose }: ModalProps) {
   const ref = React.useRef<HTMLDialogElement>(null);
+  // True while the close event from our own dialog.close() call is still on its way.
+  const ownCloseRef = React.useRef(false);
+  const openRef = React.useRef(open);
   const titleId = React.useId();
   const descriptionId = React.useId();
 
   React.useEffect(() => {
+    openRef.current = open;
     const dialog = ref.current;
     if (!dialog) return;
     if (open && !dialog.open) {
       dialog.showModal();
     } else if (!open && dialog.open) {
+      ownCloseRef.current = true;
       dialog.close();
     }
   }, [open]);
@@ -46,7 +51,14 @@ export function Modal({ open, onClose, title, description, children, footer, cla
       ref={ref}
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
-      onClose={onClose}
+      onClose={() => {
+        // The browser sends this event after close() returns. If the dialog was opened again
+        // in the meantime, the event is about the earlier close and must not shut it.
+        const late = ownCloseRef.current;
+        ownCloseRef.current = false;
+        if (late && openRef.current) return;
+        onClose();
+      }}
       onClick={(event) => {
         if (event.target === ref.current) onClose();
       }}

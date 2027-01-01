@@ -125,6 +125,29 @@ test("bulk Pantry stock and expiry edits validate, apply, and undo with one coun
   await expect(page.getByLabel("Quantity: 2 boxes")).toBeVisible();
 });
 
+test("a shortcut pressed right after Escape reopens the palette and it stays open", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Open commands" }).click();
+  await expect(page.getByRole("heading", { name: "Commands", exact: true })).toBeVisible();
+
+  // Press ? after the dialog closes but before the browser sends its late close event.
+  await page.evaluate(() => {
+    const dialog = document.querySelector("dialog[open]")!;
+    new MutationObserver((_, observer) => {
+      if (dialog.hasAttribute("open")) return;
+      observer.disconnect();
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true, cancelable: true }));
+      dialog.addEventListener("close", () => document.body.setAttribute("data-late-close", "seen"), { once: true });
+    }).observe(dialog, { attributes: true, attributeFilter: ["open"] });
+  });
+  await page.keyboard.press("Escape");
+  await expect(page.locator("body")).toHaveAttribute("data-late-close", "seen");
+  await expect(page.getByRole("heading", { name: "Keyboard shortcuts", exact: true })).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
 test("command palette opens by tap and shortcut, filters commands, and shows the small key list", async ({
   page,
 }) => {
