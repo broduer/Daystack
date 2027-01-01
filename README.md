@@ -774,7 +774,9 @@ Seed dates are generated relative to the day you load them, so demo cards always
 
 ## Tests and verification
 
-The digest merge, cooked comparison, and damaged archive export round is not deployed yet. Production for the trip merge, snooze change, and kept cooked count round was deployed to [daystack.freebuff.site](https://daystack.freebuff.site) and inspected as published at `2027-01-01T07:06:32.755Z`. `npm run check:live` passed 9 of 9 route and endpoint checks, and the live Week and Pantry pages load the new code. The live checks do not exercise the new interactions; the Playwright tests do that on a local production build.
+Production for the digest merge, cooked comparison, and damaged archive export round was deployed to [daystack.freebuff.site](https://daystack.freebuff.site) and inspected as published at `2027-01-01T07:31:18.459Z`. `npm run check:live` passed 9 of 9 route and endpoint checks, and the live Week page loads the new code. The live checks do not exercise the new interactions; the Playwright tests do that on a local production build.
+
+Production for the trip merge, snooze change, and kept cooked count round was deployed to [daystack.freebuff.site](https://daystack.freebuff.site) and inspected as published at `2027-01-01T07:06:32.755Z`. `npm run check:live` passed 9 of 9 route and endpoint checks, and the live Week and Pantry pages load the new code. The live checks do not exercise the new interactions; the Playwright tests do that on a local production build.
 
 Production for the trip archive backup, item history clear, and snooze choices round was deployed to [daystack.freebuff.site](https://daystack.freebuff.site) and inspected as published at `2027-01-01T06:30:38.346Z`. `npm run check:live` passed 9 of 9 route and endpoint checks, and the live Pantry page loads the new item history code. The live checks do not exercise the new interactions; the Playwright tests do that on a local production build.
 
