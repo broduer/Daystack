@@ -4,6 +4,8 @@ import * as React from "react";
 import { Clock, Download, Upload } from "lucide-react";
 import { useApp } from "@/components/app-provider";
 import { RestorePreview } from "@/components/restore-preview";
+import { useDamagedData } from "@/components/use-damaged-data";
+import { damagedDataText } from "@/lib/damaged-data";
 import { useToast } from "@/components/ui/toast";
 import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { Button } from "@/components/ui/button";
@@ -119,6 +121,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
   const [pending, setPending] = React.useState<PendingRestore | null>(null);
   const [backupHealth, setBackupHealth] = React.useState<BackupHealthRecord | null>(null);
   const [backupHealthLoaded, setBackupHealthLoaded] = React.useState(false);
+  const { damaged } = useDamagedData();
   const [, setHealthTick] = React.useState(0);
   // The date being picked for an active snooze; null shows the saved date.
   const [snoozeDraft, setSnoozeDraft] = React.useState<string | null>(null);
@@ -455,6 +458,15 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       {pending && restorePreview ? (
         <div className="space-y-4">
           <RestorePreview preview={restorePreview} />
+          {damaged.length > 0 ? (
+            <div role="group" aria-label="Damaged data on this device" className="rounded-2xl border border-warn/30 bg-warn/[0.07] px-3.5 py-3">
+              <p className="text-xs font-bold text-warn">Some data on this device could not be read</p>
+              <ul className="mt-1 space-y-1 text-[11px] leading-relaxed text-muted">
+                {damaged.map((section) => <li key={section.id}>{damagedDataText(section, "device")}</li>)}
+              </ul>
+              <p className="mt-1 text-[11px] leading-relaxed text-muted">Replace and Merge remove what cannot be read. Undo brings it back for 24 hours.</p>
+            </div>
+          ) : null}
           <div className="space-y-2" aria-label="Backup sections">
             {pendingSummaries.map((summary) => {
               const present = summary.count !== null;

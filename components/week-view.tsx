@@ -21,6 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CategoryIcon } from "@/components/category-icon";
 import { BackupControls } from "@/components/backup-controls";
+import { DamagedDataCard } from "@/components/damaged-data-card";
 import { CalendarExportButton } from "@/components/calendar-export-button";
 import { CardEditButton } from "@/components/card-edit-button";
 import { RepeatQuickMenu, RepeatSummaryLine } from "@/components/repeat-quick-menu";
@@ -723,6 +724,7 @@ export function WeekView() {
 
           <CalendarReminderCard />
           <ConnectorHelpers now={now} items={items} />
+          <DamagedDataCard />
           <BackupControls />
         </aside>
       </div>

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { backupExtrasFromLocal, type LocalBackupState } from "./backup-restore";
 import { KEPT_UNDO_KEYS } from "./kept-undo-keys";
+import { normalizeDamagedRawValues } from "./damaged-data";
 import {
   isKeptUndoActive,
   keptUndoExpiresAt,
@@ -49,6 +50,8 @@ export interface SafetyUndoRecord {
   kind: SafetyUndoKind;
   snapshot: SafetyUndoSnapshot;
   keptUndos: RestoreUndoKeptUndos;
+  /** Exact saved text of sections that could not be fully read, by storage key. */
+  damagedRaw?: Record<string, string>;
 }
 
 export interface SafetyUndoSummary {
@@ -108,6 +111,7 @@ const safetyUndoFileSchema = z.object({
   weekPlan: z.unknown().optional(),
   shoppingOrder: z.unknown().optional(),
   keptUndos: keptUndosFileSchema.optional(),
+  damagedRaw: z.record(z.string(), z.string()).optional(),
 });
 
 function normalizeKeptUndos(
@@ -212,6 +216,7 @@ export function serializeSafetyUndo(record: SafetyUndoRecord): string {
     weekPlan: normalizePantryWeekPlan(record.snapshot.weekPlan),
     shoppingOrder: parseShoppingOrderValue(record.snapshot.shoppingOrder),
     keptUndos: record.keptUndos,
+    ...(record.damagedRaw ? { damagedRaw: record.damagedRaw } : {}),
   });
 }
 
@@ -240,6 +245,7 @@ export function parseSafetyUndo(raw: string | null, now: Date = new Date()): Saf
           : parseShoppingOrderValue(parsed.data.shoppingOrder),
       },
       keptUndos: normalizeKeptUndos(parsed.data.keptUndos),
+      ...normalizeDamagedRawValues(parsed.data.damagedRaw),
     };
     return isSafetyUndoActive(record, now) ? record : null;
   } catch {

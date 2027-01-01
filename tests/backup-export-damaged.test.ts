@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { backupExportProblemText, backupExtrasFromLocal, readLocalBackupForExport } from "../lib/backup-restore";
+import { backupExportProblemText, readLocalBackupForExport } from "../lib/backup-restore";
 import { emptyRestockState } from "../lib/pantry";
 import { emptyShoppingState } from "../lib/shopping";
 import { emptyShoppingExtras } from "../lib/shopping-extras";
@@ -22,8 +22,8 @@ const digest = (id: string) => ({ id, savedAt: NOW.toISOString(), digest: buildW
 const file = (entries: unknown[]) => JSON.stringify({ version: 1, entries });
 
 function exportWith(values: Record<string, string>) {
-  const { sections, problems } = readLocalBackupForExport((key) => values[key] ?? null, live);
-  const parsed = parseBackup(serializeBackup({ items: [], reset: emptyReset(NOW) }, NOW, backupExtrasFromLocal(sections)), NOW);
+  const { extras, problems } = readLocalBackupForExport((key) => values[key] ?? null, live);
+  const parsed = parseBackup(serializeBackup({ items: [], reset: emptyReset(NOW) }, NOW, extras), NOW);
   expect(parsed).not.toBeNull();
   return { parsed: parsed!, problems };
 }
@@ -66,11 +66,11 @@ describe("exporting around damaged saved archives", () => {
   });
 
   it("still exports when the browser refuses to read one archive", () => {
-    const { sections, problems } = readLocalBackupForExport((key) => {
+    const { extras, problems } = readLocalBackupForExport((key) => {
       if (key === WEEK_DIGEST_ARCHIVE_STORAGE_KEY) throw new Error("Blocked");
       return null;
     }, live);
-    expect(sections.weekDigestArchive).toBeUndefined();
+    expect(extras.weekDigestArchive).toBeUndefined();
     expect(problems).toEqual([{ id: "weekDigestArchive", readable: 0, missing: null }]);
   });
 });

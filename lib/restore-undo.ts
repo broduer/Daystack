@@ -20,6 +20,9 @@ import {
   type ResetState,
 } from "./storage";
 import type { Item } from "./types";
+import { SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, serializeShoppingTripArchive } from "./shopping-trip-archive";
+import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, serializeWeekDigestArchive } from "./week-digest-archive";
+import { DAMAGED_CARDS_STORAGE_KEY, normalizeDamagedRawValues } from "./damaged-data";
 import { emptyPantryWeekPlan } from "./pantry-week-plan";
 import { emptyShoppingOrder } from "./shopping-order";
 
@@ -64,6 +67,8 @@ export interface RestoreUndoRecord {
   savedAt: string;
   snapshot: RestoreUndoSnapshot;
   keptUndos: RestoreUndoKeptUndos;
+  /** Exact saved text of sections that could not be fully read, by storage key. */
+  damagedRaw?: Record<string, string>;
 }
 
 export interface RestoreUndoSummary {
@@ -145,6 +150,7 @@ const restoreUndoFileSchema = z.object({
   savedAt: isoString,
   backup: z.unknown(),
   keptUndos: keptUndosFileSchema.optional(),
+  damagedRaw: z.record(z.string(), z.string()).optional(),
 });
 
 function normalizeKeptUndos(
@@ -214,6 +220,29 @@ export function fullSectionsFromBackup(parsed: ParsedBackup): LocalBackupState |
   };
 }
 
+const ARCHIVE_KEYS: ReadonlySet<string> = new Set([
+  WEEK_DIGEST_ARCHIVE_STORAGE_KEY,
+  SHOPPING_TRIP_ARCHIVE_STORAGE_KEY,
+  DAMAGED_CARDS_STORAGE_KEY,
+]);
+
+/**
+ * Archive and damaged-data writes for an Undo, made as one group before anything
+ * else changes. Damaged data goes back exactly as it was. `after` must be written
+ * again at the end, because restoring live sections saves over those keys.
+ */
+export function undoRawWrites(
+  sections: LocalBackupState,
+  damagedRaw: Record<string, string> = {},
+): { first: BackupStorageWrite[]; after: BackupStorageWrite[] } {
+  const values = new Map<string, string>();
+  if (sections.weekDigestArchive) values.set(WEEK_DIGEST_ARCHIVE_STORAGE_KEY, serializeWeekDigestArchive(sections.weekDigestArchive));
+  if (sections.shoppingTripArchive) values.set(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, serializeShoppingTripArchive(sections.shoppingTripArchive));
+  for (const [key, raw] of Object.entries(damagedRaw)) values.set(key, raw);
+  const first = [...values].map(([key, value]) => ({ key, value }));
+  return { first, after: first.filter((write) => !ARCHIVE_KEYS.has(write.key)) };
+}
+
 /** Captures the complete state just before a confirmed restore. */
 export function createRestoreUndoRecord(
   state: PersistedState,
@@ -274,6 +303,7 @@ export function serializeRestoreUndo(record: RestoreUndoRecord): string {
     savedAt: savedAt.toISOString(),
     backup,
     keptUndos: record.keptUndos,
+    ...(record.damagedRaw ? { damagedRaw: record.damagedRaw } : {}),
   });
 }
 
@@ -298,6 +328,7 @@ export function parseRestoreUndo(
         sections,
       },
       keptUndos: normalizeKeptUndos(parsed.data.keptUndos),
+      ...normalizeDamagedRawValues(parsed.data.damagedRaw),
     };
     return isRestoreUndoActive(record, now) ? record : null;
   } catch {

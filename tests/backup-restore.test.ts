@@ -121,11 +121,13 @@ const SEARCHES = [
 ];
 
 describe("archive backup safety", () => {
-  it("refuses to snapshot an invalid saved trip archive for Undo instead of saving an empty one", () => {
-    expect(() => readLocalBackupState(
-      (key) => key === SHOPPING_TRIP_ARCHIVE_STORAGE_KEY ? "not json" : null,
-      { pantry: { itemHistory: [], restockState: normalizeRestockState({ hiddenUntil: {}, purchases: [] }), shoppingState: { rows: {} }, shoppingExtras: { extras: [] } }, reminderHistory: [], reviewMoveLog: [] },
-    )).toThrow();
+  it("reads a damaged trip archive as empty, but never hides a blocked read", () => {
+    const live = { pantry: { itemHistory: [], restockState: normalizeRestockState({ hiddenUntil: {}, purchases: [] }), shoppingState: { rows: {} }, shoppingExtras: { extras: [] } }, reminderHistory: [], reviewMoveLog: [] };
+    expect(readLocalBackupState((key) => key === SHOPPING_TRIP_ARCHIVE_STORAGE_KEY ? "not json" : null, live).shoppingTripArchive?.entries).toEqual([]);
+    expect(() => readLocalBackupState((key) => {
+      if (key === SHOPPING_TRIP_ARCHIVE_STORAGE_KEY) throw new Error("Blocked");
+      return null;
+    }, live)).toThrow("Blocked");
   });
 });
 

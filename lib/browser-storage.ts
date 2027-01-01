@@ -100,6 +100,8 @@ export function getBrowserSessionStorage(): KeptUndoStorage | null {
 export function replaceBrowserStorageValues(
   writes: ReadonlyArray<{ key: string; value: string | null }>,
   onRollbackFailure?: () => void,
+  /** Set to false for damaged text, which this tab's stores would tidy and rewrite. */
+  notify = true,
 ): boolean {
   if (typeof window === "undefined") return false;
   const previous: Array<{ key: string; value: string | null }> = [];
@@ -125,8 +127,20 @@ export function replaceBrowserStorageValues(
     console.warn("[daystack] Could not update saved data.", error);
     return false;
   }
-  for (const { key, value } of writes) notifyBrowserStorageKey(key, value);
+  if (notify) for (const { key, value } of writes) notifyBrowserStorageKey(key, value);
   return true;
+}
+
+/** Saves raw text without telling this tab's stores, which would tidy and rewrite it. */
+export function writeBrowserStorageQuietly(key: string, value: string): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    window.localStorage.setItem(key, value);
+    return true;
+  } catch (error) {
+    console.warn("[daystack] Could not put back damaged data.", error);
+    return false;
+  }
 }
 
 // Writes a restored section and notifies this same tab's providers, since

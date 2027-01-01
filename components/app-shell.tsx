@@ -19,6 +19,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { BackupControls } from "@/components/backup-controls";
+import { useDamagedData } from "@/components/use-damaged-data";
 import { CommandPalette } from "@/components/command-palette";
 import { CardDeepLinkOpener } from "@/components/card-deep-link";
 import { KeptUndoNotices } from "@/components/kept-undo-notices";
@@ -115,6 +116,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     toast,
     safetyUndo,
   });
+
+  const { damaged } = useDamagedData();
+  const damagedNote = damaged.length > 0 ? " Some saved data is damaged. Undo puts it back exactly as it is now." : "";
 
   // Small global shortcuts: Ctrl/Cmd+K opens commands, ? shows keys, g then key navigates.
   React.useEffect(() => {
@@ -448,7 +452,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           if (!replaceSafetyDialogOpen) closeDialog();
         }}
         title="Load demo mode?"
-        description="This replaces the cards on this device with the Daystack demo stack. A safety copy of your current cards and sections is kept for 24 hours so you can undo this."
+        description={`This replaces the cards on this device with the Daystack demo stack. A safety copy of your current cards and sections is kept for 24 hours so you can undo this.${damagedNote}`}
         cancelLabel="Keep my data"
         confirmLabel="Load demo"
         confirmVariant="primary"
@@ -462,7 +466,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           if (!replaceSafetyDialogOpen) closeDialog();
         }}
         title="Clear all local data?"
-        description="This removes every card and checklist item saved in this browser. A safety copy of your cards and sections is kept for 24 hours so you can undo this."
+        description={`This removes every card and checklist item saved in this browser. A safety copy of your cards and sections is kept for 24 hours so you can undo this.${damagedNote}`}
         confirmLabel="Clear everything"
         onConfirm={confirmClear}
       />

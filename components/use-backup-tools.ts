@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import {
-  backupExtrasFromLocal,
   readLocalBackupForExport,
   readLocalBackupState,
   type BackupExportProblem,
@@ -77,12 +76,12 @@ export function useBackupTools({
     const now = new Date();
     const current = stateRef.current;
     const reset = current.reset.weekKey === weekKey(now) ? current.reset : emptyReset(now);
-    const { sections, problems } = readLocalBackupForExport(readBrowserStorageValueStrict, {
+    const { extras, problems } = readLocalBackupForExport(readBrowserStorageValueStrict, {
       pantry: getPantrySections(),
       reminderHistory: getReminderEntries(),
       reviewMoveLog: getReviewEntries(),
     });
-    return { text: serializeBackup({ items: current.items, reset }, now, backupExtrasFromLocal(sections)), problems };
+    return { text: serializeBackup({ items: current.items, reset }, now, extras), problems };
   }, [stateRef, getPantrySections, getReminderEntries, getReviewEntries]);
 
   const createRestoreSession = React.useCallback(

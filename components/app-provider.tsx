@@ -5,6 +5,7 @@ import type { Item, ItemDraft, ItemSource, RepeatCycle } from "@/lib/types";
 import {
   STORAGE_KEY,
   parsePersisted,
+  recoverPersisted,
   serializePersisted,
   type ParsedBackup,
   type PersistedState,
@@ -61,7 +62,9 @@ import {
   readBrowserStorageValueStrict,
   replaceBrowserStorageValues,
   restoreBrowserStorageValue,
+  writeBrowserStorageQuietly,
 } from "@/lib/browser-storage";
+import { DAMAGED_CARDS_STORAGE_KEY, findDamagedData } from "@/lib/damaged-data";
 import { BACKUP_HEALTH_STORAGE_KEY } from "@/lib/backup-health";
 import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY } from "@/lib/week-digest-archive";
 import { persistClearedUndoSnapshot } from "@/lib/kept-undo-cleared";
@@ -880,7 +883,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     let loaded: PersistedState | null = null;
     try {
-      loaded = parsePersisted(window.localStorage.getItem(STORAGE_KEY), new Date());
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      loaded = parsePersisted(raw, new Date());
+      if (!loaded && raw) {
+        // One bad card must not hide the rest. The next save replaces this text, so keep the original first.
+        loaded = recoverPersisted(raw, new Date()).state;
+        if (window.localStorage.getItem(DAMAGED_CARDS_STORAGE_KEY) === null) {
+          writeBrowserStorageQuietly(DAMAGED_CARDS_STORAGE_KEY, raw);
+        }
+      }
     } catch {
       loaded = null;
     }
@@ -1162,16 +1173,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [captureSafetyUndo, saveSafetyUndo],
   );
 
+  // Damaged sections load as empty, so the normal clears would leave their text behind.
+  const archiveAndDamagedClears = React.useCallback(() => {
+    const keys = new Set([
+      WEEK_DIGEST_ARCHIVE_STORAGE_KEY,
+      SHOPPING_TRIP_ARCHIVE_STORAGE_KEY,
+      ...findDamagedData(readBrowserStorageValue).map((section) => section.key),
+    ]);
+    return [...keys].map((key) => ({ key, value: null }));
+  }, []);
+
   const loadDemo = React.useCallback(
     (options?: { replaceSafety?: boolean }): number => {
       if (hasActiveSafetyCopy() && !options?.replaceSafety) return -1;
       const previousSafety = readBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY);
       if (!saveSafetyBeforeAction("demo")) return -1;
       let rollbackFailed = false;
-      if (!replaceBrowserStorageValues([
-        { key: WEEK_DIGEST_ARCHIVE_STORAGE_KEY, value: null },
-        { key: SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, value: null },
-      ], () => { rollbackFailed = true; })) {
+      if (!replaceBrowserStorageValues(archiveAndDamagedClears(), () => { rollbackFailed = true; })) {
         if (!rollbackFailed) {
           if (previousSafety !== null) restoreBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY, previousSafety);
           else clearBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY);
@@ -1180,7 +1198,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       return performLoadDemo();
     },
-    [hasActiveSafetyCopy, saveSafetyBeforeAction, performLoadDemo],
+    [hasActiveSafetyCopy, saveSafetyBeforeAction, archiveAndDamagedClears, performLoadDemo],
   );
 
   const resetAll = React.useCallback(
@@ -1189,10 +1207,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const previousSafety = readBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY);
       if (!saveSafetyBeforeAction("reset")) return false;
       let rollbackFailed = false;
-      if (!replaceBrowserStorageValues([
-        { key: WEEK_DIGEST_ARCHIVE_STORAGE_KEY, value: null },
-        { key: SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, value: null },
-      ], () => { rollbackFailed = true; })) {
+      if (!replaceBrowserStorageValues(archiveAndDamagedClears(), () => { rollbackFailed = true; })) {
         if (!rollbackFailed) {
           if (previousSafety !== null) restoreBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY, previousSafety);
           else clearBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY);
@@ -1202,7 +1217,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       performResetAll();
       return true;
     },
-    [hasActiveSafetyCopy, saveSafetyBeforeAction, performResetAll],
+    [hasActiveSafetyCopy, saveSafetyBeforeAction, archiveAndDamagedClears, performResetAll],
   );
 
   const value = React.useMemo<AppContextValue>(

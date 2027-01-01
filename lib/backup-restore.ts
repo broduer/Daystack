@@ -52,8 +52,13 @@ import {
   parseShoppingOrder,
   type ShoppingOrderState,
 } from "./shopping-order";
+import { parseItemHistory } from "./item-history";
+import { parseShoppingExtras } from "./shopping-extras";
+import { parseReminderHistory } from "./reminder-history";
+import { parseReviewMoveLog } from "./review-log";
+import { damagedDataText, findDamagedData, type DamagedSection, type DamagedSectionId } from "./damaged-data";
 import type { BackupExtras, ParsedBackup } from "./storage";
-import { SHOPPING_TRIP_ARCHIVE_LIMIT, SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, emptyShoppingTripArchive, mergeShoppingTripArchives, normalizeShoppingTripArchive, serializeShoppingTripArchive, type ShoppingTripArchive } from "./shopping-trip-archive";
+import { SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, emptyShoppingTripArchive, mergeShoppingTripArchives, normalizeShoppingTripArchive, parseShoppingTripArchive, serializeShoppingTripArchive, type ShoppingTripArchive } from "./shopping-trip-archive";
 import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, emptyWeekDigestArchive, mergeWeekDigestArchives, normalizeWeekDigestArchive, parseWeekDigestArchive, serializeWeekDigestArchive, type WeekDigestArchive } from "./week-digest-archive";
 
 export const BACKUP_SECTION_IDS = [
@@ -163,18 +168,6 @@ function safeRead(read: (key: string) => string | null, key: string): string | n
   }
 }
 
-function readTripArchiveForBackup(raw: string | null): ShoppingTripArchive {
-  if (raw === null) return emptyShoppingTripArchive();
-  const value: unknown = JSON.parse(raw);
-  if (!value || typeof value !== "object") throw new Error("Invalid shopping trip archive");
-  const archive = value as { version?: unknown; entries?: unknown };
-  const normalized = normalizeShoppingTripArchive(value);
-  if (archive.version !== 1 || !Array.isArray(archive.entries) || archive.entries.length > SHOPPING_TRIP_ARCHIVE_LIMIT || normalized.entries.length !== archive.entries.length) {
-    throw new Error("Invalid shopping trip archive");
-  }
-  return normalized;
-}
-
 /** Reads all settings and logs for export or restore, mixing live state and storage. */
 export function readLocalBackupState(
   read: (key: string) => string | null,
@@ -195,67 +188,52 @@ export function readLocalBackupState(
     weekPlan: parsePantryWeekPlan(safeRead(read, PANTRY_WEEK_PLAN_STORAGE_KEY)),
     shoppingOrder: parseShoppingOrder(safeRead(read, SHOPPING_ORDER_STORAGE_KEY)),
     weekDigestArchive: parseWeekDigestArchive(read(WEEK_DIGEST_ARCHIVE_STORAGE_KEY)),
-    shoppingTripArchive: readTripArchiveForBackup(read(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)),
+    shoppingTripArchive: parseShoppingTripArchive(read(SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)),
   };
 }
 
-/** Saved rows that an export could not read and had to leave out. */
-export interface BackupExportProblem {
-  id: MergeableSectionId;
-  /** Rows that are in the file. */
-  readable: number;
-  /** Rows left out, or null when the whole archive could not be read. */
-  missing: number | null;
-}
-
-function readArchiveForExport<T extends { entries: unknown[] }>(
-  id: MergeableSectionId,
-  key: string,
-  read: (key: string) => string | null,
-  normalize: (value: unknown) => T,
-): { archive: T | undefined; problem: BackupExportProblem | null } {
-  const unreadable = { archive: undefined, problem: { id, readable: 0, missing: null } };
-  try {
-    const raw = read(key);
-    if (raw === null) return { archive: normalize({ version: 1, entries: [] }), problem: null };
-    const value = JSON.parse(raw) as { version?: unknown; entries?: unknown } | null;
-    if (value?.version !== 1 || !Array.isArray(value.entries)) return unreadable;
-    // Check rows one at a time, so an over-long or repeated list is not called damaged.
-    const good = value.entries.filter((entry) => normalize({ version: 1, entries: [entry] }).entries.length === 1);
-    const missing = value.entries.length - good.length;
-    if (missing > 0 && good.length === 0) return { archive: undefined, problem: { id, readable: 0, missing } };
-    const archive = normalize({ version: 1, entries: good });
-    return { archive, problem: missing > 0 ? { id, readable: archive.entries.length, missing } : null };
-  } catch {
-    return unreadable;
-  }
-}
+/** Saved data that an export could not read and had to leave out. */
+export type BackupExportProblem = Pick<DamagedSection, "id" | "readable" | "missing">;
 
 /**
- * Local state for an export. A damaged saved archive does not stop the backup:
- * its readable rows go in the file and the rest is reported. An archive with no
- * readable rows is left out, so restoring the file keeps the copy on the device.
+ * Local state for an export. Damaged data does not stop the backup: readable
+ * rows go in the file and the rest is reported. A section with nothing readable
+ * is marked as not in the file, so restoring it keeps the copy on the device.
  */
 export function readLocalBackupForExport(
   read: (key: string) => string | null,
   live: LocalBackupLiveState,
-): { sections: LocalBackupState; problems: BackupExportProblem[] } {
-  const isArchive = (key: string) => key === WEEK_DIGEST_ARCHIVE_STORAGE_KEY || key === SHOPPING_TRIP_ARCHIVE_STORAGE_KEY;
-  const sections = readLocalBackupState((key) => (isArchive(key) ? null : read(key)), live);
-  const digests = readArchiveForExport("weekDigestArchive", WEEK_DIGEST_ARCHIVE_STORAGE_KEY, read, normalizeWeekDigestArchive);
-  const trips = readArchiveForExport("shoppingTripArchive", SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, read, normalizeShoppingTripArchive);
-  return {
-    sections: { ...sections, weekDigestArchive: digests.archive, shoppingTripArchive: trips.archive },
-    problems: [trips.problem, digests.problem].filter((problem) => problem !== null),
+): { extras: BackupExtras; problems: BackupExportProblem[] } {
+  // Live sections were loaded as empty when damaged. If they hold data now, that data is what gets saved.
+  const liveHasData: Partial<Record<DamagedSectionId, boolean>> = {
+    itemHistory: live.pantry.itemHistory.length > 0,
+    restockState: live.pantry.restockState.purchases.length > 0 || Object.keys(live.pantry.restockState.hiddenUntil).length > 0,
+    shoppingState: Object.keys(live.pantry.shoppingState.rows).length > 0,
+    shoppingExtras: live.pantry.shoppingExtras.extras.length > 0,
+    reminderHistory: live.reminderHistory.length > 0,
+    reviewMoveLog: live.reviewMoveLog.length > 0,
   };
+  const damaged = findDamagedData(read).filter((section) => !liveHasData[section.id]);
+  const byKey = new Map(damaged.map((section) => [section.key, section]));
+  const readGood = (key: string) => (byKey.has(key) ? byKey.get(key)!.repaired : read(key));
+  const sections = readLocalBackupState(readGood, live);
+  for (const { id, repaired } of damaged) {
+    if (repaired === null) continue;
+    if (id === "itemHistory") sections.itemHistory = parseItemHistory(repaired);
+    else if (id === "shoppingExtras") sections.shoppingExtras = parseShoppingExtras(repaired);
+    else if (id === "reminderHistory") sections.reminderHistory = parseReminderHistory(repaired);
+    else if (id === "reviewMoveLog") sections.reviewMoveLog = parseReviewMoveLog(repaired);
+  }
+  const unreadable = damaged.filter((section) => section.id !== "cards" && section.repaired === null).map((section) => section.id);
+  const extras: BackupExtras = { ...backupExtrasFromLocal(sections), unreadableSections: unreadable };
+  if (unreadable.includes("weekDigestArchive")) extras.weekDigestArchive = undefined;
+  if (unreadable.includes("shoppingTripArchive")) extras.shoppingTripArchive = undefined;
+  return { extras, problems: damaged.map(({ id, readable, missing }) => ({ id, readable, missing })) };
 }
 
 /** One sentence naming what an export left out. */
 export function backupExportProblemText(problem: BackupExportProblem): string {
-  const [one, many] = problem.id === "shoppingTripArchive" ? ["shopping trip", "shopping trips"] : ["week digest", "week digests"];
-  if (problem.missing === null) return `Saved ${many} could not be read, so none are in the file.`;
-  const left = `${problem.missing} saved ${problem.missing === 1 ? one : many} could not be read and ${problem.missing === 1 ? "is" : "are"} not in the file`;
-  return problem.readable > 0 ? `${left}. The other ${problem.readable} ${problem.readable === 1 ? "is" : "are"}.` : `${left}.`;
+  return damagedDataText(problem, "file");
 }
 
 export function backupExtrasFromLocal(local: LocalBackupState): BackupExtras {

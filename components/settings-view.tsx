@@ -10,6 +10,7 @@ import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { useApp } from "@/components/app-provider";
 import { useFocus } from "@/components/focus-provider";
 import { ReminderHistoryList } from "@/components/reminder-history-list";
+import { DamagedDataCard } from "@/components/damaged-data-card";
 import { KeptUndoRecoveryCard } from "@/components/kept-undo-recovery-card";
 import {
   clearKeptUndoOutcomeToast,
@@ -167,6 +168,8 @@ export function SettingsView() {
           </div>
         </section>
       ) : null}
+
+      <DamagedDataCard className="mt-7" />
 
       <KeptUndoRecoveryCard />
 

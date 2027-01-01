@@ -10,11 +10,14 @@ import {
   readBrowserStorageValueStrict,
   replaceBrowserStorageValues,
   restoreBrowserStorageValue,
+  writeBrowserStorageQuietly,
 } from "@/lib/browser-storage";
+import { captureDamagedRawValues } from "@/lib/damaged-data";
 import {
   captureKeptUndoRawValues,
   restoreKeptUndoRawValues,
 } from "@/lib/kept-undo-catalog";
+import { undoRawWrites } from "@/lib/restore-undo";
 import { KEPT_UNDO_TTL_MS, type KeptUndoOutcome } from "@/lib/kept-undo";
 import type { PantryStoredSections } from "@/lib/pantry-store";
 import type { PantryWeekPlan } from "@/lib/pantry-week-plan";
@@ -38,10 +41,10 @@ import {
   clearStoredShoppingTripDraft,
   clearStoredShoppingTripSummary,
 } from "@/lib/shopping-trip";
-import { SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, serializeShoppingTripArchive } from "@/lib/shopping-trip-archive";
+import { SHOPPING_TRIP_ARCHIVE_STORAGE_KEY } from "@/lib/shopping-trip-archive";
 import type { PersistedState } from "@/lib/storage";
 import { resetStorageFullNotice } from "@/lib/storage-write";
-import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, serializeWeekDigestArchive } from "@/lib/week-digest-archive";
+import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY } from "@/lib/week-digest-archive";
 
 interface UseSafetyUndoOptions {
   stateRef: { current: PersistedState };
@@ -124,7 +127,8 @@ export function useSafetyUndo({
         reminderHistory: getReminderEntries(),
         reviewMoveLog: getReviewEntries(),
       });
-      return createSafetyUndoRecord(
+      const damagedRaw = captureDamagedRawValues(readBrowserStorageValueStrict);
+      const record = createSafetyUndoRecord(
         kind,
         stateRef.current,
         sections,
@@ -133,6 +137,7 @@ export function useSafetyUndo({
         captureKeptUndoRawValues(readBrowserStorageValue, new Date()),
         getShoppingOrder(),
       );
+      return Object.keys(damagedRaw).length > 0 ? { ...record, damagedRaw } : record;
     },
     [stateRef, getPantrySections, getReminderEntries, getReviewEntries, getWeekPlan, getShoppingOrder],
   );
@@ -198,12 +203,8 @@ export function useSafetyUndo({
     ) {
       return { undone: false, reason: "replaced" };
     }
-    const { weekDigestArchive, shoppingTripArchive } = stored.snapshot.sections;
-    const archiveWrites = [
-      ...(weekDigestArchive ? [{ key: WEEK_DIGEST_ARCHIVE_STORAGE_KEY, value: serializeWeekDigestArchive(weekDigestArchive) }] : []),
-      ...(shoppingTripArchive ? [{ key: SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, value: serializeShoppingTripArchive(shoppingTripArchive) }] : []),
-    ];
-    if (!replaceBrowserStorageValues(archiveWrites)) return { undone: false, reason: "unavailable" };
+    const rawWrites = undoRawWrites(stored.snapshot.sections, stored.damagedRaw);
+    if (!replaceBrowserStorageValues(rawWrites.first)) return { undone: false, reason: "unavailable" };
     applySafetyUndoRecord(stored, {
       applyMain: (items, reset) => {
         commit({ items, reset });
@@ -231,6 +232,7 @@ export function useSafetyUndo({
         restoreKeptUndoRawValues(restoreBrowserStorageValue, kept, new Date());
       },
     });
+    for (const write of rawWrites.after) writeBrowserStorageQuietly(write.key, write.value);
     clearBrowserStorageValue(SAFETY_UNDO_STORAGE_KEY);
     updateRecord(null);
     return { undone: true };

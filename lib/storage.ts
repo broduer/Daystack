@@ -167,6 +167,8 @@ const backupSchema = z
     calendarReminderMinutes: calendarReminderBackupSchema.optional(),
     weekPlan: pantryWeekPlanBackupSchema.optional(),
     shoppingOrder: shoppingOrderBackupSchema.optional(),
+    /** Sections the export could not read. Their values are placeholders, not data. */
+    unreadableSections: z.array(z.string().max(60)).max(40).optional(),
     shoppingTripArchive: z.unknown().optional().refine((value) => {
       if (value === undefined) return true;
       if (!value || typeof value !== "object") return false;
@@ -318,6 +320,8 @@ export interface BackupExtras {
   shoppingOrder?: ShoppingOrderState;
   weekDigestArchive?: WeekDigestArchive;
   shoppingTripArchive?: ShoppingTripArchive;
+  /** Sections that could not be read, so a restore keeps the copy on the device. */
+  unreadableSections?: string[];
 }
 
 export interface ParsedBackup extends PersistedState {
@@ -383,6 +387,7 @@ export function serializeBackup(
       calendarReminderMinutes: normalizeReminderMinutes(extras.calendarReminderMinutes ?? 0),
       weekPlan: normalizePantryWeekPlan(extras.weekPlan ?? emptyPantryWeekPlan()),
       shoppingOrder: normalizeShoppingOrder(extras.shoppingOrder ?? emptyShoppingOrder()),
+      ...(extras.unreadableSections?.length ? { unreadableSections: extras.unreadableSections } : {}),
       ...(extras.weekDigestArchive !== undefined ? { weekDigestArchive: normalizeWeekDigestArchive(extras.weekDigestArchive) } : {}),
       ...(extras.shoppingTripArchive !== undefined ? { shoppingTripArchive: normalizeShoppingTripArchive(extras.shoppingTripArchive) } : {}),
     },
@@ -444,10 +449,7 @@ export function parseBackup(raw: string | null, now: Date = new Date()): ParsedB
       data.shoppingOrder === undefined
         ? null
         : normalizeShoppingOrder(data.shoppingOrder as unknown as ShoppingOrderState);
-    return {
-      version: data.version,
-      items: data.items as Item[],
-      reset: normalizeReset(data.reset, now),
+    const sections: Omit<ParsedBackup, "version" | "items" | "reset"> = {
       focusHistory,
       savedSearches,
       itemHistory,
@@ -464,8 +466,41 @@ export function parseBackup(raw: string | null, now: Date = new Date()): ParsedB
       weekDigestArchive: data.weekDigestArchive === undefined ? null : normalizeWeekDigestArchive(data.weekDigestArchive),
       shoppingTripArchive: data.shoppingTripArchive === undefined ? null : normalizeShoppingTripArchive(data.shoppingTripArchive),
     };
+    for (const id of data.unreadableSections ?? []) {
+      if (Object.hasOwn(sections, id)) sections[id as keyof typeof sections] = null;
+    }
+    return {
+      version: data.version,
+      items: data.items as Item[],
+      reset: normalizeReset(data.reset, now),
+      ...sections,
+    };
   } catch {
     return null;
+  }
+}
+
+/**
+ * Every readable card from saved data that does not load as a whole. `missing`
+ * is null when nothing could be read.
+ */
+export function recoverPersisted(raw: string | null, now: Date = new Date()): { state: PersistedState; missing: number | null } {
+  const nothing = { state: { items: [], reset: emptyReset(now) }, missing: null };
+  try {
+    const value = JSON.parse(raw ?? "") as { version?: unknown; items?: unknown; reset?: unknown } | null;
+    if (value?.version !== STORAGE_VERSION || !Array.isArray(value.items)) return nothing;
+    const byId = new Map<string, Item>();
+    for (const row of value.items) {
+      const parsed = itemSchema.safeParse(row);
+      if (parsed.success && !byId.has(parsed.data.id) && byId.size < 1000) byId.set(parsed.data.id, parsed.data as Item);
+    }
+    const reset = resetSchema.safeParse(value.reset);
+    return {
+      state: { items: [...byId.values()], reset: normalizeReset(reset.success ? reset.data : undefined, now) },
+      missing: value.items.length - byId.size,
+    };
+  } catch {
+    return nothing;
   }
 }
 
