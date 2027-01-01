@@ -42,4 +42,18 @@ describe("saved digest comparison", () => {
   it("does not round away a stored fraction of a cent", () => {
     expect(buildWeekDigestComparison({ ...base, savings: 1.001 }, saved(1)).savings).toMatchObject({ current: "$1.001", saved: "$1.00", direction: "up", difference: "$0.001" });
   });
+
+  it("compares weekly cooked rows, including zero", () => {
+    const withCooked = (rows?: number) => ({
+      ...base,
+      weekPlan: { days: [], missingIngredients: [], cookedCount: null, cookedDate: null, ...(rows === undefined ? {} : { cookedRowsThisWeek: rows }) },
+    });
+    const against = (current: number | undefined, prior: number | undefined) =>
+      buildWeekDigestComparison(withCooked(current), { ...saved(0), digest: withCooked(prior) }).cooked;
+    expect(against(5, 2)).toEqual({ label: "Cooked food rows", current: 5, saved: 2, direction: "up", difference: "3" });
+    expect(against(0, 2)).toMatchObject({ direction: "down", difference: "2" });
+    expect(against(0, 0)).toMatchObject({ direction: "same", difference: "0" });
+    expect(against(3, undefined)).toBeNull();
+    expect(buildWeekDigestComparison(withCooked(3), saved(0)).cooked).toBeNull();
+  });
 });

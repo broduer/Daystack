@@ -21,6 +21,8 @@ export interface WeekDigestSavingsComparison {
 
 export interface WeekDigestComparisonResult {
   counts: WeekDigestCountComparison[];
+  /** Null when either digest has no weekly cooked count, such as an older saved one. */
+  cooked: WeekDigestCountComparison | null;
   savings: WeekDigestSavingsComparison;
 }
 
@@ -69,7 +71,13 @@ export function buildWeekDigestComparison(current: WeekDigest, saved: WeekDigest
   const savedValue = savedSavings.digits * 10n ** BigInt(scale - savedSavings.scale);
   const difference = currentValue - savedValue;
 
+  const currentCooked = current.weekPlan?.cookedRowsThisWeek;
+  const savedCooked = prior.weekPlan?.cookedRowsThisWeek;
+
   return {
+    cooked: currentCooked !== undefined && savedCooked !== undefined
+      ? countComparison("Cooked food rows", currentCooked, savedCooked)
+      : null,
     counts: [
       countComparison("Overdue", current.counts.overdue, prior.counts.overdue),
       countComparison("Due this week", current.counts.dueThisWeek, prior.counts.dueThisWeek),

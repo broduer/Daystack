@@ -22,13 +22,19 @@ export function WeekDigestComparison({ current, saved }: { current: WeekDigest; 
         <p className="break-words">Current: {current.rangeLabel} · made {current.madeLabel}</p>
         <p className="break-words">Saved: {saved.digest.rangeLabel} · made {saved.digest.madeLabel}</p>
         <ul className="space-y-2">
-          {[...comparison.counts, comparison.savings].map((row) => (
+          {[...comparison.counts, ...(comparison.cooked ? [comparison.cooked] : []), comparison.savings].map((row) => (
             <li key={row.label} className="break-words">
               <span className="font-semibold text-ink">{row.label}: </span>
               <Change direction={row.direction} difference={row.difference} />
               <span> · current {row.current} · saved {row.saved}</span>
             </li>
           ))}
+          {comparison.cooked ? null : (
+            <li className="break-words">
+              <span className="font-semibold text-ink">Cooked food rows: </span>
+              <span>Cannot compare. The saved digest has no weekly cooked count.</span>
+            </li>
+          )}
         </ul>
         <p>Food saved is an estimate.</p>
       </div>
