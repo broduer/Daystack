@@ -341,7 +341,7 @@ interface AppContextValue {
   safetyUndo: SafetyUndoSummary | null;
   undoSafety: (expectedToken?: string) => boolean;
   getSafetyUndoToken: () => string | null;
-  exportBackup: () => BackupExport;
+  exportBackup: (device?: string | null) => BackupExport;
   /** Snapshots local data with a parsed file for preview, confirm, and cancel. */
   createRestoreSession: (parsed: ParsedBackup, choices?: RestoreChoices) => BackupRestoreSession;
   /** Applies an open restore session once; returns the card count or null. */
@@ -410,8 +410,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearLocal: clearReminderLocal,
   } = useReminderStore();
   const stateRef = React.useRef<PersistedState>(state);
-  // The state loaded on mount; its first persist effect is a no-op write.
-  const hydratedStateRef = React.useRef<PersistedState | null>(null);
+  // The state that local storage already has, either loaded on mount or saved since.
+  const persistedStateRef = React.useRef<PersistedState | null>(null);
 
   const commit = React.useCallback((next: PersistedState) => {
     stateRef.current = next;
@@ -911,7 +911,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       loaded = null;
     }
     const next = loaded ?? emptyPersistedState();
-    hydratedStateRef.current = next;
+    persistedStateRef.current = next;
     stateRef.current = next;
     setState(next);
     hydrateReviewLog();
@@ -947,16 +947,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   ]);
 
   // Persist on every change after hydration, but not the first load by itself.
-  React.useEffect(() => {
-    if (!hydrated) return;
-    if (state === hydratedStateRef.current) {
-      hydratedStateRef.current = null;
-      return;
-    }
-    writeLocalStorageValue(STORAGE_KEY, serializePersisted(state), {
+  const persistState = React.useCallback((next: PersistedState) => {
+    if (next === persistedStateRef.current) return;
+    const saved = writeLocalStorageValue(STORAGE_KEY, serializePersisted(next), {
       warnLabel: "[daystack] Could not save to local storage.",
     });
-  }, [state, hydrated]);
+    if (saved) persistedStateRef.current = next;
+  }, []);
+  React.useEffect(() => {
+    if (hydrated) persistState(state);
+  }, [state, hydrated, persistState]);
+
+  // The effect above runs after the screen is drawn. Leaving right after a tap must not lose the change.
+  React.useEffect(() => {
+    if (!hydrated) return;
+    const flush = () => persistState(stateRef.current);
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, [hydrated, persistState]);
 
   // Keep multiple tabs in sync. Card and Pantry section storage events also
   // prune kept copies here when another tab changed cards or stock.

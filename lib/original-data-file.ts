@@ -6,7 +6,7 @@ import { normalizeReminderHistory, parseReminderHistory } from "./reminder-histo
 import { normalizeReviewMoveLog, parseReviewMoveLog } from "./review-log";
 import { parseSavedSearches, serializeSavedSearches } from "./saved-searches";
 import { normalizeShoppingExtras, parseShoppingExtras } from "./shopping-extras";
-import { emptyShoppingTripArchive, mergeShoppingTripArchives, parseShoppingTripArchive } from "./shopping-trip-archive";
+import { emptyShoppingTripArchive, normalizeShoppingTripArchive, parseShoppingTripArchive } from "./shopping-trip-archive";
 import { BACKUP_VERSION, MAX_SAVED_CARDS, parsePersistedItem, type ParsedBackup, type ResetState } from "./storage";
 import type { Item } from "./types";
 import { emptyWeekDigestArchive, mergeWeekDigestArchives, parseWeekDigestArchive } from "./week-digest-archive";
@@ -115,6 +115,16 @@ export interface OriginalFilePlan {
   noRoom: number;
 }
 
+/** Merges newest first. When the list is full, file rows are left out, never rows on this device. */
+function addWithinLimit<T extends { id: string }>(device: T[], file: T[], normalize: (rows: T[]) => T[]): T[] {
+  const merged = normalize([...device, ...file]);
+  const kept = new Set(merged.map((row) => row.id));
+  if (device.every((row) => kept.has(row.id))) return merged;
+  const had = new Set(device.map((row) => row.id));
+  const fresh = normalize(file.filter((row) => !had.has(row.id)));
+  return normalize([...device, ...fresh.slice(0, Math.max(0, merged.length - device.length))]);
+}
+
 /** Adds the file's rows to what is on this device. Nothing on the device is replaced. */
 export function planOriginalFileRestore(found: OriginalFileRows, local: BackupPreviewLocal): OriginalFilePlan {
   const parsed = emptyParsedBackup(local.items, local.reset);
@@ -135,29 +145,32 @@ export function planOriginalFileRestore(found: OriginalFileRows, local: BackupPr
   // The device copy comes first everywhere, so it wins when both have the same row.
   switch (found.id) {
     case "focusHistory":
-      parsed.focusHistory = normalizeFocusLogEntries([...sections.focusHistory, ...parseFocusLog(text)]);
+      parsed.focusHistory = addWithinLimit(sections.focusHistory, parseFocusLog(text), normalizeFocusLogEntries);
       return finish(rowIds, sections.focusHistory, parsed.focusHistory);
     case "savedSearches":
       parsed.savedSearches = parseSavedSearches(serializeSavedSearches([...sections.savedSearches, ...parseSavedSearches(text)]));
       return finish(rowIds, sections.savedSearches, parsed.savedSearches);
     case "itemHistory":
-      parsed.itemHistory = normalizeItemHistory([...sections.itemHistory, ...parseItemHistory(text)]);
+      parsed.itemHistory = addWithinLimit(sections.itemHistory, parseItemHistory(text), normalizeItemHistory);
       return finish(rowIds, sections.itemHistory, parsed.itemHistory);
     case "reminderHistory": {
       // A reminder keeps one row that is updated in place, so the newest row would win without this.
       const ids = new Set(sections.reminderHistory.map((entry) => entry.id));
-      parsed.reminderHistory = normalizeReminderHistory([...sections.reminderHistory, ...parseReminderHistory(text).filter((entry) => !ids.has(entry.id))]);
+      parsed.reminderHistory = addWithinLimit(sections.reminderHistory, parseReminderHistory(text).filter((entry) => !ids.has(entry.id)), normalizeReminderHistory);
       return finish(rowIds, sections.reminderHistory, parsed.reminderHistory);
     }
     case "reviewMoveLog":
-      parsed.reviewMoveLog = normalizeReviewMoveLog([...sections.reviewMoveLog, ...parseReviewMoveLog(text)]);
+      parsed.reviewMoveLog = addWithinLimit(sections.reviewMoveLog, parseReviewMoveLog(text), normalizeReviewMoveLog);
       return finish(rowIds, sections.reviewMoveLog, parsed.reviewMoveLog);
     case "shoppingExtras":
       parsed.shoppingExtras = normalizeShoppingExtras({ extras: [...sections.shoppingExtras.extras, ...parseShoppingExtras(text).extras] });
       return finish(rowIds, sections.shoppingExtras.extras, parsed.shoppingExtras.extras);
     case "shoppingTripArchive": {
       const device = sections.shoppingTripArchive ?? emptyShoppingTripArchive();
-      parsed.shoppingTripArchive = mergeShoppingTripArchives(device, parseShoppingTripArchive(text)).archive;
+      const ids = new Set(device.entries.map((entry) => entry.id));
+      const file = parseShoppingTripArchive(text).entries.filter((entry) => !ids.has(entry.id));
+      const entries = addWithinLimit(device.entries, file, (rows) => normalizeShoppingTripArchive({ version: 1, entries: rows }).entries);
+      parsed.shoppingTripArchive = { version: 1, entries };
       return finish(rowIds, device.entries, parsed.shoppingTripArchive.entries);
     }
     default: {
@@ -166,7 +179,12 @@ export function planOriginalFileRestore(found: OriginalFileRows, local: BackupPr
       // One digest is kept for each week, and the one on this device stays.
       const weeks = new Set(device.entries.map((entry) => entry.digest.rangeLabel));
       const sameWeek = file.filter((entry) => weeks.has(entry.digest.rangeLabel));
-      parsed.weekDigestArchive = mergeWeekDigestArchives(device, { version: 1, entries: file.filter((entry) => !sameWeek.includes(entry)) }).archive;
+      const entries = addWithinLimit(
+        device.entries,
+        file.filter((entry) => !sameWeek.includes(entry)),
+        (rows) => mergeWeekDigestArchives(emptyWeekDigestArchive(), { version: 1, entries: rows }).archive.entries,
+      );
+      parsed.weekDigestArchive = { version: 1, entries };
       return finish(rowIds, [...device.entries, ...sameWeek], parsed.weekDigestArchive.entries);
     }
   }
