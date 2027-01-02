@@ -788,6 +788,8 @@ Seed dates are generated relative to the day you load them, so demo cards always
 
 ## Tests and verification
 
+Production for the backup folder round was deployed to [daystack.freebuff.site](https://daystack.freebuff.site) and inspected as published at `2027-01-02T00:40:49.409Z`. `npm run check:live` passed 9 of 9 route and endpoint checks, and the live Week and Settings pages load the new code. The live checks do not exercise the new interactions; the Playwright tests do that on a local production build.
+
 Production for the daily copy round was deployed to [daystack.freebuff.site](https://daystack.freebuff.site) and inspected as published at `2027-01-02T00:24:34.188Z`. `npm run check:live` passed 9 of 9 route and endpoint checks, and the live Week page loads the new code. The live checks do not exercise the new interactions; the Playwright tests do that on a local production build.
 
 Production for the damaged data round was deployed to [daystack.freebuff.site](https://daystack.freebuff.site) and inspected as published at `2027-01-01T14:50:08.978Z`. `npm run check:live` passed 9 of 9 route and endpoint checks, and the live Week page loads the new code. The live checks do not exercise the new interactions; the Playwright tests do that on a local production build.
