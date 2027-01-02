@@ -23,6 +23,7 @@ import { RepeatQuickMenu, RepeatSummaryLine } from "@/components/repeat-quick-me
 import { PantryHistoryPanel, PantryRowHistory } from "@/components/pantry-history-panel";
 import { PantryShoppingPanel } from "@/components/pantry-shopping-panel";
 import { PantryRestockCards } from "@/components/pantry-restock-cards";
+import { CookFirst } from "@/components/cook-first";
 import { PantryMealIdeas } from "@/components/pantry-meal-ideas";
 import { PantryWeekPlanSection } from "@/components/pantry-week-plan";
 import { SafetyReplaceDialog } from "@/components/safety-replace-dialog";
@@ -576,6 +577,8 @@ export function PantryView() {
                   </div>
                 )}
               </section>
+
+              <CookFirst items={items} now={now} />
 
               <PantryMealIdeas items={items} now={now} />
 

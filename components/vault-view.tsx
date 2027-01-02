@@ -37,6 +37,8 @@ import {
   type VaultForecast,
   type VaultPaidMonth,
 } from "@/lib/vault";
+import { BillPriceHistoryLine } from "@/components/bill-price-history";
+import { billPriceHistory, groupPaidBills, type BillPriceHistory } from "@/lib/bill-price-history";
 import { isOverdue } from "@/lib/stack";
 import {
   addDays,
@@ -67,6 +69,7 @@ export function VaultView() {
   const [replaceSafetyOpen, setReplaceSafetyOpen] = React.useState(false);
 
   const vault = React.useMemo(() => buildVault(items, now), [items, now]);
+  const paidBills = React.useMemo(() => groupPaidBills(items), [items]);
   const monthItems = React.useMemo(
     () =>
       vault.items.filter((item) => {
@@ -267,7 +270,7 @@ export function VaultView() {
             ) : (
               <div className="space-y-3">
                 {vault.items.map((item, index) => (
-                  <VaultCard key={item.id} item={item} now={now} index={index} onPaid={() => handlePaid(item)} />
+                  <VaultCard key={item.id} item={item} now={now} index={index} priceHistory={billPriceHistory(item, paidBills)} onPaid={() => handlePaid(item)} />
                 ))}
               </div>
             )}
@@ -509,11 +512,13 @@ export function VaultCard({
   item,
   now,
   index,
+  priceHistory = null,
   onPaid,
 }: {
   item: Item;
   now: Date;
   index: number;
+  priceHistory?: BillPriceHistory | null;
   onPaid: () => boolean;
 }) {
   const [leaving, setLeaving] = React.useState(false);
@@ -614,6 +619,7 @@ export function VaultCard({
               ) : null}
             </div>
             <RepeatSummaryLine item={item} now={now} className="mt-2" />
+            {priceHistory ? <BillPriceHistoryLine history={priceHistory} /> : null}
           </div>
         </div>
 
