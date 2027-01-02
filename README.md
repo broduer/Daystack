@@ -802,6 +802,8 @@ Seed dates are generated relative to the day you load them, so demo cards always
 
 ## Tests and verification
 
+Production for the differences and security round was deployed to [daystack.freebuff.site](https://daystack.freebuff.site) and inspected as published at `2027-01-02T01:23:32.606Z`. `npm run check:live` passed 10 of 10 checks, including the new one for security headers. All seven live pages opened in Chromium without an app error, and the live code has the new features. The live checks do not exercise the new interactions; the Playwright tests do that on a local production build.
+
 Production for the shared folder round was deployed to [daystack.freebuff.site](https://daystack.freebuff.site) and inspected as published at `2027-01-02T01:04:02.243Z`. `npm run check:live` passed 9 of 9 route and endpoint checks, and the live Week, Vault, and Pantry pages load the new code. The live checks do not exercise the new interactions; the Playwright tests do that on a local production build.
 
 Production for the backup folder round was deployed to [daystack.freebuff.site](https://daystack.freebuff.site) and inspected as published at `2027-01-02T00:40:49.409Z`. `npm run check:live` passed 9 of 9 route and endpoint checks, and the live Week and Settings pages load the new code. The live checks do not exercise the new interactions; the Playwright tests do that on a local production build.
@@ -1059,6 +1061,8 @@ Done on 2027-01-02 by reading the code and with attack tests (`tests/security.te
 
 ### Accepted for now
 
+- The host adds a Cloudflare visit counter (`static.cloudflareinsights.com`) to live pages. The policy blocks it, so visits are not counted there. This is on purpose: Daystack says data stays on the device.
+- `/sw.js` is served by the host without the security headers. It is a fixed file of this app and holds no user data.
 - Inline styles are allowed, because the app sets sizes with them. They cannot run code.
 - A link such as `/?reminderAction=…&reminderItem=…` can close or snooze a card if the sender knows its random id. Undo is available.
 - A note shared before the service worker is ready passes through the address of the server fallback.
