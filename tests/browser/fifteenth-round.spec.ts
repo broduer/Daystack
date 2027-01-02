@@ -73,10 +73,19 @@ const PASSWORD = "three green apples";
 
 function readFolder(page: Page): Promise<Record<string, string>> {
   return page.evaluate(async () => {
-    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle("My backups") as FileSystemDirectoryHandle & { values(): AsyncIterable<FileSystemFileHandle> };
-    const found: Record<string, string> = {};
-    for await (const file of folder.values()) found[file.name] = await (await file.getFile()).text();
-    return found;
+    const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle("My backups") as FileSystemDirectoryHandle & { values(): AsyncIterable<FileSystemFileHandle> };
+        const found: Record<string, string> = {};
+        for await (const file of folder.values()) found[file.name] = await (await file.getFile()).text();
+        return found;
+      } catch (error) {
+        // A write swaps today's file for a moment, so the folder or file can be missing briefly.
+        if (attempt >= 20) throw error;
+        await sleep(25);
+      }
+    }
   });
 }
 
@@ -187,7 +196,7 @@ test("saves nothing when the key for the password is gone", async ({ page }) => 
   await expect(panel).not.toContainText("could not be saved");
 });
 
-test("checks the newest backup and says what it holds", async ({ page }) => {
+test("checks the newest backup and says what it holds", async ({ page, browser, baseURL }) => {
   const now = new Date();
   const panel = await openWeek(page, now, [makeScenarioItem(now, { id: "milk", title: "Milk" }), makeScenarioItem(now, { id: "done", title: "Old", status: "done", completedAt: now.toISOString() })]);
   const group = panel.getByRole("group", { name: "Backup check" });
@@ -205,6 +214,26 @@ test("checks the newest backup and says what it holds", async ({ page }) => {
   await check.click();
   await expect(result).toContainText("It opens only with its password.");
   await expect(openDialog(page)).toHaveCount(0);
+
+  // A newer file locked with another device's password asks for it first.
+  const other = await (await browser.newContext({ baseURL })).newPage();
+  await openWeek(other, now, [makeScenarioItem(now, { id: "tea", title: "Tea" })]);
+  await setPassword(other, "another green apple");
+  const lockedOther = (await readFolder(other))[dailyName(now)]!;
+  expect(lockedOther).toContain('"daystackProtected": 1');
+  await putFiles(page, { [dailyName(addDays(now, 1))]: lockedOther });
+  await check.click();
+  let dialog = openDialog(page);
+  await expect(dialog).toContainText("This backup has a password");
+  await dialog.getByLabel("Password", { exact: true }).fill("not the password");
+  await dialog.getByRole("button", { name: "Open backup" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("That password does not open this file.");
+  await dialog.getByLabel("Password", { exact: true }).fill("another green apple");
+  await dialog.getByRole("button", { name: "Open backup" }).click();
+  await expect(openDialog(page)).toHaveCount(0);
+  await expect(result).toContainText("This backup can be restored");
+  await expect(result).toContainText("It opens only with its password.");
+  await other.context().close();
 
   // A newer file that is cut off is called out. The result stays after a reload.
   const later = backup(addDays(now, 1), [makeScenarioItem(now, { id: "soup", title: "Soup" })], OTHER, { deviceName: "Phone" });
@@ -263,8 +292,7 @@ test("uses the names of the devices, also for a file with a password", async ({ 
   await theirs.getByLabel("Name this device").fill("  Kitchen   tablet ");
   await theirs.getByRole("button", { name: "Save name" }).click();
   await expect(theirs.getByRole("group", { name: "This device" })).toContainText("This device: Kitchen tablet");
-  // Saving the name rewrites today's file. A read in the middle of that swap can fail, so try again.
-  await expect.poll(async () => readFolder(other).then((files) => files[dailyName(now)] ?? "", () => "")).toContain('"deviceName": "Kitchen tablet"');
+  await expect.poll(async () => (await readFolder(other))[dailyName(now)]).toContain('"deviceName": "Kitchen tablet"');
   await setPassword(other);
   const locked = (await readFolder(other))[dailyName(now)]!;
   expect(locked).not.toContain("Kitchen");
@@ -281,7 +309,7 @@ test("uses the names of the devices, also for a file with a password", async ({ 
   // The name is known from now on, and another one can be chosen here.
   const group = panel.getByRole("group", { name: "Kitchen tablet" });
   await group.getByRole("button", { name: /Change the name/ }).click();
-  await group.getByLabel("Name this device").fill("Tablet");
+  await group.getByLabel("Name the other device").fill("Tablet");
   await group.getByRole("button", { name: "Save name" }).click();
   await expect(panel.getByRole("group", { name: "Tablet", exact: true })).toBeVisible();
   await expect(panel.getByRole("list", { name: "Saved backup files" })).toContainText("Tablet");
@@ -289,6 +317,23 @@ test("uses the names of the devices, also for a file with a password", async ({ 
   await panel.getByRole("group", { name: "Tablet", exact: true }).getByRole("button", { name: "Add what is missing" }).click();
   await expect(openDialog(page)).toContainText("Add from Tablet?");
   await expect(openDialog(page)).not.toContainText("other device");
+  await openDialog(page).getByRole("button", { name: "Cancel" }).click();
+  // A name removed here stays removed, even after the files are read again.
+  const tablet = panel.getByRole("group", { name: "Tablet", exact: true });
+  await tablet.getByRole("button", { name: /Change the name/ }).click();
+  await tablet.getByLabel("Name the other device").fill("");
+  await tablet.getByRole("button", { name: "Save name" }).click();
+  const unnamed = panel.getByRole("group", { name: "Other device" });
+  await expect(unnamed).toBeVisible();
+  await expect(panel.getByRole("list", { name: "Saved backup files" })).not.toContainText("Tablet");
+  await unnamed.getByRole("button", { name: "Add what is missing" }).click();
+  await expect(openDialog(page)).toContainText("Add from the other device?");
+  await expect(openDialog(page)).not.toContainText("Tablet");
+  await openDialog(page).getByRole("button", { name: "Cancel" }).click();
+  await page.reload();
+  await panel.getByRole("button", { name: "Show saved files" }).click();
+  await expect(panel.getByRole("group", { name: "Other device" })).toBeVisible();
+  await expect(panel.getByRole("list", { name: "Saved backup files" })).not.toContainText("Tablet");
   expect(await fitsWidth(page)).toBe(true);
   await other.context().close();
 });

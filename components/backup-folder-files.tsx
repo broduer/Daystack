@@ -15,7 +15,9 @@ const FIRST_ROWS = 7;
 /** The name chosen here, else the one in the file, else an empty text. */
 export function fileDeviceName(names: DeviceNames, file: SavedBackupFile): string {
   const saved = names.others.find((entry) => entry.id === file.device);
-  return (saved?.chosen ? saved.name : file.deviceName) || otherDeviceName(names, file.device);
+  // A name chosen here, even an empty one after removing it, wins over the name in the file.
+  if (saved?.chosen) return saved.name;
+  return file.deviceName || otherDeviceName(names, file.device);
 }
 
 export function fileDate(file: SavedBackupFile): string {
@@ -117,9 +119,9 @@ export function BackupFolderFiles({
               Add what is missing
             </Button>
             <DeviceNameField
-              label="Name this device"
+              label="Name the other device"
               name={name}
-              hint="Only this device uses the name you give here. Leave it empty to remove it."
+              hint="Shows on this device only. Leave it empty to remove it, even if the files from that device carry their own name."
               placeholder="Phone"
               onSave={(next) => nameOtherDevice(file.device!, next)}
             />

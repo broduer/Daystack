@@ -15,8 +15,10 @@ const RESULT_TEXT: Record<BackupCheckResult, string> = {
 /** Opens the newest file in the folder once a month and says if a restore would work. */
 export function BackupCheck({ disabled, onCheck }: { disabled: boolean; onCheck: () => void }) {
   const record = useStoredValue(BACKUP_CHECK_STORAGE_KEY, parseBackupCheck);
-  const due = isBackupCheckDue(record, new Date());
+  const now = new Date();
+  const due = isBackupCheckDue(record, now);
   const trouble = record !== null && record.result !== "good";
+  const future = record !== null && Date.parse(record.checkedAt) > now.getTime();
   return (
     <div role="group" aria-label="Backup check" className={cn("mt-3 border-t border-line/60 pt-3")}>
       <p className="text-xs font-bold text-ink">Monthly check</p>
@@ -28,7 +30,7 @@ export function BackupCheck({ disabled, onCheck }: { disabled: boolean; onCheck:
         </div>
       ) : null}
       {due && !trouble ? (
-        <p className="mt-1 text-[11px] leading-relaxed text-muted">{record ? "The last check was over a month ago." : "See if your newest backup can really be restored. It changes nothing."}</p>
+        <p className="mt-1 text-[11px] leading-relaxed text-muted">{record ? (future ? "The last check date is later than this device's clock. Check again." : "The last check was over a month ago.") : "See if your newest backup can really be restored. It changes nothing."}</p>
       ) : null}
       <Button type="button" variant={due ? "secondary" : "outline"} size="sm" disabled={disabled} onClick={onCheck} className="mt-2 h-11 w-full px-3 text-xs">
         Check newest backup

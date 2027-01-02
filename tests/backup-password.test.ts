@@ -55,6 +55,17 @@ describe("a backup with a password", () => {
     expect((await other.openAgain(file))?.ok).toBe(true);
   });
 
+  it("opens an older locked file when its password was typed since this page opened", async () => {
+    const old = makeStore();
+    await old.store.set("the old password");
+    const text = (await old.store.lock(plain())).text;
+    const now = makeStore();
+    await now.store.set("the new password");
+    expect(await readWithSavedKey(text, now.store)).toBe("locked");
+    expect((await now.store.openWithPassword(read(text), "the old password")).ok).toBe(true);
+    expect(await readWithSavedKey(text, now.store)).toEqual({ text: plain() });
+  });
+
   it("leaves files as they are when no password is set", async () => {
     const { store, state } = makeStore();
     expect(await store.lock(plain())).toEqual({ text: plain(), locked: false });

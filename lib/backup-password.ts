@@ -106,12 +106,16 @@ export function createBackupPasswordStore(getStorage: () => SingleRecordStorage<
 export type BackupPasswordStore = ReturnType<typeof createBackupPasswordStore>;
 
 /** The text of a file in the folder, opened with the saved key when it is locked. "locked" needs a typed password. */
-export async function readWithSavedKey(raw: string, store: Pick<BackupPasswordStore, "openWithSavedKey"> | null): Promise<{ text: string } | "locked" | "damaged"> {
+export async function readWithSavedKey(
+  raw: string,
+  store: (Pick<BackupPasswordStore, "openWithSavedKey"> & Partial<Pick<BackupPasswordStore, "openAgain">>) | null,
+): Promise<{ text: string } | "locked" | "damaged"> {
   if (!isProtectedBackup(raw)) return { text: raw };
   const file = readProtectedBackup(raw);
   if (file === "newer") return "locked";
   if (file === "damaged") return "damaged";
-  const result = await store?.openWithSavedKey(file);
+  // A file made before a password change uses the old password, if it was typed since this page opened.
+  const result = (await store?.openWithSavedKey(file)) ?? (await store?.openAgain?.(file)) ?? null;
   if (!result) return "locked";
   return result.ok ? { text: result.text } : "damaged";
 }

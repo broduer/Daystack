@@ -24,11 +24,19 @@ describe("device names", () => {
     names = withOtherName(names, ID, "Phone", true);
     expect(withOtherName(names, ID, "Pixel 9", false)).toBe(names);
     expect(otherDeviceName(names, ID)).toBe("Phone");
-    // Removed here, the device may name itself again.
+    // Removed here, the device's own files do not bring the name back.
     names = withOtherName(names, ID, "", true);
     expect(otherDeviceName(names, ID)).toBe("");
-    expect(otherDeviceName(withOtherName(names, ID, "Pixel 9", false), ID)).toBe("Pixel 9");
+    expect(withOtherName(names, ID, "Pixel 9", false)).toBe(names);
     expect(otherDeviceName(names, null)).toBe("");
+    // The mark that a name was removed survives a reload.
+    expect(parseDeviceNames(JSON.stringify(names))).toEqual(names);
+    expect(withOtherName(names, ID, "", true)).toBe(names);
+    // A device that was never named here still learns a name from its files.
+    const learned = withOtherName(none, ID, "Pixel", false);
+    expect(otherDeviceName(withOtherName(learned, ID, "Pixel 10", false), ID)).toBe("Pixel 10");
+    // An empty name that was not chosen here is dropped.
+    expect(parseDeviceNames(JSON.stringify({ others: [{ id: ID, name: "", chosen: false }] }))).toEqual(none);
   });
 
   it("read back safely from damaged storage", () => {

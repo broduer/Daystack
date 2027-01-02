@@ -146,7 +146,7 @@ async function listBackups(record: BackupFolderRecord, device: string | null): P
   return sortNewestFirst(files);
 }
 
-type Passwords = Pick<BackupPasswordStore, "openWithSavedKey"> | null;
+type Passwords = Pick<BackupPasswordStore, "openWithSavedKey" | "openAgain"> | null;
 
 async function planTidy(record: BackupFolderRecord, device: string | null, now: Date, passwords: Passwords): Promise<SavedBackupFile[]> {
   const plan = await planFolderTidy(await listBackups(record, device), now, async ({ name, size }) => {

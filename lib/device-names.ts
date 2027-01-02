@@ -25,9 +25,12 @@ export function parseDeviceNames(raw: string | null): DeviceNames {
     const seen = new Set<string>();
     const others = (Array.isArray(value?.others) ? value.others : []).flatMap((entry: { id?: unknown; name?: unknown; chosen?: unknown } | null) => {
       const name = cleanDeviceName(entry?.name);
-      if (!name || typeof entry?.id !== "string" || !DEVICE_MARK.test(entry.id) || seen.has(entry.id)) return [];
+      const chosen = entry?.chosen === true;
+      if (typeof entry?.id !== "string" || !DEVICE_MARK.test(entry.id) || seen.has(entry.id)) return [];
+      // A name removed here keeps an empty chosen mark, so a file cannot bring it back.
+      if (!name && !chosen) return [];
       seen.add(entry.id);
-      return [{ id: entry.id, name, chosen: entry.chosen === true }];
+      return [{ id: entry.id, name, chosen }];
     });
     return { own: cleanDeviceName(value?.own), others: others.slice(0, MAX_OTHERS) };
   } catch {
@@ -43,10 +46,17 @@ export function withOwnName(names: DeviceNames, name: string): DeviceNames {
 /** A name the person chose here stays when the other device calls itself something else. An empty name removes it. */
 export function withOtherName(names: DeviceNames, id: string, name: string, chosen: boolean): DeviceNames {
   const clean = cleanDeviceName(name);
+  if (!DEVICE_MARK.test(id)) return names;
   const current = names.others.find((entry) => entry.id === id);
-  if (!DEVICE_MARK.test(id) || (!chosen && (!clean || current?.chosen || current?.name === clean))) return names;
+  if (chosen) {
+    if (current?.chosen === true && current.name === clean) return names;
+  } else if (!clean || current?.chosen || current?.name === clean) {
+    // A name from a file never replaces a name chosen here, or one removed here.
+    return names;
+  }
   const rest = names.others.filter((entry) => entry.id !== id);
-  return { ...names, others: clean ? [{ id, name: clean, chosen }, ...rest].slice(0, MAX_OTHERS) : rest };
+  // An empty chosen name keeps a hidden mark, so the file's own name is not used again.
+  return { ...names, others: clean || chosen ? [{ id, name: clean, chosen }, ...rest].slice(0, MAX_OTHERS) : rest };
 }
 
 /** The saved name of another device, or an empty text. */
