@@ -22,6 +22,7 @@ import type { PantryStoredSections } from "@/lib/pantry-store";
 import type { PantryWeekPlan } from "@/lib/pantry-week-plan";
 import type { ShoppingOrderState } from "@/lib/shopping-order";
 import type { ReminderHistoryEntry } from "@/lib/reminder-history";
+import { readDeletedCards } from "@/lib/deleted-cards";
 import type { RestoreUndoRecord } from "@/lib/restore-undo";
 import type { ReviewMoveLogEntry } from "@/lib/review-log";
 import { clearStoredShoppingTripDraft, clearStoredShoppingTripSummary } from "@/lib/shopping-trip";
@@ -81,7 +82,7 @@ export function useBackupTools({
       reminderHistory: getReminderEntries(),
       reviewMoveLog: getReviewEntries(),
     });
-    return { text: serializeBackup({ items: current.items, reset }, now, { ...extras, device }), problems };
+    return { text: serializeBackup({ items: current.items, reset }, now, { ...extras, device, deletedCards: readDeletedCards() }), problems };
   }, [stateRef, getPantrySections, getReminderEntries, getReviewEntries]);
 
   const createRestoreSession = React.useCallback(
@@ -111,6 +112,7 @@ export function useBackupTools({
       let before: RestoreUndoRecord | null;
       try {
         before = session.status === "open" ? captureRestoreUndo() : null;
+        if (before && session.fromOtherDevice) before = { ...before, replacedByOther: true };
       } catch {
         return null;
       }

@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { newestFromOtherDevices, parseBackupFilename, parseBackupHeader, type SavedBackupFile } from "../lib/backup-folder-files";
 import { buildRecoveredRestore } from "../lib/broken-backup";
+import { deletedCardMark } from "../lib/deleted-cards";
 import { DEVICE_ID_STORAGE_KEY, getDeviceId } from "../lib/device-id";
 import type { BackupPreviewLocal } from "../lib/backup-preview";
 import { readLocalBackupState } from "../lib/backup-restore";
@@ -115,5 +116,68 @@ describe("adding what is missing from another device", () => {
     const roomy = planOriginalFileRestore(readOriginalFile(text, "daystack-itemHistory-original")!, local([], { itemHistory: full.slice(0, 98) }));
     expect(roomy).toMatchObject({ added: 2, noRoom: 3 });
     expect(roomy.parsed.itemHistory).toHaveLength(100);
+  });
+});
+
+describe("cards that differ between devices", () => {
+  const build = (plan: NonNullable<ReturnType<typeof planOtherDevice>>) => buildRecoveredRestore(plan.recovered, plan.chosen, plan.local).parsed.items;
+
+  it("shows both versions and keeps the one that is picked", () => {
+    const here = local([card("a", "Rent", { category: "Money", amount: 900 }), card("b", "Milk")]);
+    const file = fileFrom([card("a", "Rent", { category: "Money", amount: 950, locationHint: "Bank" }), card("b", "Milk")]);
+    const plan = planOtherDevice(file, here, NOW)!;
+    expect(plan.differences).toHaveLength(1);
+    expect(plan.differences[0]!.details).toEqual([
+      { label: "Amount", here: "$900", there: "$950" },
+      { label: "Place", here: "Fridge", there: "Bank" },
+    ]);
+    // Nothing picked: this device's version stays.
+    expect(build(plan).map((item) => item.amount)).toEqual(here.items.map((item) => item.amount));
+    const picked = planOtherDevice(file, here, NOW, { useTheirs: new Set(["a"]) })!;
+    expect(build(picked)[0]).toMatchObject({ id: "a", amount: 950, locationHint: "Bank" });
+    expect(build(picked)[1]).toEqual(here.items[1]);
+    expect(here.items[0]!.amount).toBe(900);
+  });
+
+  it("has nothing to choose when only one device has the card", () => {
+    const plan = planOtherDevice(fileFrom([card("there", "Soup")]), local([card("here", "Milk")]), NOW)!;
+    expect(plan.differences).toEqual([]);
+    expect(build(plan).map((item) => item.title)).toEqual(["Milk", "Soup"]);
+  });
+
+  it("treats a tie as the same card", () => {
+    const at = (hour: number) => new Date(2027, 0, 1, hour).toISOString();
+    const here = local([
+      card("a", "Milk"),
+      card("b", "Bill", { status: "done", completedAt: at(8) }),
+      card("c", "Call", { status: "open" }),
+    ]);
+    const plan = planOtherDevice(fileFrom([
+      card("a", "Milk"),
+      // Finished on both devices at different times, and a snooze that is already over.
+      card("b", "Bill", { status: "done", completedAt: at(9) }),
+      card("c", "Call", { status: "snoozed", snoozedUntil: at(10) }),
+    ]), here, NOW)!;
+    expect(plan.differences).toEqual([]);
+    expect(plan.recovered.sections).toEqual([]);
+  });
+
+  it("ignores a pick for a card that is not different", () => {
+    const here = local([card("a", "Milk")]);
+    const plan = planOtherDevice(fileFrom([card("a", "Milk")]), here, NOW, { useTheirs: new Set(["a", "nope"]) })!;
+    expect(plan.local.items).toBe(here.items);
+  });
+
+  it("adds the next copy of a repeat card only when its finished version is picked", () => {
+    const rent = card("r1", "Rent", { repeatCycle: "monthly" });
+    const file = fileFrom([{ ...rent, status: "done", completedAt: NOW.toISOString() }, card("r2", "Rent", { repeatCycle: "monthly", dueAt: new Date(2027, 1, 1).toISOString() })]);
+    expect(build(planOtherDevice(file, local([rent]), NOW)!).map((item) => item.id)).toEqual(["r1"]);
+    expect(build(planOtherDevice(file, local([rent]), NOW, { useTheirs: new Set(["r1"]) })!).map((item) => [item.id, item.status])).toEqual([["r1", "done"], ["r2", "open"]]);
+  });
+
+  it("never brings back a card of any type that was deleted here", () => {
+    const plan = planOtherDevice(fileFrom([card("bill", "Water", { category: "Money" })]), local([]), NOW, { deleted: [deletedCardMark("bill")] })!;
+    expect(plan.recovered.sections).toEqual([]);
+    expect(plan.deletedHere).toBe(1);
   });
 });

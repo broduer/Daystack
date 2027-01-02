@@ -34,6 +34,15 @@ const YOGURT = food("Yogurt", /\b(yogurt|yoghurt)\b/i);
 const FRUIT = food("Fruit", /\b(bananas?|berries|strawberries|blueberries|raspberries|apples?|mangoe?s?|peach(es)?)\b/i, /juice|jam|sauce|cider|vinegar/i);
 const OATS = food("Oats", /\b(oats|oatmeal|porridge)\b/i, /milk|cookies?/i);
 
+const INGREDIENTS = [EGGS, MILK, CHEESE, BREAD, TORTILLA, CHICKEN, MINCE, FISH, RICE, PASTA, TOMATO, GREENS, VEG, ONION, POTATO, BEANS, YOGURT, FRUIT, OATS];
+
+/** True when a shopping row already covers an ingredient, such as "Spinach" for "Greens". */
+export function coversIngredient(title: string, ingredient: string): boolean {
+  if (title.trim().toLowerCase() === ingredient.toLowerCase()) return true;
+  const known = INGREDIENTS.find((entry) => entry.name === ingredient);
+  return Boolean(known?.match.test(title) && !known.not?.test(title));
+}
+
 interface Recipe {
   title: string;
   minutes: number;

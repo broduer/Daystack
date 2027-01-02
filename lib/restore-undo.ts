@@ -69,9 +69,14 @@ export interface RestoreUndoRecord {
   keptUndos: RestoreUndoKeptUndos;
   /** Exact saved text of sections that could not be fully read, by storage key. */
   damagedRaw?: Record<string, string>;
+  /** The restore after this copy brought in another device's data. */
+  replacedByOther?: boolean;
+  /** This copy itself holds data that an earlier restore brought from another device. */
+  holdsOther?: boolean;
 }
 
 export interface RestoreUndoSummary {
+  holdsOther: boolean;
   savedAt: string;
   expiresAt: number;
   cardCount: number;
@@ -151,6 +156,8 @@ const restoreUndoFileSchema = z.object({
   backup: z.unknown(),
   keptUndos: keptUndosFileSchema.optional(),
   damagedRaw: z.record(z.string(), z.string()).optional(),
+  replacedByOther: z.boolean().optional(),
+  holdsOther: z.boolean().optional(),
 });
 
 function normalizeKeptUndos(
@@ -285,6 +292,7 @@ export function restoreUndoSummary(record: RestoreUndoRecord): RestoreUndoSummar
     savedAt: record.savedAt,
     expiresAt: restoreUndoExpiresAt(record),
     cardCount: record.snapshot.items.length,
+    holdsOther: record.holdsOther === true,
   };
 }
 
@@ -304,6 +312,8 @@ export function serializeRestoreUndo(record: RestoreUndoRecord): string {
     backup,
     keptUndos: record.keptUndos,
     ...(record.damagedRaw ? { damagedRaw: record.damagedRaw } : {}),
+    ...(record.replacedByOther ? { replacedByOther: true } : {}),
+    ...(record.holdsOther ? { holdsOther: true } : {}),
   });
 }
 
@@ -329,6 +339,8 @@ export function parseRestoreUndo(
       },
       keptUndos: normalizeKeptUndos(parsed.data.keptUndos),
       ...normalizeDamagedRawValues(parsed.data.damagedRaw),
+      ...(parsed.data.replacedByOther ? { replacedByOther: true } : {}),
+      ...(parsed.data.holdsOther ? { holdsOther: true } : {}),
     };
     return isRestoreUndoActive(record, now) ? record : null;
   } catch {

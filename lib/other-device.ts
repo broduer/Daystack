@@ -6,6 +6,8 @@ import {
   type RecoveredBackup,
   type RecoveredSectionId,
 } from "./broken-backup";
+import { deletedCardMark } from "./deleted-cards";
+import { findDeviceDifferences, type DeviceDifference } from "./device-differences";
 import { normalizeItemHistory } from "./item-history";
 import type { Item } from "./types";
 
@@ -13,6 +15,10 @@ export interface OtherDevicePlan {
   /** Only what this device does not have. Nothing in it replaces anything. */
   recovered: RecoveredBackup;
   chosen: Set<RecoveredSectionId>;
+  /** Cards on both devices with different details. Neither file says which is newer. */
+  differences: DeviceDifference[];
+  /** This device's data with the other version of each card the person picked. */
+  local: BackupPreviewLocal;
   /** Cards left out because this device deleted them. */
   deletedHere: number;
   /** Cards left out because an equal open card is already here under another id. */
@@ -33,10 +39,33 @@ function sameCardKey(item: Item): string | null {
     : JSON.stringify([title, item.category, day(item.dueAt), day(item.expiresAt), item.amount, item.quantity, item.unit ?? ""]);
 }
 
-/** What another device's file has that this device does not. Null when the file is not a Daystack backup. */
-export function planOtherDevice(text: string, local: BackupPreviewLocal, now: Date = new Date()): OtherDevicePlan | null {
-  const file = readBrokenBackup(text, now);
+export interface OtherDeviceOptions {
+  /** Marks of cards deleted on this device. */
+  deleted?: readonly string[];
+  /** Ids of cards where the person keeps the other device's version. */
+  useTheirs?: ReadonlySet<string>;
+}
+
+/**
+ * What another device's file has that this device does not, and the cards that
+ * differ. This device's version stays unless it is picked in `useTheirs`.
+ * Null when the file is not a Daystack backup.
+ */
+export function planOtherDevice(
+  source: string | RecoveredBackup,
+  device: BackupPreviewLocal,
+  now: Date = new Date(),
+  { deleted = [], useTheirs = new Set() }: OtherDeviceOptions = {},
+): OtherDevicePlan | null {
+  const file = typeof source === "string" ? readBrokenBackup(source, now) : source;
   if (!file) return null;
+  const cards = file.sections.find((section) => section.id === "cards");
+  const theirs = cards?.kind === "rows" && cards.rows.id === "cards" ? cards.rows.items : [];
+  const differences = findDeviceDifferences(device.items, theirs, now);
+  const picked = new Map(differences.filter((entry) => useTheirs.has(entry.id)).map((entry) => [entry.id, entry.there]));
+  // Picked versions count first: a repeat card closed on the other device needs its next copy too.
+  const local = picked.size > 0 ? { ...device, items: device.items.map((item) => picked.get(item.id) ?? item) } : device;
+  const deletedMarks = new Set(deleted);
   const localIds = new Set(local.items.map((item) => item.id));
   const localKeys = new Set(local.items.map(sameCardKey));
   const lastChange = new Map<string, string>();
@@ -51,7 +80,7 @@ export function planOtherDevice(text: string, local: BackupPreviewLocal, now: Da
       const items = section.rows.items.filter((item) => {
         if (localIds.has(item.id)) return true;
         if (item.source === "demo") return false;
-        if (lastChange.get(item.id) === "deleted") {
+        if (deletedMarks.has(deletedCardMark(item.id)) || lastChange.get(item.id) === "deleted") {
           deletedHere += 1;
           return false;
         }
@@ -70,6 +99,8 @@ export function planOtherDevice(text: string, local: BackupPreviewLocal, now: Da
   return {
     recovered: { sections, unreadable: file.unreadable, absent: [] },
     chosen: new Set(sections.map((section) => section.id)),
+    differences,
+    local,
     deletedHere,
     sameHere,
   };

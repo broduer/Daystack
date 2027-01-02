@@ -152,6 +152,7 @@ import type {
   ShoppingOrderState,
 } from "@/lib/shopping-order";
 import type { ItemHistoryRestoreOutcome } from "@/lib/item-history-restore";
+import { rememberDeletedCards } from "@/lib/deleted-cards";
 import { ITEM_HISTORY_STORAGE_KEY, parseItemHistory, serializeItemHistory, type ItemHistoryEntry } from "@/lib/item-history";
 import type { ShoppingState, ShoppingUndoToken } from "@/lib/shopping";
 import type {
@@ -413,10 +414,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // The state that local storage already has, either loaded on mount or saved since.
   const persistedStateRef = React.useRef<PersistedState | null>(null);
 
-  const commit = React.useCallback((next: PersistedState) => {
+  /** Replaces everything at once, for a restore, a reset, or a change from another tab. */
+  const replaceState = React.useCallback((next: PersistedState) => {
     stateRef.current = next;
     setState(next);
   }, []);
+  /** One action by the person. Cards it removes are remembered as deleted. */
+  const commit = React.useCallback((next: PersistedState) => {
+    rememberDeletedCards(stateRef.current.items, next.items);
+    replaceState(next);
+  }, [replaceState]);
   const focusHistoryAccess = React.useMemo(
     () => ({
       getFocusEntries: (): FocusLogEntry[] =>
@@ -533,7 +540,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     getToken: getRestoreUndoToken,
   } = useRestoreUndo({
     stateRef,
-    commit,
+    commit: replaceState,
     getPantrySections,
     setPantrySections,
     setWeekPlan,
@@ -555,7 +562,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     hasActiveCopy: hasActiveSafetyCopy,
   } = useSafetyUndo({
     stateRef,
-    commit,
+    commit: replaceState,
     getPantrySections,
     setPantrySections,
     getReminderEntries,
@@ -571,7 +578,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   });
   const { exportBackup, createRestoreSession, applyRestore } = useBackupTools({
     stateRef,
-    commit,
+    commit: replaceState,
     getPantrySections,
     setPantrySections,
     setWeekPlan,
@@ -979,7 +986,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!event.newValue) return;
         const parsed = parsePersisted(event.newValue, new Date());
         if (!parsed) return;
-        commit(parsed);
+        replaceState(parsed);
         items = parsed.items;
       } else if (!pantryKeys.has(event.key)) {
         return;
@@ -993,7 +1000,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [commit, pantryKeptUndoRecorder, getPantrySections, getWeekPlan, getShoppingOrder]);
+  }, [replaceState, pantryKeptUndoRecorder, getPantrySections, getWeekPlan, getShoppingOrder]);
 
   // Clear the kept shopping trip summary at its 24-hour end even when Pantry
   // is not mounted. Startup also removes an expired stored summary.
@@ -1178,7 +1185,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     resetAll: performResetAll,
   } = useResetAndDemo({
     stateRef,
-    commit,
+    commit: replaceState,
     clearLocalData: clearLocalLogs,
   });
 

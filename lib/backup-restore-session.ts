@@ -25,6 +25,8 @@ export interface BackupRestoreSession {
   status: BackupRestoreSessionStatus;
   /** Rows are only added, so Undo copies and an open shopping trip still fit the data. */
   addOnly?: boolean;
+  /** Everything is replaced with a file from another device, which the Undo copy must say. */
+  fromOtherDevice?: boolean;
 }
 
 export interface BackupRestoreApplyHooks {

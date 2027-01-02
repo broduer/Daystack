@@ -131,7 +131,13 @@ export function useRestoreUndo({
       new Date(),
       captureKeptUndoRawValues(readBrowserStorageValue, new Date()),
     );
-    return Object.keys(damagedRaw).length > 0 ? { ...record, damagedRaw } : record;
+    // The data being saved now may itself have come from another device.
+    const last = loadStoredRestoreUndo(getBrowserUndoStorage(), new Date());
+    return {
+      ...record,
+      ...(Object.keys(damagedRaw).length > 0 ? { damagedRaw } : {}),
+      ...(last?.replacedByOther || last?.holdsOther ? { holdsOther: true } : {}),
+    };
   }, [stateRef, getPantrySections, getReminderEntries, getReviewEntries]);
 
   /**

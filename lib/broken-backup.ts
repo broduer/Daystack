@@ -36,19 +36,24 @@ const INNER_FIELDS: Partial<Record<RecoveredSectionId, string>> = { shoppingExtr
 const TOP_LEVEL_KEY = /(?<=\n) {2}"([A-Za-z]+)"[ ]*:[ ]*/g;
 const ANY_KEY = new RegExp(`(?<!\\\\)"(${FIELDS.join("|")})"\\s*:\\s*`, "g");
 
+const MAX_SECTION_COPIES = 5;
+
 /** The text of each section, each ending where the next begins, so damage cannot spread. */
 function splitSections(text: string): Map<string, string[]> {
   // Exports put each section on its own line with two spaces. That also tells
   // a section from a field with the same name inside a saved digest.
   let keys = [...text.matchAll(TOP_LEVEL_KEY)];
-  const laidOut = keys.some((match) => match[1]! in FIELD_IDS);
+  const laidOut = keys.some((match) => Object.hasOwn(FIELD_IDS, match[1]!));
   if (!laidOut) keys = [...text.matchAll(ANY_KEY)];
   const slices = new Map<string, string[]>();
   keys.forEach((match, index) => {
     const field = match[1]!;
-    if (!(field in FIELD_IDS) && field !== "unreadableSections") return;
-    const slice = text.slice(match.index + match[0].length, laidOut ? keys[index + 1]?.index : undefined);
-    slices.set(field, [...(slices.get(field) ?? []), slice]);
+    if (!Object.hasOwn(FIELD_IDS, field) && field !== "unreadableSections") return;
+    const found = slices.get(field) ?? [];
+    // Real files repeat a name a few times at most. More would make reading a crafted file take minutes.
+    if (found.length >= MAX_SECTION_COPIES) return;
+    found.push(text.slice(match.index + match[0].length, laidOut ? keys[index + 1]?.index : undefined));
+    slices.set(field, found);
   });
   return slices;
 }
@@ -81,7 +86,17 @@ function readRows(slice: string, innerField: string | undefined): { rows: unknow
   const end = list.indexOf(`\n${indent.slice(2)}]`);
   const body = end === -1 ? list : list.slice(0, end);
   const starts = body.split(`\n${indent}{`).length - 1;
-  const rows = [...body.matchAll(new RegExp(`\\n${indent}(\\{[\\s\\S]*?\\n${indent}\\})`, "g"))].map((match) => parseRow(match[1]!)).filter((row) => row !== undefined);
+  const rows: unknown[] = [];
+  const open = `\n${indent}{`;
+  const close = `\n${indent}}`;
+  // Plain searches read the text once, also when rows never close.
+  for (let start = body.indexOf(open); start !== -1;) {
+    const stop = body.indexOf(close, start + open.length);
+    if (stop === -1) break;
+    const row = parseRow(body.slice(start + 1 + indent.length, stop + close.length));
+    if (row !== undefined) rows.push(row);
+    start = body.indexOf(open, stop + close.length);
+  }
   return { rows, broken: Math.max(0, starts - rows.length), cutOff: end === -1 };
 }
 

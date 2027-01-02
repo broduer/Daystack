@@ -324,6 +324,8 @@ export interface BackupExtras {
   unreadableSections?: string[];
   /** A random mark that tells this device's files from another device's in a shared folder. */
   device?: string | null;
+  /** Marks of deleted cards, so a restore does not forget them. */
+  deletedCards?: string[];
 }
 
 export interface ParsedBackup extends PersistedState {
@@ -394,6 +396,7 @@ export function serializeBackup(
       shoppingOrder: normalizeShoppingOrder(extras.shoppingOrder ?? emptyShoppingOrder()),
       ...(extras.weekDigestArchive !== undefined ? { weekDigestArchive: normalizeWeekDigestArchive(extras.weekDigestArchive) } : {}),
       ...(extras.shoppingTripArchive !== undefined ? { shoppingTripArchive: normalizeShoppingTripArchive(extras.shoppingTripArchive) } : {}),
+      ...(extras.deletedCards?.length ? { deletedCards: extras.deletedCards } : {}),
     },
     null,
     2,

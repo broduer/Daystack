@@ -266,6 +266,8 @@ export function createBackupFolderStore(
     open: async (name) => {
       const result = await answer(async (record): Promise<BackupFileAnswer> => {
         try {
+          // Only files that the list can show may be opened.
+          if (!parseBackupFilename(name)) return { ok: false, reason: "gone" };
           const file = await (await record.handle.getFileHandle(name)).getFile();
           if (file.size > BACKUP_MAX_BYTES) return { ok: false, reason: "too-large" };
           return { ok: true, value: await file.text() };

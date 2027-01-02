@@ -1,12 +1,51 @@
 "use client";
 
 import * as React from "react";
+import { Check, Plus } from "lucide-react";
+import { useApp, useOptionalApp } from "@/components/app-provider";
+import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast";
+import { useKeptActionToast } from "@/components/use-kept-action-toast";
 import { formatMinutes } from "@/lib/dates";
-import { buildCookFirst } from "@/lib/cook-first";
+import { buildCookFirst, coversIngredient } from "@/lib/cook-first";
+import { buildShoppingRows } from "@/lib/shopping";
+import { SHOPPING_EXTRA_LIMIT } from "@/lib/shopping-extras";
 import type { Item } from "@/lib/types";
+
+/** Adds one missing ingredient, or says it is already on the list. Follows changes from other tabs. */
+function MissingIngredient({ name, recipe, now }: { name: string; recipe: string; now: Date }) {
+  const { items, restockState, shoppingState, shoppingExtras, addShoppingExtra } = useApp();
+  const { toast } = useToast();
+  const { runKeptAction } = useKeptActionToast();
+  const listed = buildShoppingRows(items, now, restockState, shoppingState, shoppingExtras).list.some((row) => coversIngredient(row.title, name));
+  if (listed) {
+    return (
+      <p className="mt-2 inline-flex min-h-11 items-center gap-1.5 text-xs font-semibold text-accent">
+        <Check className="h-3.5 w-3.5" strokeWidth={2.4} aria-hidden="true" />
+        {name} {name.endsWith("s") ? "are" : "is"} on your shopping list
+      </p>
+    );
+  }
+  const add = () => {
+    const { result, keptActions } = runKeptAction("shoppingExtra", () => addShoppingExtra({ title: name }));
+    if (!result) {
+      const full = shoppingExtras.extras.length >= SHOPPING_EXTRA_LIMIT;
+      toast({ title: `Could not add ${name}`, description: full ? `Your list already has ${SHOPPING_EXTRA_LIMIT} items of your own. Remove one first.` : "Try again in a moment.", tone: "danger" });
+      return;
+    }
+    toast({ title: `Added ${name} to your shopping list`, description: `For ${recipe}.`, tone: "success", ...keptActions });
+  };
+  return (
+    <Button type="button" variant="secondary" size="sm" onClick={add} className="mt-2 h-11 px-3.5 text-xs">
+      <Plus className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
+      Add {name} to shopping list
+    </Button>
+  );
+}
 
 /** Simple recipes that use the food with the nearest date first. */
 export function CookFirst({ items, now }: { items: Item[]; now: Date }) {
+  const canAdd = useOptionalApp() !== null;
   const ideas = React.useMemo(() => buildCookFirst(items, now), [items, now]);
   if (ideas.length === 0) return null;
   return (
@@ -34,6 +73,7 @@ export function CookFirst({ items, now }: { items: Item[]; now: Date }) {
             <p className={`mt-1.5 text-xs font-semibold ${idea.missing.length ? "text-warn" : "text-accent"}`}>
               {idea.missing.length ? `You still need: ${idea.missing.join(", ")}` : "You have everything"}
             </p>
+            {canAdd && idea.missing.map((name) => <MissingIngredient key={name} name={name} recipe={idea.title} now={now} />)}
           </li>
         ))}
       </ol>

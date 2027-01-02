@@ -200,7 +200,12 @@ test("adds only what is missing from the other device, says what, and can be und
   expect(await fitsWidth(page)).toBe(true);
 
   await other.getByRole("button", { name: "Add what is missing" }).click();
-  await expect(page.getByText("Nothing to add")).toBeVisible();
+  // Nothing is missing any more; only the card that differs is left to look at.
+  await expect(openDialog(page)).toContainText("1 card is different on each device");
+  await expect(openDialog(page)).not.toContainText("can be added");
+  await page.keyboard.press("Escape");
+  await expect(openDialog(page)).toHaveCount(0);
+  expect(await titles(page)).toEqual(["Milk", "Soup"]);
 
   await page.goto("/settings");
   await page.getByRole("button", { name: "Undo restore" }).first().click();

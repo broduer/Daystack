@@ -96,7 +96,7 @@ export function BackupFolderFiles({
           </p>
         ) : others.map((file) => (
           <div key={file.device} className="mt-1">
-            <p className="text-[11px] leading-relaxed text-muted">Newest file: {fileDate(file)}. You see what is missing here before anything is added.</p>
+            <p className="text-[11px] leading-relaxed text-muted">Newest file: {fileDate(file)}. You see what is missing or different before anything changes.</p>
             <Button type="button" variant="secondary" size="sm" disabled={disabled} onClick={() => openFile(file, (text) => onAddFrom(fileDate(file), text))} className={`${buttonClass} mt-2 w-full`}>
               Add what is missing
             </Button>
