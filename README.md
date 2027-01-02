@@ -65,7 +65,7 @@ Press **Start focus** to get one card at a time with a countdown timer, **Pause 
 
 **Bill price history:** a bill that was paid before shows how its amount compares with the last time, such as `Up $6 from $60 last time (10%)`. Tap it for the last six paid amounts. It matches closed Money cards by name and saves nothing extra (`lib/bill-price-history.ts`).
 
-**Cook what expires first:** Pantry shows up to three of 18 simple recipes, starting with the food whose date comes first within the next seven days. Each one says which food it uses and when that expires, the steps, and the one thing that may be missing. Expired and finished food is never used. It works offline (`lib/cook-first.ts`).
+**Cook what expires first:** Pantry shows up to three of 18 simple recipes, starting with the food whose date comes first within the next seven days. Each one says which food it uses and when that expires, the steps, and the one thing that may be missing. Expired and finished food is never used. It works offline (`lib/cook-first.ts`). **Add … to shopping list** puts the missing ingredient on the list with one tap and one Undo. A list that is open in another tab updates by itself, and the button is gone when the ingredient is already on the list or in stock.
 
 **Vault 30-day forecast:** **Next 30 days** totals open bills and renewals due from today through the end of day 30. Overdue bills stay in the overdue total, and paid, done, snoozed, and undated cards are left out. Each bill shows its title, next due date, and amount. Five weekly buckets cover days 0–6, 7–13, 14–20, 21–27, and 28–30, drawn as bars scaled to the largest week. **Paid over 6 months** groups completed Money cards by completion month for the current month and the five before it, oldest first, as six bars with the total paid per month. An empty Vault still shows both cards with zero totals, no bills, five zero weeks, and six zero months.
 
@@ -115,7 +115,11 @@ Press **Start focus** to get one card at a time with a countdown timer, **Pause 
 
 **Tidy the folder:** **Tidy folder** first lists every file it would delete. It keeps the last 30 days and, for each device, the newest file of each month that can be read in full. It only looks at files with the exact `daystack-auto-<date>.json` name that also start like a Daystack backup, so exported backups, other files, and files it cannot recognize stay. Right before deleting it checks the folder again and skips any file that changed. `lib/backup-folder-files.ts` holds the rules.
 
-**Two devices, one shared folder:** choose the same synced folder on both devices. Folder files carry a random device mark (`daystack:device-id:v1`), which says nothing about the person or the device. **Add what is missing** reads the other device's newest file, shows what this device does not have, and adds only that. This device's copy of a card always stays. Cards it remembers deleting, sample cards, repeat cards that are already open here, and equal open cards are left out. Settings are not copied. Afterwards it lists what was added by section and card name, and Undo is kept for 24 hours. `lib/other-device.ts` holds the rules.
+**Two devices, one shared folder:** choose the same synced folder on both devices. Folder files carry a random device mark (`daystack:device-id:v1`), which says nothing about the person or the device. **Add what is missing** reads the other device's newest file, shows what this device does not have, and adds only that. This device's copy of a card stays unless you pick the other one. Cards deleted here, sample cards, repeat cards that are already open here, and equal open cards are left out. Settings are not copied. Afterwards it lists what was added by section and card name, and Undo is kept for 24 hours. `lib/other-device.ts` holds the rules.
+
+**Differences between devices:** when the same card differs on two devices, the same window shows both versions side by side, with only the details that differ. This device's version is kept until you tap the other one. Cards that differ only in internal times count as the same and are not listed (`lib/device-differences.ts`).
+
+**Deleted cards stay deleted:** Daystack keeps a short mark for every deleted card (`daystack:deleted-cards:v1`), never its title or notes. Each card has one mark, however often it is deleted, and Undo removes the mark. The list holds 2,000 marks (about 30 KB), goes into backups, and is used when rows are added from another device's file (`lib/deleted-cards.ts`).
 
 **Recover a broken backup:** **Restore** also reads a damaged or cut-off backup section by section. Each section ends where the next begins, so one broken row or value does not spoil the rest. The dialog says what was found, what could not be read, and what the file does not have. Lists start on **Add** and never replace rows; settings and plans that would replace something start on **Leave out**. Undo is kept for 24 hours. `lib/broken-backup.ts` does the reading.
 
@@ -814,7 +818,8 @@ Production for the trip archive backup, item history clear, and snooze choices r
 
 Production for the previous Week digest round was deployed to [daystack.freebuff.site](https://daystack.freebuff.site) and inspected as published at `2027-01-01T05:33:28.587Z`. The local Worker returned HTTP 200 for `/week`. `npm run check:live` passed 9 of 9 route and endpoint checks. The live checks do not exercise the digest interactions.
 
-- This round adds opening, tidying, and sharing the backup folder, bill price history, and recipes by expiry date. It also fixes three older problems: a change made right before the page closed could be lost, adding rows from a file to a full history could push out rows on this device, and the close button in dialogs was 40px instead of 44px. The folder tests use a real folder from the browser's private file area with stand-in picker and permission answers. `npm test` passed 1266 tests in 154 files; `npm run typecheck` passed; all 177 Playwright tests passed at 390px in one run with three workers.
+- The differences and security round adds both versions of a card side by side, a short list of deleted cards, one tap from a recipe to the shopping list, and the fixes in the [Security review](#security-review). `npm test` passed 1287 tests in 156 files; `npm run typecheck` and the strict unused check passed; all 184 Playwright tests passed at 390px on a production build. One older browser test was changed on purpose: a card that differs on two devices is now shown, where the app used to say "Nothing to add". `npm run check:live` has a tenth check for the security headers.
+- The shared folder round added opening, tidying, and sharing the backup folder, bill price history, and recipes by expiry date. It also fixed three older problems: a change made right before the page closed could be lost, adding rows from a file to a full history could push out rows on this device, and the close button in dialogs was 40px instead of 44px. The folder tests use a real folder from the browser's private file area with stand-in picker and permission answers. `npm test` passed 1266 tests in 154 files; `npm run typecheck` passed; all 177 Playwright tests passed at 390px in one run with three workers.
 
 - The backup folder round added the backup folder, section-by-section recovery of broken backups, and the storage check. The folder tests use a real folder handle from the browser's private file area with a stand-in picker and permission answers; the system picker window itself is not tested. The recovery tests cut a full backup every 7 characters and put a wrong character at every 11th place. `npm test` passed 1240 tests in 152 files; `npm run typecheck` passed; all 168 Playwright tests passed at 390px in one run with three workers.
 
@@ -959,16 +964,20 @@ The earlier deploy from this round (`2026-12-29T04:16:12Z`, request `daystack-re
 
 ## Next follow-up ideas
 
-Ranked after the shared folder round:
+Ranked after the differences and security round:
 
-1. **Show differences between two devices** — when both devices have the same card with different details, list both and let the user choose.
-2. **Remember every deleted card** — keep a small list of deleted card ids for all card types, so a card deleted here never comes back from another device's file.
-3. **Recipe to shopping list** — one tap adds the missing ingredient to the shopping list or plans the recipe for a day.
+1. **Bring over finished and deleted cards** — when a card was finished or deleted on the other device, say so and let the user do the same here with one tap.
+2. **Monthly backup check** — open the newest folder backup once a month, read it fully, and say whether it can be restored.
+3. **Names for devices** — let the user call a device "Phone" or "Laptop" and show that name wherever "Other device" is shown now.
 
-More ideas: a yearly cost for each repeating bill with a note when a price jumps, your own recipes, a weekly "what I saved" card, a name for each device, and a check that opens the newest folder backup once a month and says it is readable.
+More ideas: a password for backup files, a yearly cost for each repeating bill with a note when a price jumps, the user's own recipes, one tap to put a recipe into the week plan, a weekly "what I saved" card, and a list of recently deleted cards that can be brought back.
 
 ### Built earlier
 
+- **Differences between two devices** — both versions side by side, with one tap to keep one.
+- **Remember every deleted card** — one short mark for each card, so it does not come back from another device's file.
+- **Recipe to shopping list** — one tap adds the missing ingredient, also on a list that is open elsewhere.
+- **Security pass** — see [Security review](#security-review).
 - **Restore from the backup folder** — saved files by date, opened straight in the restore preview.
 - **Tidy the backup folder** — 30 days plus one good file a month for each device, with the list shown first.
 - **Use Daystack on two devices** — add only what is missing from the other device's newest file.
@@ -1021,12 +1030,55 @@ More ideas: a yearly cost for each repeating bill with a note when a price jumps
 - **Bulk Pantry stock and expiry edits** — built this round: useful after a big shop or freezer clear, with multi-item validation, a counted Undo copy, and row controls on every Pantry row.
 - **Keyboard shortcuts and a command palette** — built this round: a small palette plus a short key list, with every action still reachable by tap on mobile.
 
+## Security review
+
+Done on 2027-01-02 by reading the code and with attack tests (`tests/security.test.ts`, `tests/browser/fourteenth-round.spec.ts`).
+
+### Risks found and fixed
+
+| Risk | Fix |
+| --- | --- |
+| No security headers. Injected code would have been able to run and send data anywhere. | A content security policy allows only the app's own files and connections. The build adds a hash for each inline script, so an unknown inline script, event handler, or `eval` is blocked. Other headers stop type guessing, camera and location access, and full addresses in referrers. |
+| Another site could show Daystack in a frame and trick the user into tapping. | `frame-ancestors` allows only Daystack itself and freebuff.com (for its preview panel). |
+| A crafted 250 KB backup froze the app for 19 seconds. | The broken-backup reader looks at no more than five copies of each section and reads each row once. |
+| If another tab changed data while the restore window was open, confirming overwrote that change. | The window reloads the data, says "Your data just changed", and asks again. |
+| A full restore of another device's file replaced the cards and settings by default. | A warning and a tick are needed first, and settings start on Keep. |
+| After a second restore, Undo could hold the other device's data and bring it back by accident. | The window says so before the restore, and every Undo button and message names "another device's data". |
+| The offline cache saved page addresses, which could include the text of a shared note. | Pages are saved by path only. Old caches are deleted. |
+| A notification link such as `//other-site` would have opened another site. | Only paths inside Daystack are opened. |
+| Another site could call `/api/parse` and use up the AI limit. | Requests must be `application/json`, which browsers do not allow from other sites here. |
+| The folder reader accepted any file name. | It opens only names that Daystack itself writes. |
+
+### Checked and already safe
+
+- Backups are read only from a file the user picks, the folder the user chose, or the daily copy made by this app. There is no backup link or address to load from.
+- A backup is read as text and checked against a schema. Nothing in it is run, loaded, or used as an address, and titles are shown as plain text.
+- Stored data is in `localStorage` and IndexedDB, which browsers keep separate for each site address. No message listener or open API gives it to another site.
+- Adding rows from a shared folder never includes settings. Marks for deleted cards only keep cards out; they never delete one.
+- Undo copies are never written to a backup file, so a file cannot bring one in.
+
+### Accepted for now
+
+- Inline styles are allowed, because the app sets sizes with them. They cannot run code.
+- A link such as `/?reminderAction=…&reminderItem=…` can close or snooze a card if the sender knows its random id. Undo is available.
+- A note shared before the service worker is ready passes through the address of the server fallback.
+- Backup files are not encrypted. Anyone who can open the shared folder can read them.
+- The server's limit for AI calls is kept in memory only.
+
+### Not tested
+
+- Firefox, Safari, and real phones. Only Chromium was tested.
+- The real folder picker and a real synced folder with two devices.
+- The iOS app. It has no server, so these headers do not apply there.
+- A browser extension or another person with access to the unlocked device. Both can read everything stored here.
+- An outside penetration test, and the hosting provider's own security.
+
 ## Remaining issues and honest limits
 
 - **Item history filters narrow the view only:** item names match exactly after trimming, collapsing spaces, and ignoring case (not partial text search), counts come from rows stored on this device, and filters are not included in backup files. Filtering never changes history rows or Restore Undo.
 - **Shopping trip archive is small:** it keeps at most five compact trips under `daystack:shopping-trip-archive:v1`, newest first, with no Undo tokens or note text from the trip summary. It is included in backup files and Safety Undo; old backups without it keep the local archive. Restore offers Replace, Merge, or Keep; Merge keeps the five newest trips, so older ones can drop out, and the dialog names them first. An archived entry stores the edited total as the sum of bought row amounts and cleared extras.
 - **Damaged data keeps one original for each section:** newer damage in the same section waits in place until the kept original is deleted, and can be replaced by later changes until then. Objects such as the week plan and restock cards are read as a whole or not at all. Temporary data, such as an open shopping trip and kept Undo copies, is not checked. The "missing" note on the Backup card clears on the next full export or reload. Versions of Daystack before the damaged data round ignore the list of unreadable sections in a backup file.
-- **Two devices are not live sync:** nothing is merged until you press the button, and your own cloud folder has to copy the files. A card changed on both devices keeps this device's version, and finishing or deleting a card on one device does not do so on the other. Only Food deletions are remembered (within the last 100 item history changes), so another card deleted here can come back. Files saved before this version have no device mark and are not offered as another device's. If browser data is cleared, this device gets a new mark and its old files look like another device's.
+- **Two devices are not live sync:** nothing is merged until you press the button, and your own cloud folder has to copy the files. A card changed on both devices is shown with both versions; there is no mix of the two. Finishing or deleting a card on one device does not do so on the other. Cards deleted before this version are not remembered (except Food in the item history), and after 2,000 deleted cards the oldest marks are dropped. Files saved before this version have no device mark and are not offered as another device's. If browser data is cleared, this device gets a new mark and its old files look like another device's.
 - **Recipes match by name:** food is found by common English words in the card title, and amounts are not checked.
 - **Bill history needs the same name:** a renamed bill starts again, and deleted closed cards leave the history.
 - **Folder backups need the app to be open:** nothing is saved on days Daystack is not opened. Firefox and Safari have no folder picker. Some browsers ask for permission again after the app is closed. Reset All keeps the folder connected and its files.
