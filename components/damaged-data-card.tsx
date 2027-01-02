@@ -14,8 +14,8 @@ import { deepEqual } from "@/lib/deep-equal";
 function repairDescription(section: DamagedSection): string {
   const name = damagedSectionName(section.id);
   const effect =
-    section.id === "cards"
-      ? "This deletes the original copy. Cards you can see in the app stay as they are."
+    section.stashed
+      ? "This deletes the kept original. What you see in the app stays as it is."
       : section.readable > 0
         ? `This removes ${section.missing} unreadable ${section.missing === 1 ? "row" : "rows"} and keeps the other ${section.readable}.`
         : `Nothing in ${name} can be read, so this clears it.`;
@@ -41,7 +41,7 @@ export function DamagedDataCard({ className }: { className?: string }) {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const undoRepair = (written: StorageWrite[], previous: StorageWrite[]) => {
+  const undoRepair = (stashed: boolean, written: StorageWrite[], previous: StorageWrite[]) => {
     let unchanged = false;
     try {
       unchanged = written.every(({ key, value }) => readBrowserStorageValueStrict(key) === value);
@@ -52,7 +52,7 @@ export function DamagedDataCard({ className }: { className?: string }) {
     refresh();
     toast(
       undone
-        ? { title: "Repair undone", description: "The original data is back.", tone: "success" }
+        ? { title: stashed ? "Original is back" : "Repair undone", description: "The original data is saved again.", tone: "success" }
         : { title: "Could not undo the repair", description: "The data changed after the repair, or storage is blocked.", tone: "danger" },
     );
   };
@@ -84,11 +84,11 @@ export function DamagedDataCard({ className }: { className?: string }) {
     const written = section.repairWrites.map(({ key }) => ({ key, value: readBrowserStorageValueStrict(key) }));
     const name = damagedSectionName(section.id);
     toast({
-      title: "Data repaired",
-      description: section.id === "cards" ? "The original copy was deleted." : section.readable > 0 ? `Readable ${name} were kept.` : `The unreadable ${name.replace(/^(saved|the) /, "")} data was cleared.`,
+      title: section.stashed ? "Original deleted" : "Data repaired",
+      description: section.stashed ? "What you see in the app did not change." : section.readable > 0 ? `Readable ${name} were kept.` : `The unreadable ${name.replace(/^(saved|the) /, "")} data was cleared.`,
       tone: "success",
       duration: 9000,
-      action: { label: "Undo", onClick: () => undoRepair(written, previous) },
+      action: { label: "Undo", onClick: () => undoRepair(section.stashed, written, previous) },
     });
   };
 
@@ -98,7 +98,9 @@ export function DamagedDataCard({ className }: { className?: string }) {
       <div className="rounded-3xl border border-warn/30 bg-warn/[0.07] p-4 sm:p-5">
         <h2 id={titleId} className="text-sm font-bold text-warn">Some saved data could not be read</h2>
         <p className="mt-1 text-xs leading-relaxed text-muted">
-          The original is still on this device, but later changes can replace it. Download it, then repair to keep only what can be read.
+          {damaged.every((section) => section.stashed)
+            ? "Daystack opened everything it could read and kept the originals. Download an original to keep it, and delete it here when you no longer need it. Restore can add its readable rows back later."
+            : "An original that could not be set aside can be replaced by later changes. Download it, then repair to keep only what can be read."}
         </p>
         <ul className="mt-3 space-y-3">
           {damaged.map((section) => {
@@ -114,8 +116,8 @@ export function DamagedDataCard({ className }: { className?: string }) {
                       <Download className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
                       Download
                     </Button>
-                    <Button type="button" variant="outline" size="sm" className="h-11 px-3 text-xs" aria-label={`Repair ${name}`} onClick={() => setPending(section)}>
-                      Repair
+                    <Button type="button" variant="outline" size="sm" className="h-11 px-3 text-xs" aria-label={`${section.stashed ? "Delete original" : "Repair"} ${name}`} onClick={() => setPending(section)}>
+                      {section.stashed ? "Delete" : "Repair"}
                     </Button>
                   </div>
                 )}
@@ -127,9 +129,9 @@ export function DamagedDataCard({ className }: { className?: string }) {
       <ConfirmDialog
         open={pending !== null}
         onClose={() => setPending(null)}
-        title={pending ? `Repair ${damagedSectionName(pending.id)}?` : "Repair saved data?"}
+        title={pending ? `${pending.stashed ? "Delete the original for" : "Repair"} ${damagedSectionName(pending.id)}?` : "Repair saved data?"}
         description={pending ? repairDescription(pending) : ""}
-        confirmLabel="Repair"
+        confirmLabel={pending?.stashed ? "Delete original" : "Repair"}
         onConfirm={confirmRepair}
       />
     </section>

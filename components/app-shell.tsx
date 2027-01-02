@@ -19,6 +19,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { BackupControls } from "@/components/backup-controls";
+import { useDailyCopy } from "@/components/use-daily-copy";
 import { useDamagedData } from "@/components/use-damaged-data";
 import { CommandPalette } from "@/components/command-palette";
 import { CardDeepLinkOpener } from "@/components/card-deep-link";
@@ -117,6 +118,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     safetyUndo,
   });
 
+  const dailyCopy = useDailyCopy();
+  const offeredCopyRef = React.useRef(false);
+  const offerCopy = Boolean(dailyCopy?.held);
+  React.useEffect(() => {
+    if (!offerCopy || offeredCopyRef.current) return;
+    offeredCopyRef.current = true;
+    toast({
+      title: "A daily copy of your data is ready",
+      description: "Your saved cards could not be found when the app opened. Review the copy under Backup on the Week screen.",
+      duration: 9000,
+      action: { label: "Open Week", onClick: () => router.push("/week") },
+    });
+  }, [offerCopy, toast, router]);
+
   const { damaged } = useDamagedData();
   const damagedNote = damaged.length > 0 ? " Some saved data is damaged. Undo puts it back exactly as it is now." : "";
 
@@ -187,7 +202,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <header className="safe-top sticky top-0 z-40 border-b border-line/70 bg-canvas/85 backdrop-blur-xl lg:hidden">
         <div className="flex h-15 items-center justify-between px-4 sm:px-6">
           <Link href="/" aria-label="Daystack home" className="rounded-full">
-            <Logo />
+            <Logo className="[&>span]:hidden [&>span]:text-xl min-[384px]:[&>span]:inline sm:[&>span]:text-[1.55rem]" />
           </Link>
           <div className="flex items-center gap-1.5">
             <CommandPalette
@@ -211,7 +226,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={handleDemoClick}
-              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-line bg-surface-2 px-3 text-xs font-semibold text-ink transition hover:border-line-strong hover:bg-surface-3 active:scale-95"
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface-2 px-3 text-xs font-semibold text-ink transition hover:border-line-strong hover:bg-surface-3 active:scale-95"
             >
               <Sparkles className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
               Demo
@@ -466,7 +481,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           if (!replaceSafetyDialogOpen) closeDialog();
         }}
         title="Clear all local data?"
-        description={`This removes every card and checklist item saved in this browser. A safety copy of your cards and sections is kept for 24 hours so you can undo this.${damagedNote}`}
+        description={`This removes every card and checklist item saved in this browser. A safety copy of your cards and sections is kept for 24 hours so you can undo this. The daily copy is deleted too.${damagedNote}`}
         confirmLabel="Clear everything"
         onConfirm={confirmClear}
       />

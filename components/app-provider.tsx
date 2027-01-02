@@ -64,7 +64,8 @@ import {
   restoreBrowserStorageValue,
   writeBrowserStorageQuietly,
 } from "@/lib/browser-storage";
-import { DAMAGED_CARDS_STORAGE_KEY, findDamagedData } from "@/lib/damaged-data";
+import { DAMAGED_CARDS_STORAGE_KEY, damagedOriginalWrites, findAllDamagedData } from "@/lib/damaged-data";
+import { dailyCopyStore, useDailyCopyRunner } from "@/components/use-daily-copy";
 import { BACKUP_HEALTH_STORAGE_KEY } from "@/lib/backup-health";
 import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY } from "@/lib/week-digest-archive";
 import { persistClearedUndoSnapshot } from "@/lib/kept-undo-cleared";
@@ -582,6 +583,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     captureRestoreUndo,
     saveRestoreUndo,
   });
+  useDailyCopyRunner({ hydrated, stateRef, exportBackup });
   const pantryActions = usePantryActions({
     stateRef,
     commit,
@@ -879,11 +881,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [undoKeptCopy, undoShoppingTripSummary, undoRestoreWithReason, undoSafetyWithReason],
   );
 
+  // Runs before every store loads: keep the original of each damaged section and leave its readable rows.
+  React.useLayoutEffect(() => {
+    try {
+      for (const writes of damagedOriginalWrites(readBrowserStorageValueStrict)) replaceBrowserStorageValues(writes);
+    } catch {
+      // Blocked storage is handled by each store.
+    }
+  }, []);
+
   // Load once from local storage after mount, so server and client HTML match.
   React.useEffect(() => {
     let loaded: PersistedState | null = null;
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
+      // A daily copy from before the cards went missing must not be replaced by newer, emptier ones.
+      if (!raw) void dailyCopyStore.hold();
       loaded = parsePersisted(raw, new Date());
       if (!loaded && raw) {
         // One bad card must not hide the rest. The next save replaces this text, so keep the original first.
@@ -1173,12 +1186,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [captureSafetyUndo, saveSafetyUndo],
   );
 
-  // Damaged sections load as empty, so the normal clears would leave their text behind.
+  // The normal clears do not reach damaged text or kept originals.
   const archiveAndDamagedClears = React.useCallback(() => {
     const keys = new Set([
       WEEK_DIGEST_ARCHIVE_STORAGE_KEY,
       SHOPPING_TRIP_ARCHIVE_STORAGE_KEY,
-      ...findDamagedData(readBrowserStorageValue).map((section) => section.key),
+      ...findAllDamagedData(readBrowserStorageValue).map((section) => section.key),
     ]);
     return [...keys].map((key) => ({ key, value: null }));
   }, []);
@@ -1215,6 +1228,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
       performResetAll();
+      void dailyCopyStore.clear();
       return true;
     },
     [hasActiveSafetyCopy, saveSafetyBeforeAction, archiveAndDamagedClears, performResetAll],

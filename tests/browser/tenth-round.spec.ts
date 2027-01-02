@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { DAMAGED_CARDS_STORAGE_KEY } from "../../lib/damaged-data";
+import { DAMAGED_CARDS_STORAGE_KEY, damagedOriginalKey } from "../../lib/damaged-data";
 import { FOCUS_GOAL_STORAGE_KEY } from "../../lib/focus-goal";
 import { SHOPPING_TRIP_ARCHIVE_STORAGE_KEY } from "../../lib/shopping-trip-archive";
 import { STORAGE_KEY, emptyReset } from "../../lib/storage";
@@ -23,16 +23,19 @@ function damagedTrips(now: Date): string {
   return JSON.stringify({ version: 1, entries: [trip, { ...trip, id: "bad", count: 7 }] });
 }
 
-test("downloads the original, repairs a damaged archive, and undoes the repair", async ({ page }) => {
+test("keeps readable trips, downloads the original, and deletes it with Undo", async ({ page }) => {
   const now = new Date();
   const raw = damagedTrips(now);
+  const originalKey = damagedOriginalKey("shoppingTripArchive");
   await seedRaw(page, { ...buildKeptUndoBaseStorage(now, [makeScenarioItem(now)]), [SHOPPING_TRIP_ARCHIVE_STORAGE_KEY]: raw });
   await page.goto("/week");
   const card = page.getByRole("region", { name: "Some saved data could not be read" });
   await expect(card).toContainText("1 saved shopping trip could not be read. The other 1 is fine.");
+  expect(await read(page, originalKey)).toBe(raw);
+  expect(JSON.parse((await read(page, SHOPPING_TRIP_ARCHIVE_STORAGE_KEY))!).entries.map((entry: { id: string }) => entry.id)).toEqual(["good"]);
   const downloadButton = card.getByRole("button", { name: "Download original saved shopping trips" });
-  const repair = card.getByRole("button", { name: "Repair saved shopping trips" });
-  for (const button of [downloadButton, repair]) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  const remove = card.getByRole("button", { name: "Delete original saved shopping trips" });
+  for (const button of [downloadButton, remove]) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect(await fitsWidth(page)).toBe(true);
 
   const pending = page.waitForEvent("download");
@@ -41,17 +44,14 @@ test("downloads the original, repairs a damaged archive, and undoes the repair",
   expect(download.suggestedFilename()).toMatch(/^daystack-original-shoppingTripArchive-\d{4}-\d{2}-\d{2}\.txt$/);
   expect(readFileSync((await download.path())!, "utf8")).toBe(raw);
 
-  await repair.focus();
+  await remove.focus();
   await page.keyboard.press("Enter");
-  const dialog = page.locator("dialog[open]");
-  await expect(dialog).toContainText("This removes 1 unreadable row and keeps the other 1.");
-  await dialog.getByRole("button", { name: "Repair", exact: true }).click();
+  await page.locator("dialog[open]").getByRole("button", { name: "Delete original", exact: true }).click();
   await expect(card).toHaveCount(0);
-  expect(JSON.parse((await read(page, SHOPPING_TRIP_ARCHIVE_STORAGE_KEY))!).entries.map((entry: { id: string }) => entry.id)).toEqual(["good"]);
-
+  expect(await read(page, originalKey)).toBeNull();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(card).toBeVisible();
-  expect(await read(page, SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).toBe(raw);
+  expect(await read(page, originalKey)).toBe(raw);
 });
 
 test("resets everything with damaged data and Undo brings the exact text back after a reload", async ({ page }) => {
@@ -69,11 +69,11 @@ test("resets everything with damaged data and Undo brings the exact text back af
   await expect(dialog).toContainText("Some saved data is damaged. Undo puts it back exactly as it is now.");
   expect(await fitsWidth(page)).toBe(true);
   await dialog.getByRole("button").last().click();
-  await expect.poll(() => read(page, SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).not.toBe(raw);
+  await expect.poll(() => read(page, damagedOriginalKey("shoppingTripArchive"))).toBeNull();
   await page.reload();
   await page.getByRole("button", { name: /^Undo/ }).first().click();
-  await expect.poll(() => read(page, SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).toBe(raw);
-  expect(await read(page, FOCUS_GOAL_STORAGE_KEY)).toBe("{broken goal");
+  await expect.poll(() => read(page, damagedOriginalKey("shoppingTripArchive"))).toBe(raw);
+  expect(await read(page, damagedOriginalKey("focusGoalMinutes"))).toBe("{broken goal");
 });
 
 test("keeps readable cards when one saved card is damaged", async ({ page }) => {

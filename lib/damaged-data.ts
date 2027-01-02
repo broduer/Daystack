@@ -21,6 +21,11 @@ export const DAMAGED_CARDS_STORAGE_KEY = "daystack:damaged-cards:v1";
 
 export type DamagedSectionId = BackupSectionId | "cards";
 
+/** Where a section's original text is kept once its readable rows are in use. */
+export function damagedOriginalKey(id: BackupSectionId): string {
+  return `daystack:damaged-original:${id}:v1`;
+}
+
 export interface StorageWrite {
   key: string;
   value: string | null;
@@ -28,7 +33,12 @@ export interface StorageWrite {
 
 export interface DamagedSection {
   id: DamagedSectionId;
+  /** The key that holds the damaged text. */
   key: string;
+  /** The key the app loads this section from. */
+  sectionKey: string;
+  /** True when the app already uses the readable rows and `raw` is a kept copy. */
+  stashed: boolean;
   /** The saved text exactly as it is, or null when the browser refused to read it. */
   raw: string | null;
   readable: number;
@@ -42,7 +52,7 @@ export interface DamagedSection {
 
 type Read = (key: string) => string | null;
 
-interface ListSpec {
+export interface ListSpec {
   id: BackupSectionId;
   key: string;
   field: string;
@@ -53,7 +63,7 @@ interface ListSpec {
   count: (raw: string) => number;
 }
 
-const LIST_SPECS: readonly ListSpec[] = [
+export const LIST_SPECS: readonly ListSpec[] = [
   { id: "focusHistory", key: FOCUS_LOG_STORAGE_KEY, field: "entries", bareList: true, count: (raw) => parseFocusLog(raw).length },
   { id: "savedSearches", key: SAVED_SEARCHES_STORAGE_KEY, field: "searches", bareList: true, count: (raw) => parseSavedSearches(raw).length },
   { id: "itemHistory", key: ITEM_HISTORY_STORAGE_KEY, field: "entries", count: (raw) => parseItemHistory(raw).length },
@@ -94,7 +104,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function damaged(id: DamagedSectionId, key: string, raw: string | null, readable: number, missing: number | null, repaired: string | null): DamagedSection {
-  return { id, key, raw, readable, missing, repaired, repairWrites: [{ key, value: repaired }] };
+  return { id, key, sectionKey: key, stashed: false, raw, readable, missing, repaired, repairWrites: [{ key, value: repaired }] };
+}
+
+export function listFileText(spec: ListSpec, rows: unknown[]): string {
+  return JSON.stringify({ version: 1, [spec.field]: rows });
+}
+
+export function isReadableRow(spec: ListSpec, row: unknown): boolean {
+  return spec.count(listFileText(spec, [row])) === 1;
 }
 
 function inspectList(spec: ListSpec, raw: string): DamagedSection | null {
@@ -103,22 +121,24 @@ function inspectList(spec: ListSpec, raw: string): DamagedSection | null {
     : isRecord(value) && value.version === 1 && Array.isArray(value[spec.field]) ? (value[spec.field] as unknown[]) : null;
   if (!rows) return damaged(spec.id, spec.key, raw, 0, null, null);
   if (rows.length === 0 || (!spec.skipsBadRows && spec.count(raw) > 0)) return null;
-  const file = (list: unknown[]) => JSON.stringify({ version: 1, [spec.field]: list });
-  const good = rows.filter((row) => spec.count(file([row])) === 1);
+  const good = rows.filter((row) => isReadableRow(spec, row));
   const missing = rows.length - good.length;
   if (missing === 0) return null;
-  return damaged(spec.id, spec.key, raw, good.length, missing, good.length > 0 ? file(good) : null);
+  return damaged(spec.id, spec.key, raw, good.length, missing, good.length > 0 ? listFileText(spec, good) : null);
 }
 
 function inspectCards(read: Read): DamagedSection | null {
   const main = read(STORAGE_KEY);
   const mainDamaged = Boolean(main) && parsePersisted(main) === null;
-  const raw = read(DAMAGED_CARDS_STORAGE_KEY) ?? (mainDamaged ? main : null);
+  const stash = read(DAMAGED_CARDS_STORAGE_KEY);
+  const raw = stash ?? (mainDamaged ? main : null);
   if (!raw) return null;
   const recovered = recoverPersisted(raw);
   return {
     id: "cards",
     key: DAMAGED_CARDS_STORAGE_KEY,
+    sectionKey: STORAGE_KEY,
+    stashed: stash !== null,
     raw,
     readable: recovered.state.items.length,
     missing: recovered.missing,
@@ -130,8 +150,13 @@ function inspectCards(read: Read): DamagedSection | null {
   };
 }
 
-/** Finds saved data that the app cannot fully read. It never writes. */
-export function findDamagedData(read: Read): DamagedSection[] {
+function inspectObject(spec: ObjectSpec, raw: string): DamagedSection | null {
+  const value = parseJson(raw);
+  return isRecord(value) && spec.readable(value) ? null : damaged(spec.id, spec.key, raw, 0, null, null);
+}
+
+/** Every damaged text, which can be both a kept original and newer damage in one section. */
+export function findAllDamagedData(read: Read): DamagedSection[] {
   const found: DamagedSection[] = [];
   const check = (id: DamagedSectionId, key: string, inspect: () => DamagedSection | null) => {
     try {
@@ -141,28 +166,51 @@ export function findDamagedData(read: Read): DamagedSection[] {
       found.push(damaged(id, key, null, 0, null, null));
     }
   };
-  check("cards", DAMAGED_CARDS_STORAGE_KEY, () => inspectCards(read));
-  for (const spec of LIST_SPECS) {
-    check(spec.id, spec.key, () => {
-      const raw = read(spec.key);
-      return raw ? inspectList(spec, raw) : null;
-    });
-  }
-  for (const spec of OBJECT_SPECS) {
-    check(spec.id, spec.key, () => {
-      const raw = read(spec.key);
+  const checkSection = (id: BackupSectionId, key: string, inspect: (raw: string) => DamagedSection | null) => {
+    check(id, damagedOriginalKey(id), () => {
+      const raw = read(damagedOriginalKey(id));
       if (!raw) return null;
-      const value = parseJson(raw);
-      return isRecord(value) && spec.readable(value) ? null : damaged(spec.id, spec.key, raw, 0, null, null);
+      const { readable, missing } = inspect(raw) ?? { readable: 0, missing: null };
+      return { ...damaged(id, damagedOriginalKey(id), raw, readable, missing, null), sectionKey: key, stashed: true };
     });
-  }
+    check(id, key, () => {
+      const raw = read(key);
+      return raw ? inspect(raw) : null;
+    });
+  };
+  check("cards", DAMAGED_CARDS_STORAGE_KEY, () => inspectCards(read));
+  for (const spec of LIST_SPECS) checkSection(spec.id, spec.key, (raw) => inspectList(spec, raw));
+  for (const spec of OBJECT_SPECS) checkSection(spec.id, spec.key, (raw) => inspectObject(spec, raw));
   return found;
+}
+
+/** One entry for each damaged section, kept originals first. It never writes. */
+export function findDamagedData(read: Read): DamagedSection[] {
+  const seen = new Set<DamagedSectionId>();
+  return findAllDamagedData(read).filter(({ id }) => !seen.has(id) && Boolean(seen.add(id)));
+}
+
+/**
+ * Writes that keep a section's original text and leave only its readable rows
+ * for the app, one group for each section. Cards are handled when they load. A
+ * section that already has a kept original is left alone, so none is replaced.
+ */
+export function damagedOriginalWrites(read: Read): StorageWrite[][] {
+  const all = findAllDamagedData(read);
+  const kept = new Set(all.filter((section) => section.stashed).map((section) => section.id));
+  const groups: StorageWrite[][] = [];
+  for (const { id, key, raw, repaired, stashed } of all) {
+    if (id === "cards" || stashed || raw === null || kept.has(id)) continue;
+    groups.push([{ key: damagedOriginalKey(id), value: raw }, { key, value: repaired }]);
+  }
+  return groups;
 }
 
 const DAMAGED_KEYS: ReadonlySet<string> = new Set([
   DAMAGED_CARDS_STORAGE_KEY,
   ...LIST_SPECS.map((spec) => spec.key),
   ...OBJECT_SPECS.map((spec) => spec.key),
+  ...[...LIST_SPECS, ...OBJECT_SPECS].map((spec) => damagedOriginalKey(spec.id)),
 ]);
 
 export function isDamagedDataKey(key: string | null): boolean {
@@ -175,7 +223,7 @@ export function isDamagedDataKey(key: string | null): boolean {
  */
 export function captureDamagedRawValues(read: Read): Record<string, string> {
   const values: Record<string, string> = {};
-  for (const section of findDamagedData(read)) {
+  for (const section of findAllDamagedData(read)) {
     if (section.raw === null) throw new Error("Saved data could not be read.");
     values[section.key] = section.raw;
   }

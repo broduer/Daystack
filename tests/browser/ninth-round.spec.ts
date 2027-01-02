@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { damagedOriginalKey } from "../../lib/damaged-data";
 import { PANTRY_WEEK_PLAN_STORAGE_KEY, serializePantryWeekPlan, weekPlanDayKeys, weekPlanStartKey } from "../../lib/pantry-week-plan";
 import { SHOPPING_TRIP_ARCHIVE_STORAGE_KEY } from "../../lib/shopping-trip-archive";
 import { emptyReset, parseBackup, serializeBackup } from "../../lib/storage";
@@ -70,13 +71,13 @@ test("exports around a damaged trip archive and names what is missing", async ({
   expect(parsed?.shoppingTripArchive?.entries.map((entry) => entry.id)).toEqual(["good"]);
   expect(parsed?.weekDigestArchive).toBeNull();
   const missing = main.getByRole("group", { name: "Missing from the last backup" });
-  await expect(missing).toContainText("1 saved shopping trip could not be read and is not in the file. The other 1 is.");
+  await expect(missing).toContainText("1 saved shopping trip could not be read and is not in the file.");
   await expect(missing).toContainText("Saved week digests could not be read, so none are in the file.");
   await expect(page.getByText("Backup is missing some data")).toBeVisible();
-  expect(await read(page, SHOPPING_TRIP_ARCHIVE_STORAGE_KEY)).toBe(damaged);
+  expect(await read(page, damagedOriginalKey("shoppingTripArchive"))).toBe(damaged);
   expect(await fitsWidth(page)).toBe(true);
 
-  await page.evaluate((keys) => keys.forEach((key) => window.localStorage.removeItem(key)), [SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, WEEK_DIGEST_ARCHIVE_STORAGE_KEY]);
+  await page.evaluate((keys) => keys.forEach((key) => window.localStorage.removeItem(key)), [damagedOriginalKey("shoppingTripArchive"), damagedOriginalKey("weekDigestArchive")]);
   await main.getByRole("button", { name: "Export backup" }).click();
   await expect(missing).toHaveCount(0);
 });

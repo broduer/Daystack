@@ -23,6 +23,8 @@ export interface BackupRestoreSession {
   local: BackupPreviewLocal;
   choices: RestoreChoices;
   status: BackupRestoreSessionStatus;
+  /** Rows are only added, so Undo copies and an open shopping trip still fit the data. */
+  addOnly?: boolean;
 }
 
 export interface BackupRestoreApplyHooks {

@@ -3,6 +3,7 @@ import { readLocalBackupForExport } from "../lib/backup-restore";
 import {
   DAMAGED_CARDS_STORAGE_KEY,
   captureDamagedRawValues,
+  damagedOriginalWrites,
   damagedDataText,
   findDamagedData,
   normalizeDamagedRawValues,
@@ -96,6 +97,45 @@ describe("finding damaged saved data", () => {
       if (key === FOCUS_LOG_STORAGE_KEY) throw new Error("Blocked");
       return null;
     })).toThrow();
+  });
+});
+
+describe("keeping originals", () => {
+  const apply = (values: Record<string, string>) => {
+    const next = { ...values };
+    for (const { key, value } of damagedOriginalWrites(from(values)).flat()) {
+      if (value === null) delete next[key];
+      else next[key] = value;
+    }
+    return next;
+  };
+
+  it("sets aside every damaged section and leaves the rest alone", () => {
+    expect(damagedOriginalWrites(from(HEALTHY))).toEqual([]);
+    const broken = Object.fromEntries(Object.keys(HEALTHY).filter((key) => key !== STORAGE_KEY).map((key) => [key, `{broken ${key}`]));
+    const next = apply(broken);
+    const found = findDamagedData(from(next));
+    expect(found).toHaveLength(Object.keys(broken).length);
+    expect(found.every((section) => section.stashed && broken[section.sectionKey] === section.raw && next[section.sectionKey] === undefined)).toBe(true);
+    expect(damagedOriginalWrites(from(next))).toEqual([]);
+    expect(Object.values(captureDamagedRawValues(from(next))).sort()).toEqual(Object.values(broken).sort());
+  });
+
+  it("exports the rows in use and names only what is missing", () => {
+    const raw = JSON.stringify({ version: 1, entries: [session("a"), { id: "bad" }] });
+    const next = apply({ [FOCUS_LOG_STORAGE_KEY]: raw, [FOCUS_GOAL_STORAGE_KEY]: "nope", [SHOPPING_TRIP_ARCHIVE_STORAGE_KEY]: "nope" });
+    const { extras, problems } = readLocalBackupForExport(from(next), live);
+    expect(extras.focusHistory).toHaveLength(1);
+    expect(extras.unreadableSections).toEqual(["shoppingTripArchive", "focusGoalMinutes"]);
+    expect(problems.map((problem) => damagedDataText(problem, "file"))).toEqual([
+      "1 saved focus session could not be read and is not in the file.",
+      "Saved shopping trips could not be read, so none are in the file.",
+      "The focus goal could not be read and is not in the file.",
+    ]);
+    // A goal set after the damage is normal data again.
+    const later = readLocalBackupForExport(from({ ...next, [FOCUS_GOAL_STORAGE_KEY]: serializeFocusGoal(60) }), live);
+    expect(later.extras.focusGoalMinutes).toBe(60);
+    expect(later.extras.unreadableSections).toEqual(["shoppingTripArchive"]);
   });
 });
 

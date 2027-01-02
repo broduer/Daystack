@@ -480,6 +480,14 @@ export function parseBackup(raw: string | null, now: Date = new Date()): ParsedB
   }
 }
 
+export const MAX_SAVED_CARDS = 1000;
+
+/** One saved card, or null when it cannot be read. */
+export function parsePersistedItem(row: unknown): Item | null {
+  const parsed = itemSchema.safeParse(row);
+  return parsed.success ? (parsed.data as Item) : null;
+}
+
 /**
  * Every readable card from saved data that does not load as a whole. `missing`
  * is null when nothing could be read.
@@ -491,8 +499,8 @@ export function recoverPersisted(raw: string | null, now: Date = new Date()): { 
     if (value?.version !== STORAGE_VERSION || !Array.isArray(value.items)) return nothing;
     const byId = new Map<string, Item>();
     for (const row of value.items) {
-      const parsed = itemSchema.safeParse(row);
-      if (parsed.success && !byId.has(parsed.data.id) && byId.size < 1000) byId.set(parsed.data.id, parsed.data as Item);
+      const item = parsePersistedItem(row);
+      if (item && !byId.has(item.id) && byId.size < MAX_SAVED_CARDS) byId.set(item.id, item);
     }
     const reset = resetSchema.safeParse(value.reset);
     return {

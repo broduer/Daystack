@@ -122,6 +122,7 @@ export function useBackupTools({
       const result = commitBackupRestore(session, {
         applyMain: (items, reset) => {
           commit({ items, reset });
+          if (session.addOnly) return;
           clearKeptUndos();
           clearStoredShoppingTripDraft();
           clearStoredShoppingTripSummary();

@@ -56,8 +56,8 @@ import { parseItemHistory } from "./item-history";
 import { parseShoppingExtras } from "./shopping-extras";
 import { parseReminderHistory } from "./reminder-history";
 import { parseReviewMoveLog } from "./review-log";
-import { damagedDataText, findDamagedData, type DamagedSection, type DamagedSectionId } from "./damaged-data";
-import type { BackupExtras, ParsedBackup } from "./storage";
+import { damagedDataText, findAllDamagedData, type DamagedSection, type DamagedSectionId } from "./damaged-data";
+import { parsePersisted, type BackupExtras, type ParsedBackup } from "./storage";
 import { SHOPPING_TRIP_ARCHIVE_STORAGE_KEY, emptyShoppingTripArchive, mergeShoppingTripArchives, normalizeShoppingTripArchive, parseShoppingTripArchive, serializeShoppingTripArchive, type ShoppingTripArchive } from "./shopping-trip-archive";
 import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY, emptyWeekDigestArchive, mergeWeekDigestArchives, normalizeWeekDigestArchive, parseWeekDigestArchive, serializeWeekDigestArchive, type WeekDigestArchive } from "./week-digest-archive";
 
@@ -213,7 +213,8 @@ export function readLocalBackupForExport(
     reminderHistory: live.reminderHistory.length > 0,
     reviewMoveLog: live.reviewMoveLog.length > 0,
   };
-  const damaged = findDamagedData(read).filter((section) => !liveHasData[section.id]);
+  const all = findAllDamagedData(read);
+  const damaged = all.filter((section) => !section.stashed && !liveHasData[section.id]);
   const byKey = new Map(damaged.map((section) => [section.key, section]));
   const readGood = (key: string) => (byKey.has(key) ? byKey.get(key)!.repaired : read(key));
   const sections = readLocalBackupState(readGood, live);
@@ -225,10 +226,19 @@ export function readLocalBackupForExport(
     else if (id === "reviewMoveLog") sections.reviewMoveLog = parseReviewMoveLog(repaired);
   }
   const unreadable = damaged.filter((section) => section.id !== "cards" && section.repaired === null).map((section) => section.id);
+  const problems = damaged.map(({ id, readable, missing }) => ({ id, readable, missing }));
+  // The app already uses the readable rows of these sections, so only the rest is missing from the file.
+  for (const { id, sectionKey, stashed, readable, missing } of all) {
+    if (!stashed || problems.some((problem) => problem.id === id)) continue;
+    const saved = read(sectionKey);
+    const empty = id === "cards" ? !parsePersisted(saved)?.items.length : saved === null && !liveHasData[id];
+    if (readable === 0 && empty && id !== "cards") unreadable.push(id);
+    if (missing !== null || empty) problems.push({ id, readable: 0, missing });
+  }
   const extras: BackupExtras = { ...backupExtrasFromLocal(sections), unreadableSections: unreadable };
   if (unreadable.includes("weekDigestArchive")) extras.weekDigestArchive = undefined;
   if (unreadable.includes("shoppingTripArchive")) extras.shoppingTripArchive = undefined;
-  return { extras, problems: damaged.map(({ id, readable, missing }) => ({ id, readable, missing })) };
+  return { extras, problems };
 }
 
 /** One sentence naming what an export left out. */

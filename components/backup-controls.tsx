@@ -5,6 +5,8 @@ import { Clock, Download, Upload } from "lucide-react";
 import { useApp } from "@/components/app-provider";
 import { RestorePreview } from "@/components/restore-preview";
 import { useDamagedData } from "@/components/use-damaged-data";
+import { useDailyCopy, dailyCopyStore } from "@/components/use-daily-copy";
+import { emptyParsedBackup, originalFilePlanText, planOriginalFileRestore, readOriginalFile } from "@/lib/original-data-file";
 import { damagedDataText } from "@/lib/damaged-data";
 import { useToast } from "@/components/ui/toast";
 import { useKeptActionToast } from "@/components/use-kept-action-toast";
@@ -53,6 +55,9 @@ import { cn } from "@/lib/utils";
 interface PendingRestore {
   name: string;
   session: BackupRestoreSession;
+  /** Set when the file is an original data file, so rows are only added. */
+  addText?: string;
+  daily?: boolean;
 }
 
 const RESTORE_CHOICE_LABELS: Record<RestoreChoice, string> = { replace: "Replace", merge: "Merge", keep: "Keep" };
@@ -60,6 +65,11 @@ const RESTORE_CHOICE_LABELS: Record<RestoreChoice, string> = { replace: "Replace
 function joinAnd(parts: string[]): string {
   if (parts.length <= 1) return parts.join("");
   return `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
+}
+
+function dailyCopyName(savedAt: string): string {
+  const at = new Date(savedAt);
+  return `The daily copy from ${formatShortDate(at)}, ${at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 }
 
 function cardCount(count: number): string {
@@ -106,6 +116,7 @@ function restoreOutcomeText(
 export function BackupControls({ variant = "card" }: { variant?: "card" | "compact" }) {
   const {
     items,
+    reset,
     hydrated,
     exportBackup,
     createRestoreSession,
@@ -122,6 +133,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
   const [backupHealth, setBackupHealth] = React.useState<BackupHealthRecord | null>(null);
   const [backupHealthLoaded, setBackupHealthLoaded] = React.useState(false);
   const { damaged } = useDamagedData();
+  const dailyCopy = useDailyCopy();
   const [, setHealthTick] = React.useState(0);
   // The date being picked for an active snooze; null shows the saved date.
   const [snoozeDraft, setSnoozeDraft] = React.useState<string | null>(null);
@@ -324,23 +336,51 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     }
 
     const parsed = parseBackup(raw, new Date());
-    if (!parsed) {
+    if (parsed) openRestore({ name: file.name }, parsed);
+    else openOriginalFile(file.name, raw);
+  };
+
+  const previewFailed = () =>
+    toast({ title: "Could not open restore preview", description: "Saved archives could not be read. Check browser storage and try again.", tone: "danger" });
+
+  const openRestore = (source: Omit<PendingRestore, "session">, parsed: ParsedBackup) => {
+    try {
+      setPending({ ...source, session: createRestoreSession(parsed, defaultRestoreChoices(parsed)) });
+    } catch {
+      previewFailed();
+    }
+  };
+
+  /** Not a whole backup: offer any rows that can still be read from it. */
+  const openOriginalFile = (name: string, raw: string) => {
+    const found = readOriginalFile(raw, name);
+    if (!found) {
       toast({
         title: "Could not restore that file",
-        description: "Choose a Daystack backup JSON file made with Export backup.",
+        description: "Choose a file made with Export backup, or an original data file. No readable rows were found in this one.",
         tone: "danger",
       });
       return;
     }
-
+    let session: BackupRestoreSession;
     try {
-      setPending({
-        name: file.name,
-        session: createRestoreSession(parsed, defaultRestoreChoices(parsed)),
-      });
+      session = createRestoreSession(emptyParsedBackup(items, reset));
     } catch {
-      toast({ title: "Could not open restore preview", description: "Saved archives could not be read. Check browser storage and try again.", tone: "danger" });
+      previewFailed();
+      return;
     }
+    const plan = planOriginalFileRestore(found, session.local);
+    if (plan.added === 0) {
+      toast({ title: "Nothing to add", description: originalFilePlanText(plan) });
+      return;
+    }
+    setPending({ name, addText: originalFilePlanText(plan), session: { ...session, parsed: plan.parsed, addOnly: true } });
+  };
+
+  const openDailyCopy = () => {
+    const parsed = dailyCopy ? parseBackup(dailyCopy.text, new Date()) : null;
+    if (dailyCopy && parsed) openRestore({ name: dailyCopyName(dailyCopy.savedAt), daily: true }, parsed);
+    else toast({ title: "Could not open the daily copy", description: "It could not be read. Nothing changed.", tone: "danger" });
   };
 
   const setPendingChoice = (id: BackupSectionId, choice: RestoreChoice) => {
@@ -398,6 +438,17 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       });
       return;
     }
+    if (restoring.daily) void dailyCopyStore.release();
+    if (restoring.addText) {
+      toast({
+        title: "Rows added",
+        description: `The readable rows from ${restoring.name} are on this device.${keptToken ? " Undo is kept for 24 hours in Settings." : ""}`,
+        tone: "success",
+        duration: 9000,
+        ...keptCopyActions("restore", keptToken, (token) => handleUndoRestore(token, restoreCopy)),
+      });
+      return;
+    }
     const outcome = restoreOutcomeText(restoring.session.parsed, restoring.session.choices);
     const sectionText = [
       outcome.replaced.length > 0 ? `Replaced ${joinAnd(outcome.replaced)}.` : "",
@@ -421,7 +472,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     <input
       ref={fileInputRef}
       type="file"
-      accept=".json,application/json"
+      accept=".json,.txt,application/json,text/plain"
       className="sr-only"
       tabIndex={-1}
       aria-hidden="true"
@@ -438,9 +489,11 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     <Modal
       open={pending !== null}
       onClose={closePending}
-      title="Restore this backup?"
+      title={pending?.addText ? "Add rows from this file?" : "Restore this backup?"}
       description={
-        pending
+        pending?.addText
+          ? `${pending.name}: ${pending.addText} Nothing on this device is removed or replaced.`
+          : pending
           ? `${pending.name} has ${pendingSummary(pending.session.parsed)}. Check what will change, choose what to do with each section below, then confirm. Nothing is written until you press Restore backup.`
           : ""
       }
@@ -450,24 +503,28 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
             Cancel
           </Button>
           <Button variant="primary" onClick={confirmRestore}>
-            Restore backup
+            {pending?.addText ? "Add rows" : "Restore backup"}
           </Button>
         </>
       }
     >
       {pending && restorePreview ? (
         <div className="space-y-4">
-          <RestorePreview preview={restorePreview} />
-          {damaged.length > 0 ? (
+          <RestorePreview preview={restorePreview} {...(pending.addText ? { note: "Nothing is written until you press Add rows. Undo is kept for 24 hours." } : {})} />
+          {damaged.length > 0 && !pending.addText ? (
             <div role="group" aria-label="Damaged data on this device" className="rounded-2xl border border-warn/30 bg-warn/[0.07] px-3.5 py-3">
               <p className="text-xs font-bold text-warn">Some data on this device could not be read</p>
               <ul className="mt-1 space-y-1 text-[11px] leading-relaxed text-muted">
                 {damaged.map((section) => <li key={section.id}>{damagedDataText(section, "device")}</li>)}
               </ul>
-              <p className="mt-1 text-[11px] leading-relaxed text-muted">Replace and Merge remove what cannot be read. Undo brings it back for 24 hours.</p>
+              <p className="mt-1 text-[11px] leading-relaxed text-muted">
+                {damaged.every((section) => section.stashed)
+                  ? "The kept originals stay on this device after a restore."
+                  : "Replace and Merge remove what cannot be read. Undo brings it back for 24 hours."}
+              </p>
             </div>
           ) : null}
-          <div className="space-y-2" aria-label="Backup sections">
+          {pending.addText ? null : <div className="space-y-2" aria-label="Backup sections">
             {pendingSummaries.map((summary) => {
               const present = summary.count !== null;
               const choice = pending.session.choices[summary.id] ?? "replace";
@@ -528,7 +585,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
                 </div>
               );
             })}
-          </div>
+          </div>}
         </div>
       ) : null}
     </Modal>
@@ -689,6 +746,38 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
             Restore
           </Button>
         </div>
+        <p className="mt-2 text-[11px] leading-relaxed text-faint">
+          Restore also opens an original data file and adds the rows that can be read.
+        </p>
+        {dailyCopy !== undefined ? (
+          <div role="group" aria-label="Daily copy" className={cn("mt-3.5 rounded-2xl border px-3.5 py-3", dailyCopy?.held ? "border-warn/30 bg-warn/[0.07]" : "border-line/70 bg-canvas/30")}>
+            <p className={cn("text-xs font-bold", dailyCopy?.held ? "text-warn" : "text-ink")}>Daily copy</p>
+            <p className="mt-1 text-[11px] leading-relaxed text-muted">
+              {dailyCopy
+                ? `${dailyCopyName(dailyCopy.savedAt)}, has ${cardCount(dailyCopy.cards)}. `
+                : "Daystack keeps one copy of your data in this browser each day you open it. There is none yet. "}
+              {dailyCopy?.held
+                ? "Your saved cards could not be found when the app opened, so this copy is not being replaced."
+                : damaged.length > 0
+                  ? "New copies wait until you delete the damaged originals."
+                  : dailyCopy
+                    ? "It stays in this browser, so still download a backup sometimes."
+                    : ""}
+            </p>
+            {dailyCopy ? (
+              <div className={cn("mt-2 grid gap-2", dailyCopy.held && "grid-cols-2")}>
+                <Button type="button" variant="secondary" size="sm" onClick={openDailyCopy} disabled={!hydrated} className="h-11 px-3 text-xs">
+                  Review daily copy
+                </Button>
+                {dailyCopy.held ? (
+                  <Button type="button" variant="outline" size="sm" onClick={() => void dailyCopyStore.release()} className="h-11 px-3 text-xs">
+                    Start new copies
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </section>
       {restoreDialog}
     </>
