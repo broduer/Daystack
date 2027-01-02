@@ -49,9 +49,10 @@ export interface KeptUndoRecoveryEntry {
 
 /** Copy wording for the pre-restore snapshot kept for 24 hours. */
 export function restoreKeptUndoCopyMeta(
-  summary: Pick<RestoreUndoSummary, "cardCount"> & { holdsOther?: boolean },
+  summary: Pick<RestoreUndoSummary, "cardCount"> & { holdsOther?: boolean; otherName?: string },
 ): KeptUndoCopyMeta {
-  const cards = `${summary.cardCount === 1 ? "card" : "cards"}${summary.holdsOther ? ", with another device’s data" : ""}`;
+  const from = summary.otherName || "another device";
+  const cards = `${summary.cardCount === 1 ? "card" : "cards"}${summary.holdsOther ? `, with data from ${from}` : ""}`;
   return {
     command: `Restore backup (${summary.cardCount} ${cards})`,
     notice: {
@@ -62,7 +63,7 @@ export function restoreKeptUndoCopyMeta(
       title: "Restore undone",
       description:
         summary.holdsOther
-          ? "The data from before the last restore is back. It includes data from another device."
+          ? `The data from before the last restore is back. It includes data from ${from}.`
           : "Your cards, checklist, and saved sections are back as they were before the restore.",
       tone: "success",
     },
@@ -254,7 +255,7 @@ export function loadKeptUndoRecoveryEntries(
     entries.push({
       id: "restore",
       label: "Restore undo",
-      restores: `Cards, Sunday Reset checklist, and saved sections from before the last restore${summary.holdsOther ? ", which include another device’s data" : ""}`,
+      restores: `Cards, Sunday Reset checklist, and saved sections from before the last restore${summary.holdsOther ? `, which include data from ${summary.otherName || "another device"}` : ""}`,
       savedAt: summary.savedAt,
       expiresAt: summary.expiresAt,
       fingerprint: keptUndoContentFingerprint("restore", restore),

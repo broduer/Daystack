@@ -8,10 +8,13 @@ const FIRST_CARDS = 5;
 
 /** Cards that differ between two devices, side by side. One tap keeps a version. */
 export function DeviceDifferences({
+  name,
   differences,
   theirs,
   onChoose,
 }: {
+  /** The other device, such as "Phone" or "Other device". */
+  name: string;
   differences: readonly DeviceDifference[];
   /** Ids of cards where the other device's version is kept. */
   theirs: ReadonlySet<string>;
@@ -42,8 +45,8 @@ export function DeviceDifferences({
                   selected ? "border-accent bg-accent/[0.1]" : "border-line bg-canvas/40 hover:border-line-strong",
                 )}
               >
-                <span className={cn("text-[11px] font-bold", selected ? "text-accent" : "text-muted")}>
-                  {other ? "Other device" : "This device"}{selected ? " · kept" : ""}
+                <span className={cn("max-w-full break-words text-[11px] font-bold", selected ? "text-accent" : "text-muted")}>
+                  {other ? name : "This device"}{selected ? " · kept" : ""}
                 </span>
                 {entry.details.map((detail) => (
                   <span key={detail.label} className="mt-1 block w-full break-words text-[11px] leading-snug text-muted">

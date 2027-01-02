@@ -27,6 +27,10 @@ export interface BackupRestoreSession {
   addOnly?: boolean;
   /** Everything is replaced with a file from another device, which the Undo copy must say. */
   fromOtherDevice?: boolean;
+  /** The name of that device, when it has one. */
+  otherDeviceName?: string;
+  /** Cards to remember as deleted, because the other device deleted them. */
+  deletedIds?: readonly string[];
 }
 
 export interface BackupRestoreApplyHooks {

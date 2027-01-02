@@ -6,7 +6,7 @@ import { deletedCardMark } from "../lib/deleted-cards";
 import { DEVICE_ID_STORAGE_KEY, getDeviceId } from "../lib/device-id";
 import type { BackupPreviewLocal } from "../lib/backup-preview";
 import { readLocalBackupState } from "../lib/backup-restore";
-import { leftOutText, otherDeviceSummary, planOtherDevice } from "../lib/other-device";
+import { buildOtherDeviceRestore, isOtherDevicePlanEmpty, leftOutText, otherDevicePickLines, otherDeviceSummary, planOtherDevice } from "../lib/other-device";
 import { planOriginalFileRestore, readOriginalFile } from "../lib/original-data-file";
 import { emptyRestockState } from "../lib/pantry";
 import { emptyShoppingState } from "../lib/shopping";
@@ -179,5 +179,61 @@ describe("cards that differ between devices", () => {
     const plan = planOtherDevice(fileFrom([card("bill", "Water", { category: "Money" })]), local([]), NOW, { deleted: [deletedCardMark("bill")] })!;
     expect(plan.recovered.sections).toEqual([]);
     expect(plan.deletedHere).toBe(1);
+  });
+});
+
+describe("cards the other device finished or deleted", () => {
+  const done = { status: "done" as const, completedAt: NOW.toISOString() };
+  const gone = (...ids: string[]) => ids.map(deletedCardMark);
+
+  it("lists them and changes nothing until they are picked", () => {
+    const device = local([card("a", "Milk"), card("b", "Bread"), card("c", "Soup")]);
+    const plan = planOtherDevice(fileFrom([card("a", "Milk", done), card("c", "Soup")]), device, NOW, { deletedByOther: gone("b", "x") })!;
+    expect(plan.finished.map((entry) => entry.id)).toEqual(["a"]);
+    expect(plan.differences).toEqual([]);
+    expect(plan.deletedThere.map((item) => item.id)).toEqual(["b"]);
+    expect(isOtherDevicePlanEmpty(plan)).toBe(false);
+    expect(buildOtherDeviceRestore(plan, plan.chosen).parsed.items).toEqual(device.items);
+    expect(otherDevicePickLines(plan, new Set(), "Phone")).toEqual([]);
+  });
+
+  it("does the same here when they are picked", () => {
+    const device = local([card("a", "Milk"), card("b", "Bread"), card("c", "Soup")]);
+    const theirs = new Set(["a"]);
+    const plan = planOtherDevice(fileFrom([card("a", "Milk", done), card("c", "Soup")]), device, NOW, { deletedByOther: gone("b"), useTheirs: theirs, deleteHere: new Set(["b"]) })!;
+    expect(buildOtherDeviceRestore(plan, plan.chosen).parsed.items.map((item) => [item.id, item.status])).toEqual([["a", "done"], ["c", "open"]]);
+    expect(otherDevicePickLines(plan, theirs, "Phone")).toEqual(["Finished here too: Milk", "Deleted here too: Bread"]);
+  });
+
+  it("only deletes cards that the other device deleted", () => {
+    const device = local([card("a", "Milk"), card("b", "Bread"), card("d", "Demo", { source: "demo" })]);
+    const plan = planOtherDevice(fileFrom([card("b", "Bread")]), device, NOW, { deletedByOther: gone("b", "d"), deleteHere: new Set(["a", "b", "d"]) })!;
+    // Bread is back in the other file, so it is not deleted there any more.
+    expect(plan.deletedThere).toEqual([]);
+    expect(plan.local.items).toEqual(device.items);
+  });
+
+  it("does not list a card that is finished here and open there as finished", () => {
+    const plan = planOtherDevice(fileFrom([card("a", "Milk")]), local([card("a", "Milk", done)]), NOW)!;
+    expect(plan.finished).toEqual([]);
+    expect(plan.differences.map((entry) => entry.id)).toEqual(["a"]);
+  });
+
+  it("brings the next copy of a repeating card when it is finished here too", () => {
+    const rent = card("a", "Rent", { repeatCycle: "monthly" });
+    const text = fileFrom([{ ...rent, ...done }, { ...rent, id: "a2" }]);
+    const before = planOtherDevice(text, local([rent]), NOW)!;
+    expect(before.recovered.sections.map((section) => section.id)).not.toContain("cards");
+    const plan = planOtherDevice(text, local([rent]), NOW, { useTheirs: new Set(["a"]) })!;
+    expect(buildOtherDeviceRestore(plan, plan.chosen).parsed.items.map((item) => [item.id, item.status])).toEqual([["a", "done"], ["a2", "open"]]);
+  });
+
+  it("takes the restock row of a deleted card along", () => {
+    const purchase = (itemId: string) => ({ id: `p-${itemId}`, itemId }) as never;
+    const device = local([card("b", "Bread"), card("c", "Soup")], { restockState: { hiddenUntil: {}, purchases: [purchase("b"), purchase("c")] } });
+    const plan = planOtherDevice(fileFrom([card("c", "Soup")]), device, NOW, { deletedByOther: gone("b"), deleteHere: new Set(["b"]) })!;
+    const { parsed, choices } = buildOtherDeviceRestore(plan, new Set());
+    expect(parsed.restockState?.purchases.map((entry) => entry.itemId)).toEqual(["c"]);
+    expect(choices.restockState).toBe("replace");
   });
 });

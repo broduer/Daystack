@@ -136,7 +136,7 @@ export function useRestoreUndo({
     return {
       ...record,
       ...(Object.keys(damagedRaw).length > 0 ? { damagedRaw } : {}),
-      ...(last?.replacedByOther || last?.holdsOther ? { holdsOther: true } : {}),
+      ...(last?.replacedByOther || last?.holdsOther ? { holdsOther: true, ...(last.otherName ? { otherName: last.otherName } : {}) } : {}),
     };
   }, [stateRef, getPantrySections, getReminderEntries, getReviewEntries]);
 

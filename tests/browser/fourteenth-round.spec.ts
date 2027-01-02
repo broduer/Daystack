@@ -105,7 +105,7 @@ test("shows both versions of a card side by side and keeps the one picked", asyn
   await expect(dialog.getByRole("button", { name: /Other device/ })).toHaveAttribute("aria-pressed", "true");
   await dialog.getByRole("button", { name: "Save choices" }).click();
   await expect.poll(async () => (await items(page))[0]!.amount).toBe(950);
-  await expect(panel.getByRole("status", { name: "Added from another device" })).toContainText("Kept the other device’s version: Rent");
+  await expect(panel.getByRole("status", { name: "Added from another device" })).toContainText("Kept the version from the other device: Rent");
 
   // Now both devices have the same cards.
   await panel.getByRole("button", { name: "Add what is missing" }).click();
@@ -213,7 +213,7 @@ test("warns before another device's file replaces everything, and says what Undo
   await dialog.getByRole("button", { name: "Restore backup" }).click();
   await expect.poll(async () => (await items(page)).map((item) => item.title)).toEqual(["Second"]);
   await page.goto("/settings");
-  await expect(page.locator("main")).toContainText("which include another device’s data");
+  await expect(page.locator("main")).toContainText("which include data from another device");
 });
 
 test("blocks code and connections that do not belong to the app, and breaks no screen", async ({ page }) => {

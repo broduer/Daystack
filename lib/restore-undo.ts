@@ -1,3 +1,4 @@
+import { cleanDeviceName } from "./device-names";
 import { z } from "zod";
 import {
   backupExtrasFromLocal,
@@ -73,10 +74,13 @@ export interface RestoreUndoRecord {
   replacedByOther?: boolean;
   /** This copy itself holds data that an earlier restore brought from another device. */
   holdsOther?: boolean;
+  /** The name of that other device, when it has one. */
+  otherName?: string;
 }
 
 export interface RestoreUndoSummary {
   holdsOther: boolean;
+  otherName?: string;
   savedAt: string;
   expiresAt: number;
   cardCount: number;
@@ -158,6 +162,7 @@ const restoreUndoFileSchema = z.object({
   damagedRaw: z.record(z.string(), z.string()).optional(),
   replacedByOther: z.boolean().optional(),
   holdsOther: z.boolean().optional(),
+  otherName: z.string().optional(),
 });
 
 function normalizeKeptUndos(
@@ -293,6 +298,7 @@ export function restoreUndoSummary(record: RestoreUndoRecord): RestoreUndoSummar
     expiresAt: restoreUndoExpiresAt(record),
     cardCount: record.snapshot.items.length,
     holdsOther: record.holdsOther === true,
+    ...(record.otherName ? { otherName: record.otherName } : {}),
   };
 }
 
@@ -314,6 +320,7 @@ export function serializeRestoreUndo(record: RestoreUndoRecord): string {
     ...(record.damagedRaw ? { damagedRaw: record.damagedRaw } : {}),
     ...(record.replacedByOther ? { replacedByOther: true } : {}),
     ...(record.holdsOther ? { holdsOther: true } : {}),
+    ...(record.otherName ? { otherName: record.otherName } : {}),
   });
 }
 
@@ -341,6 +348,7 @@ export function parseRestoreUndo(
       ...normalizeDamagedRawValues(parsed.data.damagedRaw),
       ...(parsed.data.replacedByOther ? { replacedByOther: true } : {}),
       ...(parsed.data.holdsOther ? { holdsOther: true } : {}),
+      ...(cleanDeviceName(parsed.data.otherName) ? { otherName: cleanDeviceName(parsed.data.otherName) } : {}),
     };
     return isRestoreUndoActive(record, now) ? record : null;
   } catch {
