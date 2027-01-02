@@ -20,7 +20,7 @@ const ROW_FIELDS = ["items", "entries", "searches", "extras"] as const;
  * Whole `{…}` rows from the first known list in text that is no longer valid
  * JSON, such as a file that was cut off. Broken rows are skipped.
  */
-function scanRows(text: string): { field: string | null; rows: unknown[] } | null {
+export function scanRows(text: string): { field: string | null; rows: unknown[] } | null {
   const opening = /^\s*\[|"(items|entries|searches|extras)"\s*:\s*\[/.exec(text);
   if (!opening) return null;
   const rows: unknown[] = [];

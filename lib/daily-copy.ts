@@ -1,4 +1,5 @@
 import { toDateInputValue } from "./dates";
+import { browserSingleRecordStorage, type SingleRecordStorage } from "./single-record-db";
 import type { Item } from "./types";
 
 /** One rolling copy of all data on this device, kept apart from local storage. */
@@ -11,52 +12,13 @@ export interface DailyCopy {
   held?: boolean;
 }
 
-export interface DailyCopyStorage {
-  get(): Promise<unknown>;
-  put(copy: DailyCopy): Promise<void>;
-  remove(): Promise<void>;
-}
+export type DailyCopyStorage = SingleRecordStorage<DailyCopy>;
 
 export type DailyCopyInfo = Omit<DailyCopy, "text">;
 
-const DB_NAME = "daystack-daily-copy";
-const STORE = "copies";
-const ROW_KEY = "latest";
-
-function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = window.indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-    request.onblocked = () => reject(new Error("The daily copy is in use by another tab."));
-  });
-}
-
-async function run<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  const database = await openDatabase();
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      const transaction = database.transaction(STORE, mode);
-      const request = work(transaction.objectStore(STORE));
-      // Wait for the commit: a full disk can fail after the request succeeds.
-      transaction.oncomplete = () => resolve(request.result);
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
-    });
-  } finally {
-    database.close();
-  }
-}
-
 /** IndexedDB has its own space, so a full or damaged local storage does not affect it. */
 export function browserDailyCopyStorage(): DailyCopyStorage | null {
-  if (typeof window === "undefined" || !window.indexedDB) return null;
-  return {
-    get: () => run("readonly", (store) => store.get(ROW_KEY)),
-    put: async (copy) => { await run("readwrite", (store) => store.put(copy, ROW_KEY)); },
-    remove: async () => { await run("readwrite", (store) => store.delete(ROW_KEY)); },
-  };
+  return browserSingleRecordStorage<DailyCopy>("daystack-daily-copy", "copies");
 }
 
 export function parseDailyCopy(value: unknown): DailyCopy | null {

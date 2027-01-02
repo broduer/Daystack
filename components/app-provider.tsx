@@ -65,6 +65,7 @@ import {
   writeBrowserStorageQuietly,
 } from "@/lib/browser-storage";
 import { DAMAGED_CARDS_STORAGE_KEY, damagedOriginalWrites, findAllDamagedData } from "@/lib/damaged-data";
+import { useBackupFolderRunner } from "@/components/use-backup-folder";
 import { dailyCopyStore, useDailyCopyRunner } from "@/components/use-daily-copy";
 import { BACKUP_HEALTH_STORAGE_KEY } from "@/lib/backup-health";
 import { WEEK_DIGEST_ARCHIVE_STORAGE_KEY } from "@/lib/week-digest-archive";
@@ -584,6 +585,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     saveRestoreUndo,
   });
   useDailyCopyRunner({ hydrated, stateRef, exportBackup });
+  useBackupFolderRunner({ hydrated, stateRef, exportBackup });
   const pantryActions = usePantryActions({
     stateRef,
     commit,

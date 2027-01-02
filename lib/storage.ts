@@ -368,6 +368,8 @@ export function serializeBackup(
     {
       version: BACKUP_VERSION,
       exportedAt: now.toISOString(),
+      // Near the top, so a file that is cut off later still says which sections are placeholders.
+      ...(extras.unreadableSections?.length ? { unreadableSections: extras.unreadableSections } : {}),
       items: state.items,
       reset: state.reset,
       focusHistory: extras.focusHistory ?? [],
@@ -387,7 +389,6 @@ export function serializeBackup(
       calendarReminderMinutes: normalizeReminderMinutes(extras.calendarReminderMinutes ?? 0),
       weekPlan: normalizePantryWeekPlan(extras.weekPlan ?? emptyPantryWeekPlan()),
       shoppingOrder: normalizeShoppingOrder(extras.shoppingOrder ?? emptyShoppingOrder()),
-      ...(extras.unreadableSections?.length ? { unreadableSections: extras.unreadableSections } : {}),
       ...(extras.weekDigestArchive !== undefined ? { weekDigestArchive: normalizeWeekDigestArchive(extras.weekDigestArchive) } : {}),
       ...(extras.shoppingTripArchive !== undefined ? { shoppingTripArchive: normalizeShoppingTripArchive(extras.shoppingTripArchive) } : {}),
     },

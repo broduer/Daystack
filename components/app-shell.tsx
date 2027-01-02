@@ -19,7 +19,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { BackupControls } from "@/components/backup-controls";
-import { useDailyCopy } from "@/components/use-daily-copy";
+import { useShellNotices } from "@/components/use-shell-notices";
 import { useDamagedData } from "@/components/use-damaged-data";
 import { CommandPalette } from "@/components/command-palette";
 import { CardDeepLinkOpener } from "@/components/card-deep-link";
@@ -118,19 +118,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     safetyUndo,
   });
 
-  const dailyCopy = useDailyCopy();
-  const offeredCopyRef = React.useRef(false);
-  const offerCopy = Boolean(dailyCopy?.held);
-  React.useEffect(() => {
-    if (!offerCopy || offeredCopyRef.current) return;
-    offeredCopyRef.current = true;
-    toast({
-      title: "A daily copy of your data is ready",
-      description: "Your saved cards could not be found when the app opened. Review the copy under Backup on the Week screen.",
-      duration: 9000,
-      action: { label: "Open Week", onClick: () => router.push("/week") },
-    });
-  }, [offerCopy, toast, router]);
+  useShellNotices(push);
 
   const { damaged } = useDamagedData();
   const damagedNote = damaged.length > 0 ? " Some saved data is damaged. Undo puts it back exactly as it is now." : "";
@@ -481,7 +469,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           if (!replaceSafetyDialogOpen) closeDialog();
         }}
         title="Clear all local data?"
-        description={`This removes every card and checklist item saved in this browser. A safety copy of your cards and sections is kept for 24 hours so you can undo this. The daily copy is deleted too.${damagedNote}`}
+        description={`This removes every card and checklist item saved in this browser. A safety copy of your cards and sections is kept for 24 hours so you can undo this. The daily copy is deleted too. Files in your backup folder stay.${damagedNote}`}
         confirmLabel="Clear everything"
         onConfirm={confirmClear}
       />

@@ -5,8 +5,18 @@ import { Clock, Download, Upload } from "lucide-react";
 import { useApp } from "@/components/app-provider";
 import { RestorePreview } from "@/components/restore-preview";
 import { useDamagedData } from "@/components/use-damaged-data";
+import { BackupFolderPanel } from "@/components/backup-folder-panel";
+import { RecoveredSections } from "@/components/recovered-sections";
 import { useDailyCopy, dailyCopyStore } from "@/components/use-daily-copy";
 import { emptyParsedBackup, originalFilePlanText, planOriginalFileRestore, readOriginalFile } from "@/lib/original-data-file";
+import {
+  buildRecoveredRestore,
+  defaultRecoveredChoices,
+  planRecoveredSection,
+  readBrokenBackup,
+  type RecoveredBackup,
+  type RecoveredSectionId,
+} from "@/lib/broken-backup";
 import { damagedDataText } from "@/lib/damaged-data";
 import { useToast } from "@/components/ui/toast";
 import { useKeptActionToast } from "@/components/use-kept-action-toast";
@@ -58,6 +68,9 @@ interface PendingRestore {
   /** Set when the file is an original data file, so rows are only added. */
   addText?: string;
   daily?: boolean;
+  /** Set when the file is a backup that does not load as a whole. */
+  recovered?: RecoveredBackup;
+  chosen?: ReadonlySet<RecoveredSectionId>;
 }
 
 const RESTORE_CHOICE_LABELS: Record<RestoreChoice, string> = { replace: "Replace", merge: "Merge", keep: "Keep" };
@@ -337,7 +350,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
 
     const parsed = parseBackup(raw, new Date());
     if (parsed) openRestore({ name: file.name }, parsed);
-    else openOriginalFile(file.name, raw);
+    else openBrokenFile(file.name, raw);
   };
 
   const previewFailed = () =>
@@ -351,10 +364,28 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     }
   };
 
-  /** Not a whole backup: offer any rows that can still be read from it. */
-  const openOriginalFile = (name: string, raw: string) => {
-    const found = readOriginalFile(raw, name);
-    if (!found) {
+  const withChosen = (current: PendingRestore, recovered: RecoveredBackup, chosen: ReadonlySet<RecoveredSectionId>): PendingRestore => ({
+    ...current,
+    recovered,
+    chosen,
+    session: { ...current.session, ...buildRecoveredRestore(recovered, chosen, current.session.local), addOnly: true },
+  });
+
+  const chooseRecovered = (id: RecoveredSectionId, use: boolean) => {
+    setPending((current) => {
+      if (!current?.recovered) return current;
+      const chosen = new Set(current.chosen);
+      if (use) chosen.add(id);
+      else chosen.delete(id);
+      return withChosen(current, current.recovered, chosen);
+    });
+  };
+
+  /** Not a whole backup: offer what can still be read from each section, or from a single original. */
+  const openBrokenFile = (name: string, raw: string) => {
+    const recovered = readBrokenBackup(raw, new Date());
+    const found = recovered ? null : readOriginalFile(raw, name);
+    if (!found && !recovered?.sections.length) {
       toast({
         title: "Could not restore that file",
         description: "Choose a file made with Export backup, or an original data file. No readable rows were found in this one.",
@@ -369,6 +400,16 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       previewFailed();
       return;
     }
+    if (recovered) {
+      const plans = recovered.sections.map((section) => planRecoveredSection(section, session.local));
+      if (plans.every((plan) => plan.changes === 0)) {
+        toast({ title: "Nothing to add", description: "Everything that can be read in this file is already on this device." });
+        return;
+      }
+      setPending(withChosen({ name, session }, recovered, defaultRecoveredChoices(plans)));
+      return;
+    }
+    if (!found) return;
     const plan = planOriginalFileRestore(found, session.local);
     if (plan.added === 0) {
       toast({ title: "Nothing to add", description: originalFilePlanText(plan) });
@@ -439,10 +480,10 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       return;
     }
     if (restoring.daily) void dailyCopyStore.release();
-    if (restoring.addText) {
+    if (restoring.addText || restoring.recovered) {
       toast({
-        title: "Rows added",
-        description: `The readable rows from ${restoring.name} are on this device.${keptToken ? " Undo is kept for 24 hours in Settings." : ""}`,
+        title: restoring.recovered ? "Readable data restored" : "Rows added",
+        description: `${restoring.recovered ? "The sections you chose" : "The readable rows"} from ${restoring.name} are on this device.${keptToken ? " Undo is kept for 24 hours in Settings." : ""}`,
         tone: "success",
         duration: 9000,
         ...keptCopyActions("restore", keptToken, (token) => handleUndoRestore(token, restoreCopy)),
@@ -489,9 +530,11 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     <Modal
       open={pending !== null}
       onClose={closePending}
-      title={pending?.addText ? "Add rows from this file?" : "Restore this backup?"}
+      title={pending?.recovered ? "Recover data from this file?" : pending?.addText ? "Add rows from this file?" : "Restore this backup?"}
       description={
-        pending?.addText
+        pending?.recovered
+          ? `${pending.name} is damaged or cut off. Choose what to use from each section that can be read. Nothing is written until you press Restore chosen.`
+          : pending?.addText
           ? `${pending.name}: ${pending.addText} Nothing on this device is removed or replaced.`
           : pending
           ? `${pending.name} has ${pendingSummary(pending.session.parsed)}. Check what will change, choose what to do with each section below, then confirm. Nothing is written until you press Restore backup.`
@@ -502,16 +545,21 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
           <Button variant="ghost" onClick={closePending}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={confirmRestore}>
-            {pending?.addText ? "Add rows" : "Restore backup"}
+          <Button variant="primary" onClick={confirmRestore} disabled={pending?.recovered && !restorePreview?.totals.total}>
+            {pending?.recovered ? "Restore chosen" : pending?.addText ? "Add rows" : "Restore backup"}
           </Button>
         </>
       }
     >
       {pending && restorePreview ? (
         <div className="space-y-4">
-          <RestorePreview preview={restorePreview} {...(pending.addText ? { note: "Nothing is written until you press Add rows. Undo is kept for 24 hours." } : {})} />
-          {damaged.length > 0 && !pending.addText ? (
+          {pending.recovered && pending.chosen ? (
+            <RecoveredSections recovered={pending.recovered} chosen={pending.chosen} local={pending.session.local} onChoose={chooseRecovered} />
+          ) : null}
+          <RestorePreview preview={restorePreview} {...(pending.recovered
+            ? { note: "Everything you leave out stays as it is. Undo is kept for 24 hours.", emptyText: "Nothing is chosen yet." }
+            : pending.addText ? { note: "Nothing is written until you press Add rows. Undo is kept for 24 hours." } : {})} />
+          {damaged.length > 0 && !pending.addText && !pending.recovered ? (
             <div role="group" aria-label="Damaged data on this device" className="rounded-2xl border border-warn/30 bg-warn/[0.07] px-3.5 py-3">
               <p className="text-xs font-bold text-warn">Some data on this device could not be read</p>
               <ul className="mt-1 space-y-1 text-[11px] leading-relaxed text-muted">
@@ -524,7 +572,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
               </p>
             </div>
           ) : null}
-          {pending.addText ? null : <div className="space-y-2" aria-label="Backup sections">
+          {pending.addText || pending.recovered ? null : <div className="space-y-2" aria-label="Backup sections">
             {pendingSummaries.map((summary) => {
               const present = summary.count !== null;
               const choice = pending.session.choices[summary.id] ?? "replace";
@@ -747,8 +795,9 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
           </Button>
         </div>
         <p className="mt-2 text-[11px] leading-relaxed text-faint">
-          Restore also opens an original data file and adds the rows that can be read.
+          Restore also opens an original data file, or a damaged or cut-off backup, and shows what can be read.
         </p>
+        <BackupFolderPanel disabled={!hydrated} />
         {dailyCopy !== undefined ? (
           <div role="group" aria-label="Daily copy" className={cn("mt-3.5 rounded-2xl border px-3.5 py-3", dailyCopy?.held ? "border-warn/30 bg-warn/[0.07]" : "border-line/70 bg-canvas/30")}>
             <p className={cn("text-xs font-bold", dailyCopy?.held ? "text-warn" : "text-ink")}>Daily copy</p>
