@@ -11,6 +11,7 @@ import { useApp } from "@/components/app-provider";
 import { useFocus } from "@/components/focus-provider";
 import { ReminderHistoryList } from "@/components/reminder-history-list";
 import { DamagedDataCard } from "@/components/damaged-data-card";
+import { StorageCheckCard } from "@/components/storage-check-card";
 import { KeptUndoRecoveryCard } from "@/components/kept-undo-recovery-card";
 import {
   clearKeptUndoOutcomeToast,
@@ -172,6 +173,8 @@ export function SettingsView() {
       <DamagedDataCard className="mt-7" />
 
       <KeptUndoRecoveryCard />
+
+      <StorageCheckCard />
 
       <section
         aria-labelledby="settings-background-reminders-title"
