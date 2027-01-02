@@ -5,7 +5,7 @@
  * Loads every page route on the live site with a fresh request, checks the
  * page title and route-specific heading, and fails if a route returns an error
  * or an empty page. It also checks the parse API (a valid reply or its
- * expected 400) and the share-target redirect to /dump. Each request uses a
+ * expected 400), the share-target redirect to /dump, and the security headers. Each request uses a
  * unique "live-check" query value and no-cache headers. It prints the route,
  * HTTP status, time, and size.
  *
@@ -44,7 +44,7 @@ export const LIVE_ROUTES: readonly LiveRoute[] = [
   { path: "/settings", title: "Settings · Daystack", heading: "Reminders, sorted." },
 ];
 
-export type LiveCheckKind = "page" | "api-parse" | "share-target";
+export type LiveCheckKind = "page" | "api-parse" | "share-target" | "security";
 
 export interface LiveEndpoint {
   path: string;
@@ -55,6 +55,7 @@ export interface LiveEndpoint {
 export const LIVE_ENDPOINTS: readonly LiveEndpoint[] = [
   { path: API_PARSE_PATH, kind: "api-parse" },
   { path: SHARE_TARGET_PATH, kind: "share-target" },
+  { path: "/week", kind: "security" },
 ];
 
 export interface LiveCheckOptions {
@@ -411,6 +412,46 @@ export async function checkApiParse(
   return result;
 }
 
+/** Returns the first missing protection, or null when all are there. */
+export function checkSecurityHeaders(headers: Headers): string | null {
+  const policy = headers.get("content-security-policy") ?? "";
+  const scripts = /(?:^|;)\s*script-src ([^;]*)/.exec(policy)?.[1] ?? "";
+  if (!/(?:^|;)\s*default-src 'self'(?:;|$)/.test(policy)) return "No content security policy";
+  // Without a hash, 'unsafe-inline' would count and any injected script could run.
+  if (!/'sha256-/.test(scripts)) return "The policy has no script hashes";
+  if (/'unsafe-eval'|\*|https?:/.test(scripts)) return "The policy allows outside scripts";
+  if (!/(?:^|;)\s*connect-src 'self'/.test(policy)) return "The policy allows outside connections";
+  if (!/(?:^|;)\s*frame-ancestors 'self'/.test(policy)) return "Any site may show the app in a frame";
+  return headers.get("x-content-type-options") === "nosniff" ? null : "No nosniff header";
+}
+
+/** Requests one page and checks the headers that keep other code and sites out. */
+export async function checkSecurity(path: string, options: LiveCheckOptions, deps: LiveCheckDeps, token: string): Promise<LiveRouteResult> {
+  const fetchImpl: FetchImpl = deps.fetchImpl ?? ((input, init) => fetch(input, init));
+  const now = deps.now ?? Date.now;
+  const url = freshRouteUrl(options.url, path, token);
+  const started = now();
+  const result = emptyResult(path, "security", url, null, null);
+  try {
+    const response = await fetchImpl(url, {
+      method: "GET",
+      cache: "no-store",
+      redirect: "follow",
+      headers: requestHeaders("text/html"),
+      signal: AbortSignal.timeout(options.timeoutMs),
+    });
+    result.status = response.status;
+    result.bytes = new TextEncoder().encode(await response.text()).length;
+    const problem = checkSecurityHeaders(response.headers);
+    result.ok = problem === null;
+    result.detail = problem ?? "OK (security headers)";
+  } catch (error) {
+    result.detail = `Network error: ${errorMessage(error)}`;
+  }
+  result.durationMs = Math.max(0, now() - started);
+  return result;
+}
+
 /**
  * Requests /share-target without following the redirect. It passes when the
  * route redirects to /dump on the same site.
@@ -486,6 +527,7 @@ export async function runLiveCheck(
   }
   results.push(await checkApiParse(options, deps, `${baseToken}-api`));
   results.push(await checkShareTarget(options, deps, `${baseToken}-share`));
+  results.push(await checkSecurity("/week", options, deps, `${baseToken}-security`));
   const passed = results.filter((result) => result.ok).length;
   const failed = results.length - passed;
   return {

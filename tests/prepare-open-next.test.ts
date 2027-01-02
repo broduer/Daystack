@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  addScriptHashes,
+  inlineScriptHashes,
   normalizeManifestCode,
   patchNextServerCode,
   patchTurbopackRuntimeCode,
@@ -75,5 +77,14 @@ describe("patchNextServerCode", () => {
       code: "class NextNodeServer {}",
       patched: false,
     });
+  });
+});
+
+describe("inline script hashes", () => {
+  it("covers scripts without a src, and replaces old hashes", () => {
+    const hashes = inlineScriptHashes('<script src="/a.js" async=""></script><script>alert(1)</script><script id="x">alert(1)</script>');
+    expect(hashes).toEqual(Array(2).fill("'sha256-bhHHL3z2vDgxUt0W3dWQOrprscmda2Y5pLsLg4GF+pI='"));
+    const policy = addScriptHashes("default-src 'self'; script-src 'self' 'unsafe-inline'; img-src 'self'", ["'sha256-old='"]);
+    expect(addScriptHashes(policy, ["'sha256-new='"])).toBe("default-src 'self'; script-src 'self' 'unsafe-inline' 'sha256-new='; img-src 'self'");
   });
 });

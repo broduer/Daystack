@@ -1,5 +1,5 @@
 /* Daystack service worker: offline app shell for the web/PWA build. */
-const CACHE_NAME = "daystack-shell-v14";
+const CACHE_NAME = "daystack-shell-v15";
 const SHARE_CACHE = "daystack-share-v1";
 const SHARE_META_KEY = "/__daystack-share-meta__";
 const SHARE_IMAGE_KEY = "/__daystack-share-image__";
@@ -200,7 +200,7 @@ self.addEventListener("notificationclick", (event) => {
   if (!data || data.type !== "daystack-due-reminder") return;
   event.notification.close();
   const itemId = typeof data.itemId === "string" ? data.itemId : "";
-  const targetUrl = typeof data.url === "string" && data.url.startsWith("/") ? data.url : "/";
+  const targetUrl = typeof data.url === "string" && /^\/(?![/\\])/.test(data.url) ? data.url : "/";
   const rawAction = typeof event.action === "string" ? event.action : "";
   const knownAction =
     rawAction === "done" ||
@@ -281,7 +281,8 @@ self.addEventListener("fetch", (event) => {
                 copy = response.clone();
               }
               const cache = await caches.open(CACHE_NAME);
-              await cache.put(request, copy);
+              // Without the query: it can hold a shared note, and offline screens do not need it.
+              await cache.put(url.pathname, copy);
             } catch {
               // Ignore cache write failures (for example private browsing quotas).
             }

@@ -18,7 +18,10 @@
  *    returns 500. Rename the native function and its two loadChunkAsync calls to
  *    requireRuntimeChunk so OpenNext's appended switch keeps the name requireChunk. Upstream
  *    fixed this in OpenNext 1.20.20 by naming the appended switch requireInlinedChunk.
+ * 4. The content security policy allows only the inline scripts that Next wrote into the built
+ *    pages. Their hashes are known after the build, so they are added to the policy here.
  */
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -113,6 +116,41 @@ export function patchNextServerCode(code) {
   return { code: code.replace(GET_MIDDLEWARE_CONFIG_RE, replacement), patched: true };
 }
 
+/** CSP hashes of every inline script in a page. Scripts with a src are covered by 'self'. */
+export function inlineScriptHashes(html) {
+  return [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
+    .filter((match) => !/\ssrc\s*=/i.test(match[1]) && match[2] !== "")
+    .map((match) => `'sha256-${createHash("sha256").update(match[2], "utf8").digest("base64")}'`);
+}
+
+/** Puts the hashes in script-src. Running it again replaces the old ones. */
+export function addScriptHashes(policy, hashes) {
+  return policy.replace(/script-src [^;]*/, (rule) => [rule.replace(/ 'sha256-[^']+'/g, ""), ...hashes].join(" "));
+}
+
+async function addHashesToPolicy() {
+  const pages = await findFiles(path.join(root, ".next", "server", "app"), (name) => name.endsWith(".html"));
+  const hashes = new Set();
+  for (const page of pages) for (const hash of inlineScriptHashes(await readFile(page, "utf8"))) hashes.add(hash);
+  let changed = 0;
+  for (const dir of [".next", path.join(".next", "standalone", ".next")]) {
+    const file = path.join(root, dir, "routes-manifest.json");
+    if (!existsSync(file)) continue;
+    const manifest = JSON.parse(await readFile(file, "utf8"));
+    const rules = (manifest.headers ?? []).flatMap((entry) => entry.headers).filter((header) => header.key === "Content-Security-Policy");
+    for (const rule of rules) rule.value = addScriptHashes(rule.value, [...hashes].sort());
+    if (rules.length > 0) {
+      await writeFile(file, JSON.stringify(manifest));
+      changed += 1;
+    }
+  }
+  if (changed === 0 || hashes.size === 0) {
+    if (process.env.STATIC_EXPORT === "1") return;
+    throw new Error("No content security policy or no inline scripts found; the script hashes were not added.");
+  }
+  console.log(`Added ${hashes.size} inline script hashes from ${pages.length} pages to ${changed} content security policies.`);
+}
+
 async function main() {
   let normalized = 0;
   for (const serverDir of serverDirs) {
@@ -144,6 +182,8 @@ async function main() {
     if (patched) await writeFile(standaloneNextServer, code);
     console.log(patched ? "Stubbed getMiddlewareConfig in standalone next-server.js." : "Standalone next-server.js already patched.");
   }
+
+  await addHashesToPolicy();
 
   let runtimeFiles = 0;
   let patchedRuntimes = 0;

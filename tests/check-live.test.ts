@@ -6,6 +6,7 @@ import {
   LIVE_ROUTES,
   SHARE_TARGET_PATH,
   checkPageHtml,
+  checkSecurityHeaders,
   extractTitle,
   formatReport,
   freshRouteUrl,
@@ -52,7 +53,11 @@ function goodResponse(path: string): Response {
   }
   return new Response(routePage(route), {
     status: 200,
-    headers: { "Content-Type": "text/html; charset=utf-8" },
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline' 'sha256-abc='; connect-src 'self'; frame-ancestors 'self'",
+      "X-Content-Type-Options": "nosniff",
+    },
   });
 }
 
@@ -165,7 +170,7 @@ describe("check:live run", () => {
     expect(fetchMock).toHaveBeenCalledTimes(TOTAL_CHECKS);
 
     const calls = fetchMock.mock.calls.map(([input, init]) => ({ url: new URL(input), init }));
-    const expectedPaths = [...LIVE_ROUTES.map((route) => route.path), API_PARSE_PATH, SHARE_TARGET_PATH];
+    const expectedPaths = [...LIVE_ROUTES.map((route) => route.path), API_PARSE_PATH, SHARE_TARGET_PATH, "/week"];
     expect(calls.map((call) => call.url.pathname)).toEqual(expectedPaths);
     expect(new Set(calls.map((call) => call.url.searchParams.get("live-check"))).size).toBe(TOTAL_CHECKS);
 
@@ -193,7 +198,7 @@ describe("check:live run", () => {
     }
     expect(report).toMatch(/\/api\/parse\s+400\s+0\.50s\s+\d+ B\s+OK \(expected 400\)/);
     expect(report).toMatch(/\/share-target\s+303\s+0\.50s\s+\d+ B\s+OK \(redirects to \/dump\)/);
-    expect(report).toContain("Result: PASSED — 9 checks passed (7 page routes, 2 endpoints).");
+    expect(report).toContain("Result: PASSED — 10 checks passed (7 page routes, 3 endpoints).");
     expect(freshRouteUrl("https://example.com/", "/pantry", "abc")).toBe(
       "https://example.com/pantry?live-check=abc",
     );
@@ -218,7 +223,7 @@ describe("check:live run", () => {
     expect(report).toMatch(
       /\/pantry\s+200\s+0\.00s.*Missing heading "Use it before you lose it\."/,
     );
-    expect(report).toContain("Result: FAILED — 1 of 9 checks failed.");
+    expect(report).toContain("Result: FAILED — 1 of 10 checks failed.");
   });
 
   it("fails when a route returns an HTTP error but still checks the other routes", async () => {
@@ -235,7 +240,7 @@ describe("check:live run", () => {
     expect(fetchMock).toHaveBeenCalledTimes(TOTAL_CHECKS);
     const report = String(log.mock.calls[0]?.[0] ?? "");
     expect(report).toMatch(/\/pantry\s+500\s+0\.00s.*HTTP 500/);
-    expect(report).toContain("Result: FAILED — 1 of 9 checks failed.");
+    expect(report).toContain("Result: FAILED — 1 of 10 checks failed.");
   });
 
   it("fails when a route returns an empty page or a non-HTML body", async () => {
@@ -436,6 +441,21 @@ describe("check:live run", () => {
     const report = formatReport(summary);
     expect(report).toMatch(/\/settings\s+ERR\s+\d+\.\d{2}s.*Network error: connection refused/);
     expect(report).toMatch(/\/week\s+ERR\s+\d+\.\d{2}s.*Timed out after 10 ms/);
-    expect(report).toContain("Result: FAILED — 2 of 9 checks failed.");
+    expect(report).toContain("Result: FAILED — 3 of 10 checks failed.");
+  });
+});
+
+describe("security headers", () => {
+  const good = "default-src 'self'; script-src 'self' 'sha256-abc='; connect-src 'self'; frame-ancestors 'self'";
+  const check = (policy: string, sniff = "nosniff") => checkSecurityHeaders(new Headers({ "Content-Security-Policy": policy, "X-Content-Type-Options": sniff }));
+
+  it("passes only when outside code, connections, and frames are blocked", () => {
+    expect(check(good)).toBeNull();
+    expect(checkSecurityHeaders(new Headers())).toBe("No content security policy");
+    expect(check(good.replace(" 'sha256-abc='", " 'unsafe-inline'"))).toBe("The policy has no script hashes");
+    expect(check(good.replace("script-src 'self'", "script-src 'self' https://cdn.example"))).toBe("The policy allows outside scripts");
+    expect(check(good.replace("connect-src 'self'", "connect-src *"))).toBe("The policy allows outside connections");
+    expect(check(good.replace("; frame-ancestors 'self'", ""))).toBe("Any site may show the app in a frame");
+    expect(check(good, "")).toBe("No nosniff header");
   });
 });

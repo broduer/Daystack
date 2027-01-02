@@ -90,6 +90,10 @@ function mockOutcome(
 
 export async function POST(request: Request) {
   const cors = corsHeaders(request);
+  // A page on another site can send plain text without asking first, but not JSON.
+  if (!/^application\/json\b/i.test(request.headers.get("content-type") ?? "")) {
+    return NextResponse.json({ error: "Send a JSON body with text or an image." }, { status: 415, headers: cors });
+  }
   let body: unknown;
   try {
     body = await request.json();
