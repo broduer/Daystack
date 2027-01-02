@@ -43,7 +43,7 @@ export function RecoveredSections({
                         use === option ? "bg-accent text-accent-ink" : "text-muted hover:bg-white/[0.05] hover:text-ink",
                       )}
                     >
-                      {option ? (section.kind === "rows" ? "Add" : "Replace") : "Leave out"}
+                      {option ? (section.kind === "rows" || !replaces ? "Add" : "Replace") : "Leave out"}
                     </button>
                   ))}
                 </div>

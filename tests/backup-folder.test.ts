@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { emptyReset, serializeBackup } from "../lib/storage";
+import { addDays } from "../lib/dates";
 import {
   createBackupFolderStore,
   folderBackupFilename,
@@ -21,6 +23,7 @@ interface TestFolder {
   asked: number;
   failure: string | null;
   failOnClose: boolean;
+  changed: Map<string, number>;
   handle: BackupFolderHandle;
 }
 
@@ -33,6 +36,7 @@ function makeFolder(name = "Backups"): TestFolder {
     asked: 0,
     failure: null,
     failOnClose: false,
+    changed: new Map(),
     handle: {
       name,
       getFileHandle: async (file, options) => {
@@ -42,7 +46,10 @@ function makeFolder(name = "Backups"): TestFolder {
           files.set(file, "");
         }
         return {
-          getFile: async () => ({ size: new TextEncoder().encode(files.get(file)).length }),
+          getFile: async () => {
+            const text = files.get(file)!;
+            return { size: new TextEncoder().encode(text).length, lastModified: folder.changed.get(file) ?? 1, text: async () => text, slice: (start: number, end: number) => ({ text: async () => text.slice(start, end) }) };
+          },
           createWritable: async () => {
             let text = "";
             return {
@@ -56,6 +63,12 @@ function makeFolder(name = "Backups"): TestFolder {
           },
         };
       },
+      values: async function* () {
+        if (folder.failure) throw named(folder.failure);
+        yield { kind: "directory", name: "daystack-auto-2026-01-01.json" };
+        for (const name of [...files.keys()]) yield { kind: "file", name };
+      },
+      removeEntry: async (name) => { files.delete(name); },
       queryPermission: async () => folder.permission,
       requestPermission: async () => {
         folder.asked += 1;
@@ -193,5 +206,131 @@ describe("permission and failures", () => {
 
   it("rejects a saved record it cannot use", () => {
     for (const value of [undefined, null, "x", {}, { handle: {} }]) expect(parseBackupFolderRecord(value)).toBeNull();
+  });
+});
+
+const backup = (now: Date, device: string | null = null) => serializeBackup({ items: [], reset: emptyReset(now) }, now, { device });
+const MINE = "aaaaaaaaaaaa";
+const OTHER = "bbbbbbbbbbbb";
+
+describe("the saved files", () => {
+  async function connected() {
+    const { store } = makeStore();
+    const folder = makeFolder();
+    await store.choose(async () => folder.handle, file(DAY1, backup(DAY1, MINE)));
+    return { store, folder };
+  }
+
+  it("lists only Daystack backups, newest first, and says which device wrote them", async () => {
+    const { store, folder } = await connected();
+    folder.files.set("daystack-auto-2027-01-02.json", backup(DAY2, OTHER));
+    folder.files.set("daystack-auto-2026-12-30.json", backup(new Date(2026, 11, 30, 9)));
+    folder.files.set("daystack-auto-2026-12-29.json", "{ cut");
+    folder.files.set("daystack-backup-2026-12-28 (1).json", backup(new Date(2026, 11, 28, 9)));
+    for (const name of ["taxes.json", "daystack-auto-2027-02-31.json", "daystack-auto-2027-01-02.json.tmp", "my daystack-auto-2027-01-02.json"]) folder.files.set(name, "x");
+    const result = await store.list(MINE);
+    expect(result.ok && result.value.map(({ name, mine, kind, recognized }) => [name, mine, kind, recognized])).toEqual([
+      ["daystack-auto-2027-01-02.json", false, "auto", true],
+      ["daystack-auto-2027-01-01.json", true, "auto", true],
+      ["daystack-auto-2026-12-30.json", null, "auto", true],
+      ["daystack-auto-2026-12-29.json", null, "auto", false],
+      ["daystack-backup-2026-12-28 (1).json", null, "manual", true],
+    ]);
+  });
+
+  it("asks for access only from a click, and remembers a refusal", async () => {
+    const { store, folder } = await connected();
+    Object.assign(folder, { permission: "prompt", answer: "denied" });
+    expect(await store.allow()).toEqual({ ok: false, reason: "refused" });
+    expect((await store.read())?.problem).toBe("refused");
+    Object.assign(folder, { permission: "prompt", answer: "granted" });
+    expect(await store.allow()).toEqual({ ok: true, value: true });
+    expect((await store.read())?.problem).toBeNull();
+    folder.failure = "NotAllowedError";
+    expect(await store.list(MINE)).toEqual({ ok: false, reason: "permission" });
+    expect((await store.read())?.problem).toBe("permission");
+    folder.failure = "NotFoundError";
+    expect(await store.list(MINE)).toEqual({ ok: false, reason: "missing" });
+  });
+
+  it("opens a file, and explains one that is gone or too large", async () => {
+    const { store, folder } = await connected();
+    expect(await store.open("daystack-auto-2027-01-01.json")).toEqual({ ok: true, value: backup(DAY1, MINE) });
+    folder.files.set("daystack-auto-2026-12-30.json", "x".repeat(5 * 1024 * 1024 + 1));
+    expect(await store.open("daystack-auto-2026-12-30.json")).toEqual({ ok: false, reason: "too-large" });
+    expect(await store.open("daystack-auto-2026-12-01.json")).toEqual({ ok: false, reason: "gone" });
+    expect((await store.read())?.problem).toBeNull();
+    expect(await makeStore().store.open("x")).toEqual({ ok: false, reason: "not-connected" });
+  });
+});
+
+describe("tidying the folder", () => {
+  const nameFor = (now: Date) => folderBackupFilename(now);
+  async function filled() {
+    const { store } = makeStore();
+    const folder = makeFolder();
+    const now = new Date(2027, 2, 20, 9);
+    for (let back = 100; back > 0; back -= 1) folder.files.set(nameFor(addDays(now, -back)), backup(addDays(now, -back), MINE));
+    await store.choose(async () => folder.handle, file(now, backup(now, MINE)));
+    return { store, folder, now };
+  }
+
+  it("shows the files first and deletes nothing until asked", async () => {
+    const { store, folder, now } = await filled();
+    const plan = await store.planTidy(MINE, now);
+    expect(folder.files.size).toBe(101);
+    if (!plan.ok) throw new Error("no plan");
+    // 101 files: today, 30 days back, and the last day of December and January stay.
+    expect(plan.value).toHaveLength(101 - 31 - 2);
+    const names = plan.value.map((entry) => entry.name);
+    expect(names).not.toContain("daystack-auto-2026-12-31.json");
+    expect(names).not.toContain("daystack-auto-2027-01-31.json");
+    expect(names).not.toContain(nameFor(addDays(now, -30)));
+    expect(names).toContain(nameFor(addDays(now, -31)));
+    expect(await store.tidy(plan.value, MINE, now)).toMatchObject({ ok: true, value: { kept: [] } });
+    expect(folder.files.size).toBe(33);
+    expect(await store.planTidy(MINE, now)).toEqual({ ok: true, value: [] });
+  });
+
+  it("never deletes files it did not make, exported files, or files it cannot recognize", async () => {
+    const { store, folder, now } = await filled();
+    const safe = ["photo.json", "daystack-backup-2026-12-20.json", "daystack-auto-2026-12-20 copy.json"];
+    for (const name of safe) folder.files.set(name, backup(new Date(2026, 11, 20)));
+    folder.files.set("daystack-auto-2026-12-20.json", '{"my":"own notes"}');
+    const plan = await store.planTidy(MINE, now);
+    if (!plan.ok) throw new Error("no plan");
+    await store.tidy(plan.value, MINE, now);
+    for (const name of [...safe, "daystack-auto-2026-12-20.json"]) expect(folder.files.has(name), name).toBe(true);
+  });
+
+  it("keeps the newest file that can be read in full, and everything when none can", async () => {
+    const { store, folder, now } = await filled();
+    const cut = (name: string) => folder.files.set(name, folder.files.get(name)!.slice(0, 200));
+    cut("daystack-auto-2026-12-31.json");
+    for (const name of [...folder.files.keys()].filter((entry) => entry.includes("2027-01"))) cut(name);
+    const plan = await store.planTidy(MINE, now);
+    const names = plan.ok ? plan.value.map((entry) => entry.name) : [];
+    expect(names).toContain("daystack-auto-2026-12-31.json");
+    expect(names).not.toContain("daystack-auto-2026-12-30.json");
+    expect(names.some((name) => name.includes("2027-01"))).toBe(false);
+  });
+
+  it("keeps a monthly file for each device", async () => {
+    const { store, folder, now } = await filled();
+    folder.files.set("daystack-auto-2026-12-15-2.json", backup(new Date(2026, 11, 15), OTHER));
+    const plan = await store.planTidy(MINE, now);
+    expect(plan.ok && plan.value.some((entry) => entry.name === "daystack-auto-2026-12-15-2.json")).toBe(false);
+  });
+
+  it("leaves a file that was not shown or changed since", async () => {
+    const { store, folder, now } = await filled();
+    const plan = await store.planTidy(MINE, now);
+    if (!plan.ok) throw new Error("no plan");
+    const [changed, ...rest] = plan.value;
+    folder.changed.set(changed!.name, 2);
+    const hidden = rest.pop()!;
+    expect(await store.tidy([changed!, ...rest], MINE, now)).toMatchObject({ ok: true, value: { kept: [changed!.name] } });
+    expect(folder.files.has(changed!.name)).toBe(true);
+    expect(folder.files.has(hidden.name)).toBe(true);
   });
 });

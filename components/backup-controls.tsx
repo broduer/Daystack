@@ -17,6 +17,7 @@ import {
   type RecoveredBackup,
   type RecoveredSectionId,
 } from "@/lib/broken-backup";
+import { leftOutText, otherDeviceSummary, planOtherDevice } from "@/lib/other-device";
 import { damagedDataText } from "@/lib/damaged-data";
 import { useToast } from "@/components/ui/toast";
 import { useKeptActionToast } from "@/components/use-kept-action-toast";
@@ -71,6 +72,8 @@ interface PendingRestore {
   /** Set when the file is a backup that does not load as a whole. */
   recovered?: RecoveredBackup;
   chosen?: ReadonlySet<RecoveredSectionId>;
+  /** Set when the file is from another device: its date, and what was left out. */
+  other?: { from: string; leftOut: string };
 }
 
 const RESTORE_CHOICE_LABELS: Record<RestoreChoice, string> = { replace: "Replace", merge: "Merge", keep: "Keep" };
@@ -152,6 +155,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
   const [snoozeDraft, setSnoozeDraft] = React.useState<string | null>(null);
   // What the last export from this card had to leave out.
   const [exportProblems, setExportProblems] = React.useState<BackupExportProblem[]>([]);
+  const [addedFromOther, setAddedFromOther] = React.useState<{ from: string; lines: string[] } | null>(null);
   const snoozeDateId = React.useId();
 
   React.useEffect(() => {
@@ -348,9 +352,35 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       return;
     }
 
+    openText(file.name, raw);
+  };
+
+  const openText = (name: string, raw: string) => {
     const parsed = parseBackup(raw, new Date());
-    if (parsed) openRestore({ name: file.name }, parsed);
-    else openBrokenFile(file.name, raw);
+    if (parsed) openRestore({ name }, parsed);
+    else openBrokenFile(name, raw);
+  };
+
+  /** Shows what another device's file has that is missing here. */
+  const openOtherDevice = (from: string, raw: string) => {
+    let session: BackupRestoreSession;
+    try {
+      session = createRestoreSession(emptyParsedBackup(items, reset));
+    } catch {
+      previewFailed();
+      return;
+    }
+    const plan = planOtherDevice(raw, session.local);
+    if (!plan || (plan.recovered.sections.length === 0 && plan.recovered.unreadable.length > 0)) {
+      toast({ title: "Could not read the other device’s file", description: "It may be damaged or still copying. Nothing changed. Try again later, or open an older file.", tone: "danger" });
+      return;
+    }
+    const leftOut = leftOutText(plan);
+    if (plan.recovered.sections.length === 0) {
+      toast({ title: "Nothing to add", description: `This device already has everything from the other device’s file of ${from}.${leftOut ? ` ${leftOut}` : ""}` });
+      return;
+    }
+    setPending(withChosen({ name: "The other device’s file", session, other: { from, leftOut } }, plan.recovered, plan.chosen));
   };
 
   const previewFailed = () =>
@@ -480,6 +510,21 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       return;
     }
     if (restoring.daily) void dailyCopyStore.release();
+    if (restoring.other && restoring.recovered && restoring.chosen) {
+      const lines = otherDeviceSummary(restoring.recovered, restoring.chosen, restoring.session.local);
+      setAddedFromOther({ from: restoring.other.from, lines });
+      toast({
+        title: "Added from the other device",
+        description: `${lines.join(". ")}.${keptToken ? " Undo is kept for 24 hours in Settings." : ""}`,
+        tone: "success",
+        duration: 9000,
+        ...keptCopyActions("restore", keptToken, (token) => {
+          handleUndoRestore(token, restoreCopy);
+          setAddedFromOther(null);
+        }),
+      });
+      return;
+    }
     if (restoring.addText || restoring.recovered) {
       toast({
         title: restoring.recovered ? "Readable data restored" : "Rows added",
@@ -530,9 +575,11 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     <Modal
       open={pending !== null}
       onClose={closePending}
-      title={pending?.recovered ? "Recover data from this file?" : pending?.addText ? "Add rows from this file?" : "Restore this backup?"}
+      title={pending?.other ? "Add from the other device?" : pending?.recovered ? "Recover data from this file?" : pending?.addText ? "Add rows from this file?" : "Restore this backup?"}
       description={
-        pending?.recovered
+        pending?.other
+          ? `This is what its file of ${pending.other.from} has that is missing here.${pending.other.leftOut ? ` ${pending.other.leftOut}` : ""} Nothing on this device is removed or replaced. A card you deleted here can come back if this device no longer remembers that.`
+          : pending?.recovered
           ? `${pending.name} is damaged or cut off. Choose what to use from each section that can be read. Nothing is written until you press Restore chosen.`
           : pending?.addText
           ? `${pending.name}: ${pending.addText} Nothing on this device is removed or replaced.`
@@ -546,7 +593,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
             Cancel
           </Button>
           <Button variant="primary" onClick={confirmRestore} disabled={pending?.recovered && !restorePreview?.totals.total}>
-            {pending?.recovered ? "Restore chosen" : pending?.addText ? "Add rows" : "Restore backup"}
+            {pending?.other ? "Add chosen" : pending?.recovered ? "Restore chosen" : pending?.addText ? "Add rows" : "Restore backup"}
           </Button>
         </>
       }
@@ -557,7 +604,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
             <RecoveredSections recovered={pending.recovered} chosen={pending.chosen} local={pending.session.local} onChoose={chooseRecovered} />
           ) : null}
           <RestorePreview preview={restorePreview} {...(pending.recovered
-            ? { note: "Everything you leave out stays as it is. Undo is kept for 24 hours.", emptyText: "Nothing is chosen yet." }
+            ? { note: pending.other ? "Nothing is written until you press Add chosen. Undo is kept for 24 hours." : "Everything you leave out stays as it is. Undo is kept for 24 hours.", emptyText: "Nothing is chosen yet." }
             : pending.addText ? { note: "Nothing is written until you press Add rows. Undo is kept for 24 hours." } : {})} />
           {damaged.length > 0 && !pending.addText && !pending.recovered ? (
             <div role="group" aria-label="Damaged data on this device" className="rounded-2xl border border-warn/30 bg-warn/[0.07] px-3.5 py-3">
@@ -797,7 +844,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
         <p className="mt-2 text-[11px] leading-relaxed text-faint">
           Restore also opens an original data file, or a damaged or cut-off backup, and shows what can be read.
         </p>
-        <BackupFolderPanel disabled={!hydrated} />
+        <BackupFolderPanel disabled={!hydrated} added={addedFromOther} onOpen={openText} onAddFrom={openOtherDevice} />
         {dailyCopy !== undefined ? (
           <div role="group" aria-label="Daily copy" className={cn("mt-3.5 rounded-2xl border px-3.5 py-3", dailyCopy?.held ? "border-warn/30 bg-warn/[0.07]" : "border-line/70 bg-canvas/30")}>
             <p className={cn("text-xs font-bold", dailyCopy?.held ? "text-warn" : "text-ink")}>Daily copy</p>

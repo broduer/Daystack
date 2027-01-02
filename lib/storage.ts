@@ -322,6 +322,8 @@ export interface BackupExtras {
   shoppingTripArchive?: ShoppingTripArchive;
   /** Sections that could not be read, so a restore keeps the copy on the device. */
   unreadableSections?: string[];
+  /** A random mark that tells this device's files from another device's in a shared folder. */
+  device?: string | null;
 }
 
 export interface ParsedBackup extends PersistedState {
@@ -368,6 +370,7 @@ export function serializeBackup(
     {
       version: BACKUP_VERSION,
       exportedAt: now.toISOString(),
+      ...(extras.device ? { device: extras.device } : {}),
       // Near the top, so a file that is cut off later still says which sections are placeholders.
       ...(extras.unreadableSections?.length ? { unreadableSections: extras.unreadableSections } : {}),
       items: state.items,

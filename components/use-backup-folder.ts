@@ -6,13 +6,16 @@ import { useToast } from "@/components/ui/toast";
 import type { BackupExport } from "@/components/use-backup-tools";
 import {
   createBackupFolderStore,
+  type BackupFileAnswer,
   type BackupFolderFile,
   type BackupFolderPicker,
   type BackupFolderRecord,
   type BackupFolderResult,
 } from "@/lib/backup-folder";
+import type { SavedBackupFile } from "@/lib/backup-folder-files";
 import { BACKUP_HEALTH_STORAGE_KEY, backupHealthRecord, serializeBackupHealth } from "@/lib/backup-health";
 import { notifyBrowserStorageKey } from "@/lib/browser-storage";
+import { getDeviceId } from "@/lib/device-id";
 import { browserSingleRecordStorage } from "@/lib/single-record-db";
 import { writeLocalStorageValue } from "@/lib/storage-write";
 import type { PersistedState } from "@/lib/storage";
@@ -39,13 +42,13 @@ function getPicker(): BackupFolderPicker | null {
 }
 
 /** Builds the file, and after a save marks the backup as done when nothing is missing from it. */
-function folderExport(getItems: () => readonly Pick<Item, "source">[], exportBackup: () => BackupExport) {
+function folderExport(getItems: () => readonly Pick<Item, "source">[], exportBackup: (device?: string | null) => BackupExport) {
   let complete: Date | null = null;
   return {
     build: (): BackupFolderFile | null => {
       if (getItems().every((item) => item.source === "demo")) return null;
       const now = new Date();
-      const { text, problems } = exportBackup();
+      const { text, problems } = exportBackup(getDeviceId());
       complete = problems.length === 0 ? now : null;
       return { text, now };
     },
@@ -64,7 +67,7 @@ function folderExport(getItems: () => readonly Pick<Item, "source">[], exportBac
 interface BackupFolderRunnerOptions {
   hydrated: boolean;
   stateRef: { current: PersistedState };
-  exportBackup: () => BackupExport;
+  exportBackup: (device?: string | null) => BackupExport;
 }
 
 /** Saves today's file when the app opens, comes back into view, or stays open overnight. */
@@ -113,6 +116,57 @@ export function useBackupFolder(): BackupFolderState {
     };
   }, []);
   return state;
+}
+
+const READ_PROBLEMS: Record<Extract<BackupFileAnswer, { ok: false }>["reason"], { title: string; description: string }> = {
+  "not-connected": { title: "No backup folder is connected", description: "Choose a folder first." },
+  permission: { title: "Daystack may not open the folder", description: "Press Allow access, then try again." },
+  refused: { title: "Access was refused", description: "The folder was not opened and nothing changed." },
+  missing: { title: "The folder could not be found", description: "It may have been moved or deleted. Choose a folder again." },
+  failed: { title: "Could not read the folder", description: "Check that the folder is available on this device, then try again. Nothing changed." },
+  gone: { title: "That file is no longer in the folder", description: "It was moved or deleted. Nothing changed. Choose another file." },
+  "too-large": { title: "That backup is too large", description: "Daystack opens files up to 5 MB." },
+};
+
+/** Lists, opens, and tidies the saved files. Each one returns null after saying what went wrong. */
+export function useBackupFolderFiles() {
+  const { items, exportBackup } = useApp();
+  const { toast } = useToast();
+
+  return React.useMemo(() => {
+    const unwrap = <T,>(answer: { ok: true; value: T } | Extract<BackupFileAnswer, { ok: false }>): T | null => {
+      if (answer.ok) return answer.value;
+      toast({ ...READ_PROBLEMS[answer.reason], tone: "danger" });
+      return null;
+    };
+    return {
+      /** Call it from a click: the browser may have to ask for access first. */
+      show: async (): Promise<SavedBackupFile[] | null> => {
+        if (!unwrap(await backupFolderStore.allow())) return null;
+        // Access may have been missing when today's file was due.
+        const { build, finish } = folderExport(() => items, exportBackup);
+        finish(await backupFolderStore.saveIfDue(new Date(), build));
+        return unwrap(await backupFolderStore.list(getDeviceId()));
+      },
+      /** Lists again after another action, which already said what went wrong. */
+      list: async (): Promise<SavedBackupFile[] | null> => {
+        const answer = await backupFolderStore.list(getDeviceId());
+        return answer.ok ? answer.value : null;
+      },
+      open: async (name: string) => unwrap(await backupFolderStore.open(name)),
+      planTidy: async () => unwrap(await backupFolderStore.planTidy(getDeviceId(), new Date())),
+      tidy: async (shown: SavedBackupFile[]): Promise<void> => {
+        const result = unwrap(await backupFolderStore.tidy(shown, getDeviceId(), new Date()));
+        if (!result) return;
+        const files = (count: number) => `${count} ${count === 1 ? "file" : "files"}`;
+        toast(
+          result.kept.length === 0
+            ? { title: `Deleted ${files(result.deleted.length)}`, description: "The last 30 days and one file for each month are still in the folder.", tone: "success" }
+            : { title: `Deleted ${files(result.deleted.length)}, kept ${files(result.kept.length)}`, description: "The kept files changed since the list was shown, or could not be deleted.", tone: "danger" },
+        );
+      },
+    };
+  }, [items, exportBackup, toast]);
 }
 
 /** Choose, save, and stop actions with their messages. Choose and save must run from a click. */

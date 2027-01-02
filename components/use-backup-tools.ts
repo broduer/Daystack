@@ -72,7 +72,7 @@ export function useBackupTools({
   captureRestoreUndo,
   saveRestoreUndo,
 }: UseBackupToolsOptions) {
-  const exportBackup = React.useCallback((): BackupExport => {
+  const exportBackup = React.useCallback((device?: string | null): BackupExport => {
     const now = new Date();
     const current = stateRef.current;
     const reset = current.reset.weekKey === weekKey(now) ? current.reset : emptyReset(now);
@@ -81,7 +81,7 @@ export function useBackupTools({
       reminderHistory: getReminderEntries(),
       reviewMoveLog: getReviewEntries(),
     });
-    return { text: serializeBackup({ items: current.items, reset }, now, extras), problems };
+    return { text: serializeBackup({ items: current.items, reset }, now, { ...extras, device }), problems };
   }, [stateRef, getPantrySections, getReminderEntries, getReviewEntries]);
 
   const createRestoreSession = React.useCallback(

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { FolderDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { BackupFolderFiles } from "@/components/backup-folder-files";
 import { useBackupFolder, useBackupFolderActions } from "@/components/use-backup-folder";
 import type { BackupFolderProblem } from "@/lib/backup-folder";
 import { formatShortDate } from "@/lib/dates";
@@ -16,7 +17,18 @@ const PROBLEM_TEXT: Record<BackupFolderProblem, string> = {
 };
 
 /** One automatic backup file a day in a folder outside the browser. */
-export function BackupFolderPanel({ disabled }: { disabled: boolean }) {
+export function BackupFolderPanel({
+  disabled,
+  added,
+  onOpen,
+  onAddFrom,
+}: {
+  disabled: boolean;
+  /** What was last added from another device. */
+  added: { from: string; lines: string[] } | null;
+  onOpen: (name: string, text: string) => void;
+  onAddFrom: (date: string, text: string) => void;
+}) {
   const { supported, folder } = useBackupFolder();
   const { choose, saveNow, disconnect } = useBackupFolderActions();
   const [busy, setBusy] = React.useState(false);
@@ -45,7 +57,7 @@ export function BackupFolderPanel({ disabled }: { disabled: boolean }) {
             ? "Choose a folder, and Daystack saves one backup file there each day you open it. The files stay if you clear this browser."
             : `Saves one file a day to “${folder.handle.name}”. ${
                 folder.lastSavedAt && folder.lastFile ? `Last file: ${folder.lastFile}, ${formatShortDate(new Date(folder.lastSavedAt))}. ` : "No file saved yet. "
-              }Files are never deleted for you.`}
+              }Old files stay until you tidy the folder.`}
       </p>
       {problem ? <p role="status" className="mt-1.5 text-[11px] font-semibold leading-relaxed text-warn">{PROBLEM_TEXT[problem]}</p> : null}
       {supported ? (
@@ -66,6 +78,17 @@ export function BackupFolderPanel({ disabled }: { disabled: boolean }) {
               Stop folder backups
             </Button>
           ) : null}
+        </div>
+      ) : null}
+      {supported && folder && problem !== "missing" ? (
+        <BackupFolderFiles key={folder.handle.name} disabled={off} run={run} onOpen={onOpen} onAddFrom={onAddFrom} />
+      ) : null}
+      {added ? (
+        <div role="status" aria-label="Added from another device" className="mt-3 rounded-xl border border-accent/25 bg-accent/[0.06] px-3 py-2.5">
+          <p className="text-xs font-bold text-ink">Added from the other device’s file of {added.from}</p>
+          <ul className="mt-1 space-y-0.5 text-[11px] leading-relaxed text-muted">
+            {added.lines.map((line) => <li key={line} className="break-words">{line}</li>)}
+          </ul>
         </div>
       ) : null}
     </div>

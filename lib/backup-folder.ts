@@ -1,17 +1,29 @@
+import {
+  BACKUP_HEADER_BYTES,
+  isSameSavedFile,
+  parseBackupFilename,
+  parseBackupHeader,
+  planFolderTidy,
+  sortNewestFirst,
+  type SavedBackupFile,
+} from "./backup-folder-files";
 import { toDateInputValue } from "./dates";
 import type { SingleRecordStorage } from "./single-record-db";
+import { BACKUP_MAX_BYTES, parseBackup } from "./storage";
 
 type FolderPermission = "granted" | "denied" | "prompt";
 
 /** The parts of the File System Access API that this feature uses. */
 export interface BackupFileHandle {
   createWritable(): Promise<{ write(text: string): Promise<void>; close(): Promise<void>; abort?(): Promise<void> }>;
-  getFile(): Promise<{ size: number }>;
+  getFile(): Promise<{ size: number; lastModified: number; text(): Promise<string>; slice(start: number, end: number): { text(): Promise<string> } }>;
 }
 
 export interface BackupFolderHandle {
   name: string;
   getFileHandle(name: string, options?: { create?: boolean }): Promise<BackupFileHandle>;
+  values(): AsyncIterable<{ kind: "file" | "directory"; name: string }>;
+  removeEntry(name: string): Promise<void>;
   queryPermission?(options: { mode: "readwrite" }): Promise<FolderPermission>;
   requestPermission?(options: { mode: "readwrite" }): Promise<FolderPermission>;
 }
@@ -101,8 +113,57 @@ async function writeBackup(folder: BackupFolderHandle, name: string, text: strin
   if ((await file.getFile()).size !== new TextEncoder().encode(text).length) throw new Error("The backup file is not complete.");
 }
 
+export type BackupFolderAnswer<T> = { ok: true; value: T } | { ok: false; reason: BackupFolderProblem | "not-connected" };
+export type BackupFileAnswer = BackupFolderAnswer<string> | { ok: false; reason: "gone" | "too-large" };
+
+/** Every Daystack backup in the folder, newest first. Other files and folders are not looked at. */
+async function listBackups(record: BackupFolderRecord, device: string | null): Promise<SavedBackupFile[]> {
+  const names: string[] = [];
+  for await (const entry of record.handle.values()) if (entry.kind === "file" && parseBackupFilename(entry.name)) names.push(entry.name);
+  const readOne = async (name: string): Promise<SavedBackupFile | null> => {
+    const base = { name, ...parseBackupFilename(name)!, savedAt: null, size: 0, lastModified: 0, device: null, mine: name === record.lastFile || null, recognized: false };
+    try {
+      const file = await (await record.handle.getFileHandle(name)).getFile();
+      const header = parseBackupHeader(await file.slice(0, BACKUP_HEADER_BYTES).text());
+      const mine = base.mine ?? (header?.device && device ? header.device === device : null);
+      return { ...base, ...header, mine, size: file.size, lastModified: file.lastModified, recognized: header !== null };
+    } catch (error) {
+      const problem = problemFromError(error);
+      if (problem === "permission") throw error;
+      // It went away while the list was being made. Other trouble still shows the file.
+      return problem === "missing" ? null : base;
+    }
+  };
+  const files: SavedBackupFile[] = [];
+  for (let index = 0; index < names.length; index += 8) {
+    for (const file of await Promise.all(names.slice(index, index + 8).map(readOne))) if (file) files.push(file);
+  }
+  return sortNewestFirst(files);
+}
+
+async function planTidy(record: BackupFolderRecord, device: string | null, now: Date): Promise<SavedBackupFile[]> {
+  const plan = await planFolderTidy(await listBackups(record, device), now, async ({ name, size }) => {
+    if (size > BACKUP_MAX_BYTES) return false;
+    try {
+      return parseBackup(await (await (await record.handle.getFileHandle(name)).getFile()).text(), now) !== null;
+    } catch (error) {
+      if (problemFromError(error) === "permission") throw error;
+      return false;
+    }
+  });
+  return plan.filter((file) => file.name !== record.lastFile);
+}
+
 export interface BackupFolderStore {
   read(): Promise<BackupFolderRecord | null>;
+  /** Asks for access when the browser took it back. Call it from a click, before anything else. */
+  allow(): Promise<BackupFolderAnswer<true>>;
+  list(device: string | null): Promise<BackupFolderAnswer<SavedBackupFile[]>>;
+  open(name: string): Promise<BackupFileAnswer>;
+  /** The files a tidy would delete. Deletes nothing. */
+  planTidy(device: string | null, now: Date): Promise<BackupFolderAnswer<SavedBackupFile[]>>;
+  /** Deletes only files that were shown, did not change since, and can still go. */
+  tidy(shown: readonly SavedBackupFile[], device: string | null, now: Date): Promise<BackupFolderAnswer<{ deleted: string[]; kept: string[] }>>;
   /** Opens the folder picker and saves the first file. Call it from a click. */
   choose(picker: BackupFolderPicker, build: () => BackupFolderFile | null): Promise<BackupFolderResult>;
   /** Saves today's file when none was saved today, and never asks for anything. */
@@ -166,8 +227,70 @@ export function createBackupFolderStore(
     return (await handle.requestPermission?.({ mode: "readwrite" })) === "granted";
   };
 
+  const answer = async <T>(work: (record: BackupFolderRecord) => Promise<T>): Promise<BackupFolderAnswer<T>> => {
+    let record: BackupFolderRecord | null = null;
+    try {
+      record = await read();
+      return record ? { ok: true, value: await work(record) } : { ok: false, reason: "not-connected" };
+    } catch (error) {
+      console.warn("[daystack] Could not read the backup folder.", error);
+      const reason = problemFromError(error);
+      // "failed" says a save did not work, so a failed read must not set it.
+      if (record && reason !== "failed") await fail(record, reason).catch(() => undefined);
+      return { ok: false, reason };
+    }
+  };
+
   return {
     read: () => read().catch(() => null),
+    allow: async () => {
+      try {
+        const current = await read();
+        if (!current) return { ok: false, reason: "not-connected" };
+        const allowed = await ask(current.handle);
+        return await next(async (): Promise<BackupFolderAnswer<true>> => {
+          const record = (await read()) ?? current;
+          if (!allowed) {
+            await fail(record, "refused");
+            return { ok: false, reason: "refused" };
+          }
+          if (record.problem === "permission" || record.problem === "refused") await save({ ...record, problem: null });
+          return { ok: true, value: true };
+        });
+      } catch (error) {
+        console.warn("[daystack] The backup folder is not available.", error);
+        return { ok: false, reason: problemFromError(error) };
+      }
+    },
+    list: (device) => answer((record) => listBackups(record, device)),
+    open: async (name) => {
+      const result = await answer(async (record): Promise<BackupFileAnswer> => {
+        try {
+          const file = await (await record.handle.getFileHandle(name)).getFile();
+          if (file.size > BACKUP_MAX_BYTES) return { ok: false, reason: "too-large" };
+          return { ok: true, value: await file.text() };
+        } catch (error) {
+          if (problemFromError(error) === "missing") return { ok: false, reason: "gone" };
+          throw error;
+        }
+      });
+      return result.ok ? result.value : result;
+    },
+    planTidy: (device, now) => answer((record) => planTidy(record, device, now)),
+    tidy: (shown, device, now) => next(() => answer(async (record) => {
+      // Look again: another device may have changed the folder since the list was shown.
+      const plan = (await planTidy(record, device, now)).filter((file) => shown.some((entry) => isSameSavedFile(entry, file)));
+      const deleted: string[] = [];
+      for (const { name } of plan) {
+        try {
+          await record.handle.removeEntry(name);
+          deleted.push(name);
+        } catch (error) {
+          console.warn(`[daystack] Could not delete ${name}.`, error);
+        }
+      }
+      return { deleted, kept: shown.map((file) => file.name).filter((name) => !deleted.includes(name)) };
+    })),
     choose: (picker, build) => guard(async () => {
       let handle: BackupFolderHandle;
       try {
