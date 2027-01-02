@@ -630,6 +630,12 @@ test("week digest shows local overdue, due, loops, savings, and move log, and pr
     };
   });
 
+  // Open the sheet once while online so its code is loaded, as it is after one visit.
+  await openDigest.click();
+  await expect(page.locator("dialog[open]").getByRole("heading", { name: "Week digest print sheet" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+
   // Wait for hydration and link prefetch to settle before going offline.
   await page.waitForLoadState("networkidle");
   await page.waitForTimeout(200);
