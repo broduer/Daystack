@@ -19,12 +19,21 @@ import {
 } from "@/lib/broken-backup";
 import { DeviceDifferences } from "@/components/device-differences";
 import { getBrowserUndoStorage } from "@/lib/browser-storage";
-import { BACKUP_HEADER_BYTES, parseBackupHeader } from "@/lib/backup-folder-files";
+import { BACKUP_HEADER_BYTES, parseBackupHeader, type SavedBackupFile } from "@/lib/backup-folder-files";
 import { deepEqual } from "@/lib/deep-equal";
 import { deletedCardsFromBackup, readDeletedCards, saveDeletedCards } from "@/lib/deleted-cards";
 import { getDeviceId } from "@/lib/device-id";
 import { loadStoredRestoreUndo } from "@/lib/restore-undo";
-import { leftOutText, otherDeviceSummary, planOtherDevice, type OtherDevicePlan } from "@/lib/other-device";
+import { buildOtherDeviceRestore, isOtherDevicePlanEmpty, leftOutText, otherDevicePickLines, otherDeviceSummary, planOtherDevice, type OtherDevicePlan } from "@/lib/other-device";
+import { BACKUP_CHECK_STORAGE_KEY, checkBackupText, type BackupCheckRecord } from "@/lib/backup-check";
+import { readWithSavedKey } from "@/lib/backup-password";
+import { otherDeviceName, readDeviceNames } from "@/lib/device-names";
+import { isProtectedBackup, readProtectedBackup } from "@/lib/protected-backup";
+import { BackupPasswordPanel, PasswordPrompt, type LockedFile } from "@/components/backup-password";
+import { fileDate, fileDeviceName } from "@/components/backup-folder-files";
+import { OtherDeviceChanges } from "@/components/other-device-changes";
+import { backupPasswordStore } from "@/components/use-backup-password";
+import { learnDeviceName } from "@/components/use-device-names";
 import { damagedDataText } from "@/lib/damaged-data";
 import { useToast } from "@/components/ui/toast";
 import { useKeptActionToast } from "@/components/use-kept-action-toast";
@@ -50,7 +59,7 @@ import { notifyBrowserStorageKey, readBrowserStorageValue } from "@/lib/browser-
 import { emptyShoppingTripArchive } from "@/lib/shopping-trip-archive";
 import { emptyWeekDigestArchive } from "@/lib/week-digest-archive";
 import type { BackupExport } from "@/components/use-backup-tools";
-import { BACKUP_MAX_BYTES, backupFilename, parseBackup, type ParsedBackup } from "@/lib/storage";
+import { BACKUP_FILE_MAX_BYTES, BACKUP_MAX_BYTES, backupFilename, parseBackup, type ParsedBackup } from "@/lib/storage";
 import { writeLocalStorageValue } from "@/lib/storage-write";
 import {
   backupExportProblemText,
@@ -70,6 +79,28 @@ import {
 import { keptUndoFailureDescription, keptUndoOutcomeToast, type KeptUndoCopyMeta } from "@/lib/kept-undo";
 import { cn } from "@/lib/utils";
 
+/** Another device's file and what the person picked from it. */
+interface OtherPicks {
+  /** The name of the device, or an empty text. */
+  name: string;
+  /** When the file was made. */
+  from: string;
+  file: RecoveredBackup;
+  /** Marks of cards that device deleted. */
+  deletedByOther: readonly string[];
+  /** Cards where the other device's version is kept, also when it is finished there. */
+  theirs: ReadonlySet<string>;
+  /** Cards to delete here too. */
+  deleting: ReadonlySet<string>;
+  /** Sections the person left out. */
+  off: ReadonlySet<RecoveredSectionId>;
+}
+
+/** A locked file that waits for its password, and what to do with it then. */
+interface LockedOpen extends LockedFile {
+  then: { kind: "open" } | { kind: "add" | "check"; file: SavedBackupFile };
+}
+
 interface PendingRestore {
   name: string;
   session: BackupRestoreSession;
@@ -81,15 +112,9 @@ interface PendingRestore {
   recovered?: RecoveredBackup;
   chosen?: ReadonlySet<RecoveredSectionId>;
   /** Set when comparing with another device's file. */
-  other?: {
-    from: string;
-    file: RecoveredBackup;
-    plan: OtherDevicePlan;
-    /** Cards where the other device's version is kept. */
-    theirs: ReadonlySet<string>;
-    /** Sections the person left out. */
-    off: ReadonlySet<RecoveredSectionId>;
-  };
+  other?: OtherPicks & { plan: OtherDevicePlan };
+  /** The name of the other device that made the file, or an empty text. */
+  deviceName?: string;
   /** A whole restore of a file with another device's mark. "ask" waits for the person to agree. */
   foreign?: "ask" | "agreed";
   /** Deleted cards that the file remembers. */
@@ -123,10 +148,10 @@ function defaultRestoreChoices(parsed: ParsedBackup): RestoreChoices {
   return choices;
 }
 
-function keptVersionsText(plan: OtherDevicePlan, theirs: ReadonlySet<string>): string[] {
-  const titles = plan.differences.filter((entry) => theirs.has(entry.id)).map((entry) => entry.there.title);
-  return titles.length > 0 ? [`Kept the other device’s version: ${titles.slice(0, 5).join(", ")}${titles.length > 5 ? `, and ${titles.length - 5} more` : ""}`] : [];
-}
+/** The name of the device, or words for one without a name, to use in a sentence. */
+const inSentence = (name: string | undefined) => name || "the other device";
+
+const hasPicks = ({ theirs, plan }: { theirs: ReadonlySet<string>; plan: OtherDevicePlan }) => theirs.size > 0 || plan.deleting.length > 0;
 
 function pendingSummary(parsed: ParsedBackup): string {
   const present = backupSectionSummaries(parsed).filter((summary) => summary.count !== null);
@@ -183,11 +208,14 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
   const [snoozeDraft, setSnoozeDraft] = React.useState<string | null>(null);
   // What the last export from this card had to leave out.
   const [exportProblems, setExportProblems] = React.useState<BackupExportProblem[]>([]);
-  const [addedFromOther, setAddedFromOther] = React.useState<{ from: string; lines: string[] } | null>(null);
+  const [addedFromOther, setAddedFromOther] = React.useState<{ name: string; from: string; lines: string[] } | null>(null);
+  const [locked, setLocked] = React.useState<LockedOpen | null>(null);
+  const exportingRef = React.useRef(false);
   const dialogOpen = pending !== null;
-  const undoHoldsOther = React.useMemo(() => {
+  /** The name of the other device whose data Undo would bring back, or null. */
+  const undoHolds = React.useMemo(() => {
     const last = dialogOpen ? loadStoredRestoreUndo(getBrowserUndoStorage(), new Date()) : null;
-    return Boolean(last?.replacedByOther || last?.holdsOther);
+    return last?.replacedByOther || last?.holdsOther ? last.otherName || "another device" : null;
   }, [dialogOpen]);
   const snoozeDateId = React.useId();
 
@@ -229,17 +257,26 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     return () => window.clearTimeout(timer);
   }, [backupHealth]);
 
-  const handleExport = () => {
-    if (!hydrated) return;
+  const handleExport = async () => {
+    if (!hydrated || exportingRef.current) return;
+    exportingRef.current = true;
     const filename = backupFilename();
     let backup: BackupExport;
+    let file: { text: string; locked: boolean };
     try {
       backup = exportBackup();
+      file = await backupPasswordStore.lock(backup.text);
     } catch {
+      if ((await backupPasswordStore.state()) === "lost") {
+        toast({ title: "Could not lock the backup", description: "This browser lost the key for your password, so nothing was exported. Set the password again under Backup password.", tone: "danger", duration: 9000 });
+        return;
+      }
       toast({ title: "Could not export backup", description: "Your data could not be read. Check browser storage and try again.", tone: "danger" });
       return;
+    } finally {
+      exportingRef.current = false;
     }
-    const blob = new Blob([backup.text], { type: "application/json" });
+    const blob = new Blob([file.text], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -272,7 +309,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     }
     toast({
       title: "Backup downloaded",
-      description: `${cardCount(items.length)} saved to ${filename}.`,
+      description: `${cardCount(items.length)} saved to ${filename}.${file.locked ? " It opens only with your password." : ""}`,
       tone: "success",
     });
   };
@@ -364,12 +401,9 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     event.target.value = "";
     if (!file) return;
 
-    if (file.size > BACKUP_MAX_BYTES) {
-      toast({
-        title: "That backup is too large",
-        description: "Choose a Daystack backup file up to 5 MB.",
-        tone: "danger",
-      });
+    const tooLarge = () => toast({ title: "That backup is too large", description: "Choose a Daystack backup file up to 5 MB.", tone: "danger" });
+    if (file.size > BACKUP_FILE_MAX_BYTES) {
+      tooLarge();
       return;
     }
 
@@ -385,7 +419,64 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       return;
     }
 
-    openText(file.name, raw);
+    if (file.size > BACKUP_MAX_BYTES && !isProtectedBackup(raw)) tooLarge();
+    else void unlock(file.name, raw, { kind: "open" });
+  };
+
+  /** Goes on with a file at once, or asks for its password first. */
+  const unlock = async (name: string, raw: string, then: LockedOpen["then"]) => {
+    if (!isProtectedBackup(raw)) {
+      continueWith(name, raw, then);
+      return;
+    }
+    const file = readProtectedBackup(raw);
+    if (file === "newer") {
+      toast({ title: "This backup needs a newer Daystack", description: "Reload the page to update Daystack, then try again. Nothing changed.", tone: "danger" });
+      return;
+    }
+    if (file === "damaged") {
+      damagedLock(name, then);
+      return;
+    }
+    const again = await backupPasswordStore.openAgain(file);
+    if (again?.ok) continueWith(name, again.text, then);
+    else setLocked({ name, file, then });
+  };
+
+  const continueWith = (name: string, text: string, then: LockedOpen["then"]) => {
+    if (then.kind === "open") openText(name, text);
+    else if (then.kind === "add") openOtherDevice(then.file, text);
+    else saveCheck(then.file, checkBackupText(text, new Date()));
+  };
+
+  const damagedLock = (name: string, then: LockedOpen["then"]) => {
+    if (then.kind === "check") saveCheck(then.file, { result: "bad", holds: "It has a password and is damaged or cut off." });
+    else toast({ title: "This backup is damaged", description: `${name} has a password and is damaged or cut off, so it cannot be opened, not even in part. Nothing changed. Try an older file.`, tone: "danger", duration: 9000 });
+  };
+
+  /** Uses the key kept in this browser when it fits, so the check asks nothing for its own files. */
+  const checkNewest = async (file: SavedBackupFile, raw: string) => {
+    const read = await readWithSavedKey(raw, backupPasswordStore);
+    if (read === "locked") await unlock(file.name, raw, { kind: "check", file });
+    else if (read === "damaged") damagedLock(file.name, { kind: "check", file });
+    else saveCheck(file, checkBackupText(read.text, new Date()));
+  };
+
+  const saveCheck = (file: SavedBackupFile, found: Pick<BackupCheckRecord, "result" | "holds">) => {
+    const maker = file.kind === "manual" ? "Made with Export backup" : file.mine ? "This device" : file.mine === false ? fileDeviceName(readDeviceNames(), file) || "Another device" : "Daily file";
+    const record: BackupCheckRecord = {
+      ...found,
+      holds: `${found.holds}${file.locked && found.result === "good" ? " It opens only with its password." : ""}`,
+      checkedAt: new Date().toISOString(),
+      file: `${maker}, ${fileDate(file)}`,
+    };
+    const saved = JSON.stringify(record);
+    if (writeLocalStorageValue(BACKUP_CHECK_STORAGE_KEY, saved, { warnLabel: "[daystack] Could not save the backup check." })) notifyBrowserStorageKey(BACKUP_CHECK_STORAGE_KEY, saved);
+    toast(
+      record.result === "good"
+        ? { title: "Your newest backup can be restored", description: record.holds, tone: "success" }
+        : { title: record.result === "partial" ? "Your newest backup is damaged" : "Your newest backup cannot be restored", description: `${record.holds} Press Save now to make a new one.`, tone: "danger", duration: 9000 },
+    );
   };
 
   const openText = (name: string, raw: string) => {
@@ -394,14 +485,19 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       openBrokenFile(name, raw);
       return;
     }
-    const mark = parseBackupHeader(raw.slice(0, BACKUP_HEADER_BYTES))?.device;
+    const header = parseBackupHeader(raw.slice(0, BACKUP_HEADER_BYTES));
+    const mark = header?.device;
     // With only sample cards here there is nothing to lose, such as on a new phone.
     const foreign = mark && mark !== getDeviceId() ? (items.some((item) => item.source !== "demo") ? "ask" : "agreed") : undefined;
-    openRestore({ name, foreign, deletedCards: deletedCardsFromBackup(raw) }, parsed);
+    if (foreign) learnDeviceName(mark, header?.deviceName);
+    openRestore({ name, foreign, deviceName: foreign ? otherDeviceName(readDeviceNames(), mark) : "", deletedCards: deletedCardsFromBackup(raw) }, parsed);
   };
 
   /** Shows what another device's file has that is missing here. */
-  const openOtherDevice = (from: string, raw: string) => {
+  const openOtherDevice = (saved: SavedBackupFile, raw: string) => {
+    learnDeviceName(saved.device, parseBackupHeader(raw.slice(0, BACKUP_HEADER_BYTES))?.deviceName);
+    const name = otherDeviceName(readDeviceNames(), saved.device);
+    const from = fileDate(saved);
     let session: BackupRestoreSession;
     try {
       session = createRestoreSession(emptyParsedBackup(items, reset));
@@ -410,48 +506,52 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       return;
     }
     const file = readBrokenBackup(raw, new Date());
-    const next = file ? withOther({ name: "The other device’s file", session }, from, file, new Set(), new Set()) : null;
+    const next = file
+      ? withOther({ name: `The file of ${inSentence(name)}`, session }, { name, from, file, deletedByOther: deletedCardsFromBackup(raw), theirs: new Set(), deleting: new Set(), off: new Set() })
+      : null;
     const plan = next?.other?.plan;
-    const nothing = plan?.recovered.sections.length === 0 && plan.differences.length === 0;
+    const nothing = plan ? isOtherDevicePlanEmpty(plan) : true;
     if (!next || !plan || (nothing && plan.recovered.unreadable.length > 0)) {
-      toast({ title: "Could not read the other device’s file", description: "It may be damaged or still copying. Nothing changed. Try again later, or open an older file.", tone: "danger" });
+      toast({ title: `Could not read the file of ${inSentence(name)}`, description: "It may be damaged or still copying. Nothing changed. Try again later, or open an older file.", tone: "danger" });
       return;
     }
     if (nothing) {
       const leftOut = leftOutText(plan);
-      toast({ title: "Nothing to add", description: `This device already has everything from the other device’s file of ${from}.${leftOut ? ` ${leftOut}` : ""}` });
+      toast({ title: "Nothing to add", description: `This device already has everything from ${inSentence(name)}, file of ${from}.${leftOut ? ` ${leftOut}` : ""}` });
       return;
     }
     setPending(next);
   };
 
   /** The comparison again, after a choice or a change on this device. */
-  const withOther = (
-    current: PendingRestore,
-    from: string,
-    file: RecoveredBackup,
-    theirs: ReadonlySet<string>,
-    off: ReadonlySet<RecoveredSectionId>,
-  ): PendingRestore | null => {
-    const plan = planOtherDevice(file, current.session.local, new Date(), { deleted: readDeletedCards(), useTheirs: theirs });
+  const withOther = (current: PendingRestore, picks: OtherPicks): PendingRestore | null => {
+    const plan = planOtherDevice(picks.file, current.session.local, new Date(), {
+      deleted: readDeletedCards(),
+      useTheirs: picks.theirs,
+      deletedByOther: picks.deletedByOther,
+      deleteHere: picks.deleting,
+    });
     if (!plan) return null;
-    const chosen = new Set([...plan.chosen].filter((id) => !off.has(id)));
+    const chosen = new Set([...plan.chosen].filter((id) => !picks.off.has(id)));
     return {
       ...current,
       recovered: plan.recovered,
       chosen,
-      other: { from, file, plan, theirs, off },
-      session: { ...current.session, ...buildRecoveredRestore(plan.recovered, chosen, plan.local), addOnly: true },
+      other: { ...picks, plan },
+      session: { ...current.session, ...buildOtherDeviceRestore(plan, chosen), addOnly: true, deletedIds: plan.deleting },
     };
   };
 
-  const chooseVersion = (id: string, useTheirs: boolean) => {
+  /** Picks or leaves cards from the other device: "theirs" keeps its version, "deleting" deletes the card here. */
+  const pickCards = (kind: "theirs" | "deleting", ids: readonly string[], use: boolean) => {
     setPending((current) => {
       if (!current?.other) return current;
-      const theirs = new Set(current.other.theirs);
-      if (useTheirs) theirs.add(id);
-      else theirs.delete(id);
-      return withOther(current, current.other.from, current.other.file, theirs, current.other.off) ?? current;
+      const picked = new Set(current.other[kind]);
+      for (const id of ids) {
+        if (use) picked.add(id);
+        else picked.delete(id);
+      }
+      return withOther(current, { ...current.other, [kind]: picked }) ?? current;
     });
   };
 
@@ -463,7 +563,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
       const choices = defaultRestoreChoices(parsed);
       if (source.foreign) for (const id of SETTING_SECTIONS) if (choices[id]) choices[id] = "keep";
       const session = createRestoreSession(parsed, choices);
-      setPending({ ...source, session: source.foreign ? { ...session, fromOtherDevice: true } : session });
+      setPending({ ...source, session: source.foreign ? { ...session, fromOtherDevice: true, otherDeviceName: source.deviceName } : session });
     } catch {
       previewFailed();
     }
@@ -483,7 +583,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
         const off = new Set(current.other.off);
         if (use) off.delete(id);
         else off.add(id);
-        return withOther(current, current.other.from, current.other.file, current.other.theirs, off) ?? current;
+        return withOther(current, { ...current.other, off }) ?? current;
       }
       const chosen = new Set(current.chosen);
       if (use) chosen.add(id);
@@ -582,7 +682,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     const fresh = createRestoreSession(current.session.parsed, current.session.choices);
     if (deepEqual(fresh.local, current.session.local)) return null;
     const next: PendingRestore = { ...current, session: { ...current.session, local: fresh.local } };
-    if (current.other) return withOther(next, current.other.from, current.other.file, current.other.theirs, current.other.off) ?? next;
+    if (current.other) return withOther(next, current.other) ?? next;
     if (current.recovered && current.chosen) return withChosen(next, current.recovered, current.chosen);
     if (!current.rows) return next;
     const plan = planOriginalFileRestore(current.rows, fresh.local);
@@ -622,11 +722,11 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     if (restoring.other && restoring.recovered && restoring.chosen) {
       const lines = [
         ...otherDeviceSummary(restoring.recovered, restoring.chosen, restoring.other.plan.local),
-        ...keptVersionsText(restoring.other.plan, restoring.other.theirs),
+        ...otherDevicePickLines(restoring.other.plan, restoring.other.theirs, inSentence(restoring.other.name)),
       ];
-      setAddedFromOther({ from: restoring.other.from, lines });
+      setAddedFromOther({ name: inSentence(restoring.other.name), from: restoring.other.from, lines });
       toast({
-        title: restoring.other.theirs.size > 0 ? "Your choices are saved" : "Added from the other device",
+        title: hasPicks(restoring.other) ? "Your choices are saved" : `Added from ${inSentence(restoring.other.name)}`,
         description: `${lines.join(". ")}.${keptToken ? " Undo is kept for 24 hours in Settings." : ""}`,
         tone: "success",
         duration: 9000,
@@ -687,10 +787,10 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     <Modal
       open={pending !== null}
       onClose={closePending}
-      title={pending?.other ? "Add from the other device?" : pending?.recovered ? "Recover data from this file?" : pending?.addText ? "Add rows from this file?" : "Restore this backup?"}
+      title={pending?.other ? `Add from ${inSentence(pending.other.name)}?` : pending?.recovered ? "Recover data from this file?" : pending?.addText ? "Add rows from this file?" : "Restore this backup?"}
       description={
         pending?.other
-          ? `This is what its file of ${pending.other.from} has that is missing here.${leftOutText(pending.other.plan) ? ` ${leftOutText(pending.other.plan)}` : ""} Nothing on this device changes unless you pick the other version of a card.`
+          ? `This is what its file of ${pending.other.from} has that is missing here.${leftOutText(pending.other.plan) ? ` ${leftOutText(pending.other.plan)}` : ""} Nothing on this device changes unless you pick it.`
           : pending?.recovered
           ? `${pending.name} is damaged or cut off. Choose what to use from each section that can be read. Nothing is written until you press Restore chosen.`
           : pending?.addText
@@ -705,7 +805,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
             Cancel
           </Button>
           <Button variant="primary" onClick={confirmRestore} disabled={pending?.foreign === "ask" || (pending?.recovered && !restorePreview?.totals.total)}>
-            {pending?.other ? (pending.other.theirs.size > 0 ? "Save choices" : "Add chosen") : pending?.recovered ? "Restore chosen" : pending?.addText ? "Add rows" : "Restore backup"}
+            {pending?.other ? (hasPicks(pending.other) ? "Save choices" : "Add chosen") : pending?.recovered ? "Restore chosen" : pending?.addText ? "Add rows" : "Restore backup"}
           </Button>
         </>
       }
@@ -715,10 +815,26 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
           {pending.recovered && pending.chosen ? (
             <RecoveredSections recovered={pending.recovered} chosen={pending.chosen} local={pending.other?.plan.local ?? pending.session.local} onChoose={chooseRecovered} />
           ) : null}
-          {pending.other ? <DeviceDifferences differences={pending.other.plan.differences} theirs={pending.other.theirs} onChoose={chooseVersion} /> : null}
+          {pending.other ? (
+            <OtherDeviceChanges
+              name={inSentence(pending.other.name)}
+              finished={pending.other.plan.finished}
+              deletedThere={pending.other.plan.deletedThere}
+              theirs={pending.other.theirs}
+              deleting={pending.other.plan.deleting}
+              onFinish={(id, use) => pickCards("theirs", [id], use)}
+              onDelete={(id, use) => pickCards("deleting", [id], use)}
+              onAll={(use) => {
+                const plan = pending.other!.plan;
+                pickCards("theirs", plan.finished.map((entry) => entry.id), use);
+                pickCards("deleting", plan.deletedThere.map((item) => item.id), use);
+              }}
+            />
+          ) : null}
+          {pending.other ? <DeviceDifferences name={pending.other.name || "Other device"} differences={pending.other.plan.differences} theirs={pending.other.theirs} onChoose={(id, use) => pickCards("theirs", [id], use)} /> : null}
           {pending.foreign ? (
             <div role="group" aria-label="File from another device" className="rounded-2xl border border-warn/30 bg-warn/[0.07] px-3.5 py-3">
-              <p className="text-xs font-bold text-warn">This file is from another device</p>
+              <p className="text-xs font-bold text-warn">This file is from {pending.deviceName || "another device"}</p>
               <p className="mt-1 text-[11px] leading-relaxed text-muted">
                 Restoring it replaces the cards on this device. To keep them, cancel and use “Add what is missing” under Backup folder. Your settings stay unless you choose Replace. Files from before this browser was cleared also show this.
               </p>
@@ -738,9 +854,9 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
               ) : null}
             </div>
           ) : null}
-          {undoHoldsOther ? (
+          {undoHolds ? (
             <p className="rounded-2xl border border-warn/30 bg-warn/[0.07] px-3.5 py-3 text-[11px] leading-relaxed text-muted">
-              Your data here came from another device’s file less than a day ago. After this restore, Undo brings back that data, not what you had before it.
+              Your data here came from a file of {undoHolds} less than a day ago. After this restore, Undo brings back that data, not what you had before it.
             </p>
           ) : null}
           <RestorePreview preview={restorePreview} {...(pending.recovered
@@ -826,14 +942,32 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
     </Modal>
   );
 
+  const passwordPrompt = (
+    <PasswordPrompt
+      locked={locked}
+      onClose={() => setLocked(null)}
+      onOpened={(text) => {
+        if (!locked) return;
+        setLocked(null);
+        continueWith(locked.name, text, locked.then);
+      }}
+      onDamaged={() => {
+        if (!locked) return;
+        setLocked(null);
+        damagedLock(locked.name, locked.then);
+      }}
+    />
+  );
+
   if (variant === "compact") {
     return (
       <>
         {fileInput}
+        {passwordPrompt}
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={handleExport}
+            onClick={() => void handleExport()}
             disabled={!hydrated}
             className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-line bg-surface-2/60 px-2.5 text-[11.5px] font-semibold text-muted transition hover:border-line-strong hover:bg-surface-2 hover:text-ink disabled:opacity-50"
           >
@@ -858,6 +992,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
   return (
     <>
       {fileInput}
+      {passwordPrompt}
       <section aria-labelledby="backup-title" className="rounded-3xl border border-line bg-surface/60 p-4 sm:p-5">
         <div className="flex items-center justify-between gap-3">
           <h2 id="backup-title" className="text-[11px] font-bold uppercase tracking-[0.17em] text-faint">
@@ -963,7 +1098,7 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
           <Button
             variant="secondary"
             size="sm"
-            onClick={handleExport}
+            onClick={() => void handleExport()}
             disabled={!hydrated}
             className="h-11 px-3 text-[12.5px]"
           >
@@ -984,7 +1119,14 @@ export function BackupControls({ variant = "card" }: { variant?: "card" | "compa
         <p className="mt-2 text-[11px] leading-relaxed text-faint">
           Restore also opens an original data file, or a damaged or cut-off backup, and shows what can be read.
         </p>
-        <BackupFolderPanel disabled={!hydrated} added={addedFromOther} onOpen={openText} onAddFrom={openOtherDevice} />
+        <BackupPasswordPanel disabled={!hydrated} />
+        <BackupFolderPanel
+          disabled={!hydrated}
+          added={addedFromOther}
+          onOpen={(name, text) => void unlock(name, text, { kind: "open" })}
+          onAddFrom={(file, text) => void unlock(file.name, text, { kind: "add", file })}
+          onCheck={(file, text) => void checkNewest(file, text)}
+        />
         {dailyCopy !== undefined ? (
           <div role="group" aria-label="Daily copy" className={cn("mt-3.5 rounded-2xl border px-3.5 py-3", dailyCopy?.held ? "border-warn/30 bg-warn/[0.07]" : "border-line/70 bg-canvas/30")}>
             <p className={cn("text-xs font-bold", dailyCopy?.held ? "text-warn" : "text-ink")}>Daily copy</p>

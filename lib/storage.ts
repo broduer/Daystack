@@ -67,6 +67,8 @@ export const STORAGE_KEY = "daystack:v1";
 export const STORAGE_VERSION = 1;
 export const BACKUP_VERSION = 6;
 export const BACKUP_MAX_BYTES = 5_000_000;
+/** A file with a password is about a third larger than the backup inside it. */
+export const BACKUP_FILE_MAX_BYTES = Math.ceil(BACKUP_MAX_BYTES * 1.4);
 
 const isoString = z.string().refine((value) => !Number.isNaN(new Date(value).getTime()), {
   message: "Invalid date",
@@ -324,6 +326,8 @@ export interface BackupExtras {
   unreadableSections?: string[];
   /** A random mark that tells this device's files from another device's in a shared folder. */
   device?: string | null;
+  /** The name the person gave this device. */
+  deviceName?: string;
   /** Marks of deleted cards, so a restore does not forget them. */
   deletedCards?: string[];
 }
@@ -372,7 +376,7 @@ export function serializeBackup(
     {
       version: BACKUP_VERSION,
       exportedAt: now.toISOString(),
-      ...(extras.device ? { device: extras.device } : {}),
+      ...(extras.device ? { device: extras.device, ...(extras.deviceName ? { deviceName: extras.deviceName } : {}) } : {}),
       // Near the top, so a file that is cut off later still says which sections are placeholders.
       ...(extras.unreadableSections?.length ? { unreadableSections: extras.unreadableSections } : {}),
       items: state.items,

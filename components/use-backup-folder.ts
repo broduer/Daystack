@@ -7,12 +7,14 @@ import type { BackupExport } from "@/components/use-backup-tools";
 import {
   createBackupFolderStore,
   type BackupFileAnswer,
+  type BackupFolderBuild,
   type BackupFolderFile,
   type BackupFolderPicker,
   type BackupFolderRecord,
   type BackupFolderResult,
 } from "@/lib/backup-folder";
 import type { SavedBackupFile } from "@/lib/backup-folder-files";
+import { backupPasswordStore } from "@/components/use-backup-password";
 import { BACKUP_HEALTH_STORAGE_KEY, backupHealthRecord, serializeBackupHealth } from "@/lib/backup-health";
 import { notifyBrowserStorageKey } from "@/lib/browser-storage";
 import { getDeviceId } from "@/lib/device-id";
@@ -33,6 +35,7 @@ const backupFolderStore = createBackupFolderStore(
   () => browserSingleRecordStorage<BackupFolderRecord>("daystack-backup-folder", "folders"),
   () => window.dispatchEvent(new Event(CHANGE_EVENT)),
   runInOneTab,
+  backupPasswordStore,
 );
 
 function getPicker(): BackupFolderPicker | null {
@@ -45,12 +48,12 @@ function getPicker(): BackupFolderPicker | null {
 function folderExport(getItems: () => readonly Pick<Item, "source">[], exportBackup: (device?: string | null) => BackupExport) {
   let complete: Date | null = null;
   return {
-    build: (): BackupFolderFile | null => {
+    build: async (): Promise<BackupFolderFile | null> => {
       if (getItems().every((item) => item.source === "demo")) return null;
       const now = new Date();
       const { text, problems } = exportBackup(getDeviceId());
       complete = problems.length === 0 ? now : null;
-      return { text, now };
+      return { text: (await backupPasswordStore.lock(text)).text, now };
     },
     finish: (result: BackupFolderResult): BackupFolderResult => {
       if (result === "saved" && complete) {
@@ -153,6 +156,19 @@ export function useBackupFolderFiles() {
         const answer = await backupFolderStore.list(getDeviceId());
         return answer.ok ? answer.value : null;
       },
+      /** The newest file in the folder, for the monthly check. Call it from a click. */
+      newest: async (): Promise<{ file: SavedBackupFile; text: string } | null> => {
+        if (!unwrap(await backupFolderStore.allow())) return null;
+        const files = unwrap(await backupFolderStore.list(getDeviceId()));
+        if (!files) return null;
+        const file = files[0];
+        if (!file) {
+          toast({ title: "There is no backup to check", description: "Press Save now to make the first one." });
+          return null;
+        }
+        const text = unwrap(await backupFolderStore.open(file.name));
+        return text === null ? null : { file, text };
+      },
       open: async (name: string) => unwrap(await backupFolderStore.open(name)),
       planTidy: async () => unwrap(await backupFolderStore.planTidy(getDeviceId(), new Date())),
       tidy: async (shown: SavedBackupFile[]): Promise<void> => {
@@ -182,7 +198,7 @@ export function useBackupFolderActions() {
       else if (result === "missing") toast({ title: "The folder could not be found", description: "It may have been moved or deleted. Choose a folder again.", tone: "danger" });
       else if (result === "permission" || result === "failed") toast({ title: "Could not save to the folder", description: "Check that the folder still exists and has space, then try again.", tone: "danger" });
     };
-    const run = async (work: (build: () => BackupFolderFile | null) => Promise<BackupFolderResult>) => {
+    const run = async (work: (build: BackupFolderBuild) => Promise<BackupFolderResult>) => {
       const { build, finish } = folderExport(() => items, exportBackup);
       tell(finish(await work(build)));
     };
@@ -190,6 +206,12 @@ export function useBackupFolderActions() {
       choose: () => {
         const picker = getPicker();
         return picker ? run((build) => backupFolderStore.choose(picker, build)) : Promise.resolve();
+      },
+      /** Writes today's file again after the password changed. True when a folder has the new file. */
+      replaceToday: async (): Promise<boolean> => {
+        if (!(await backupFolderStore.read())) return false;
+        const { build, finish } = folderExport(() => items, exportBackup);
+        return finish(await backupFolderStore.saveNow(build)) === "saved";
       },
       saveNow: () => run((build) => backupFolderStore.saveNow(build)),
       disconnect: async () => {

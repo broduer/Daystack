@@ -4,7 +4,11 @@ import * as React from "react";
 import { FolderDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BackupFolderFiles } from "@/components/backup-folder-files";
-import { useBackupFolder, useBackupFolderActions } from "@/components/use-backup-folder";
+import { useBackupFolder, useBackupFolderActions, useBackupFolderFiles } from "@/components/use-backup-folder";
+import { BackupCheck } from "@/components/backup-check";
+import { DeviceNameField } from "@/components/device-name-field";
+import { nameThisDevice, useDeviceNames } from "@/components/use-device-names";
+import type { SavedBackupFile } from "@/lib/backup-folder-files";
 import type { BackupFolderProblem } from "@/lib/backup-folder";
 import { formatShortDate } from "@/lib/dates";
 import { cn } from "@/lib/utils";
@@ -22,15 +26,19 @@ export function BackupFolderPanel({
   added,
   onOpen,
   onAddFrom,
+  onCheck,
 }: {
   disabled: boolean;
   /** What was last added from another device. */
-  added: { from: string; lines: string[] } | null;
+  added: { name: string; from: string; lines: string[] } | null;
   onOpen: (name: string, text: string) => void;
-  onAddFrom: (date: string, text: string) => void;
+  onAddFrom: (file: SavedBackupFile, text: string) => void;
+  onCheck: (file: SavedBackupFile, text: string) => void;
 }) {
   const { supported, folder } = useBackupFolder();
-  const { choose, saveNow, disconnect } = useBackupFolderActions();
+  const { choose, saveNow, replaceToday, disconnect } = useBackupFolderActions();
+  const { newest } = useBackupFolderFiles();
+  const names = useDeviceNames();
   const [busy, setBusy] = React.useState(false);
 
   const run = (work: () => Promise<void>) => {
@@ -81,11 +89,31 @@ export function BackupFolderPanel({
         </div>
       ) : null}
       {supported && folder && problem !== "missing" ? (
+        <>
+        <BackupCheck disabled={off} onCheck={() => run(async () => {
+          const found = await newest();
+          if (found) onCheck(found.file, found.text);
+        })} />
         <BackupFolderFiles key={folder.handle.name} disabled={off} run={run} onOpen={onOpen} onAddFrom={onAddFrom} />
+        <div role="group" aria-label="This device" className="mt-3 border-t border-line/60 pt-3">
+          <p className="break-words text-xs font-bold text-ink">This device{names.own ? `: ${names.own}` : ""}</p>
+          <DeviceNameField
+            label="Name this device"
+            name={names.own}
+            hint="Your other devices see this name in your files. In a file with a password, the name is locked too."
+            placeholder="Laptop"
+            onSave={(name) => {
+              const saved = nameThisDevice(name);
+              if (saved) void replaceToday();
+              return saved;
+            }}
+          />
+        </div>
+        </>
       ) : null}
       {added ? (
         <div role="status" aria-label="Added from another device" className="mt-3 rounded-xl border border-accent/25 bg-accent/[0.06] px-3 py-2.5">
-          <p className="text-xs font-bold text-ink">Added from the other device’s file of {added.from}</p>
+          <p className="text-xs font-bold text-ink">Added from {added.name}, file of {added.from}</p>
           <ul className="mt-1 space-y-0.5 text-[11px] leading-relaxed text-muted">
             {added.lines.map((line) => <li key={line} className="break-words">{line}</li>)}
           </ul>

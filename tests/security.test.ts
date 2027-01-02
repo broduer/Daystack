@@ -64,7 +64,7 @@ describe("the Undo copy of a restore", () => {
     const loaded = parseRestoreUndo(serializeRestoreUndo(full), NOW)!;
     expect(loaded.holdsOther).toBe(true);
     expect(loaded.replacedByOther).toBeUndefined();
-    expect(restoreKeptUndoCopyMeta({ cardCount: 1, holdsOther: true }).notice.message).toContain("another device’s data");
+    expect(restoreKeptUndoCopyMeta({ cardCount: 1, holdsOther: true }).notice.message).toContain("with data from another device");
     expect(restoreKeptUndoCopyMeta({ cardCount: 1 }).notice.message).toBe("Restore backup (1 card) is kept for Undo for 24 hours.");
   });
 });

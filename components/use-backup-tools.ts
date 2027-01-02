@@ -22,7 +22,8 @@ import type { PantryStoredSections } from "@/lib/pantry-store";
 import type { PantryWeekPlan } from "@/lib/pantry-week-plan";
 import type { ShoppingOrderState } from "@/lib/shopping-order";
 import type { ReminderHistoryEntry } from "@/lib/reminder-history";
-import { readDeletedCards } from "@/lib/deleted-cards";
+import { deletedCardMark, readDeletedCards, saveDeletedCards } from "@/lib/deleted-cards";
+import { readDeviceNames } from "@/lib/device-names";
 import type { RestoreUndoRecord } from "@/lib/restore-undo";
 import type { ReviewMoveLogEntry } from "@/lib/review-log";
 import { clearStoredShoppingTripDraft, clearStoredShoppingTripSummary } from "@/lib/shopping-trip";
@@ -82,7 +83,10 @@ export function useBackupTools({
       reminderHistory: getReminderEntries(),
       reviewMoveLog: getReviewEntries(),
     });
-    return { text: serializeBackup({ items: current.items, reset }, now, { ...extras, device, deletedCards: readDeletedCards() }), problems };
+    // A card that came back, for example by Undo, is not told to another device as deleted.
+    const here = new Set(current.items.map((item) => deletedCardMark(item.id)));
+    const deletedCards = readDeletedCards().filter((mark) => !here.has(mark));
+    return { text: serializeBackup({ items: current.items, reset }, now, { ...extras, device, deviceName: readDeviceNames().own, deletedCards }), problems };
   }, [stateRef, getPantrySections, getReminderEntries, getReviewEntries]);
 
   const createRestoreSession = React.useCallback(
@@ -112,7 +116,7 @@ export function useBackupTools({
       let before: RestoreUndoRecord | null;
       try {
         before = session.status === "open" ? captureRestoreUndo() : null;
-        if (before && session.fromOtherDevice) before = { ...before, replacedByOther: true };
+        if (before && session.fromOtherDevice) before = { ...before, replacedByOther: true, ...(session.otherDeviceName ? { otherName: session.otherDeviceName } : {}) };
       } catch {
         return null;
       }
@@ -146,6 +150,7 @@ export function useBackupTools({
         },
       });
       if (!result) return null;
+      if (session.deletedIds?.length) saveDeletedCards([...session.deletedIds.map(deletedCardMark), ...readDeletedCards()]);
       if (before) saveRestoreUndo(before);
       return result.count;
     },

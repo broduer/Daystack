@@ -8,8 +8,10 @@ import {
   type SavedBackupFile,
 } from "./backup-folder-files";
 import { toDateInputValue } from "./dates";
+import { isProtectedBackup } from "./protected-backup";
 import type { SingleRecordStorage } from "./single-record-db";
-import { BACKUP_MAX_BYTES, parseBackup } from "./storage";
+import { readWithSavedKey, type BackupPasswordStore } from "./backup-password";
+import { BACKUP_FILE_MAX_BYTES, BACKUP_MAX_BYTES, parseBackup } from "./storage";
 
 type FolderPermission = "granted" | "denied" | "prompt";
 
@@ -39,6 +41,9 @@ export interface BackupFolderRecord {
 }
 
 export type BackupFolderResult = "saved" | "not-due" | "not-connected" | "cancelled" | "nothing-to-save" | BackupFolderProblem;
+
+/** Makes today's file. Null when there is nothing to save. */
+export type BackupFolderBuild = () => BackupFolderFile | null | Promise<BackupFolderFile | null>;
 
 export type BackupFolderPicker = () => Promise<BackupFolderHandle>;
 
@@ -141,11 +146,15 @@ async function listBackups(record: BackupFolderRecord, device: string | null): P
   return sortNewestFirst(files);
 }
 
-async function planTidy(record: BackupFolderRecord, device: string | null, now: Date): Promise<SavedBackupFile[]> {
+type Passwords = Pick<BackupPasswordStore, "openWithSavedKey"> | null;
+
+async function planTidy(record: BackupFolderRecord, device: string | null, now: Date, passwords: Passwords): Promise<SavedBackupFile[]> {
   const plan = await planFolderTidy(await listBackups(record, device), now, async ({ name, size }) => {
-    if (size > BACKUP_MAX_BYTES) return false;
+    if (size > BACKUP_FILE_MAX_BYTES) return false;
     try {
-      return parseBackup(await (await (await record.handle.getFileHandle(name)).getFile()).text(), now) !== null;
+      const read = await readWithSavedKey(await (await (await record.handle.getFileHandle(name)).getFile()).text(), passwords);
+      if (read === "locked") return "locked";
+      return read !== "damaged" && parseBackup(read.text, now) !== null;
     } catch (error) {
       if (problemFromError(error) === "permission") throw error;
       return false;
@@ -165,11 +174,11 @@ export interface BackupFolderStore {
   /** Deletes only files that were shown, did not change since, and can still go. */
   tidy(shown: readonly SavedBackupFile[], device: string | null, now: Date): Promise<BackupFolderAnswer<{ deleted: string[]; kept: string[] }>>;
   /** Opens the folder picker and saves the first file. Call it from a click. */
-  choose(picker: BackupFolderPicker, build: () => BackupFolderFile | null): Promise<BackupFolderResult>;
+  choose(picker: BackupFolderPicker, build: BackupFolderBuild): Promise<BackupFolderResult>;
   /** Saves today's file when none was saved today, and never asks for anything. */
-  saveIfDue(now: Date, build: () => BackupFolderFile | null): Promise<BackupFolderResult>;
+  saveIfDue(now: Date, build: BackupFolderBuild): Promise<BackupFolderResult>;
   /** Asks for access again when needed, then saves. Call it from a click. */
-  saveNow(build: () => BackupFolderFile | null): Promise<BackupFolderResult>;
+  saveNow(build: BackupFolderBuild): Promise<BackupFolderResult>;
   disconnect(): Promise<boolean>;
 }
 
@@ -179,6 +188,7 @@ export function createBackupFolderStore(
   getStorage: () => SingleRecordStorage<BackupFolderRecord> | null,
   onChange: () => void = () => {},
   runExclusive: RunExclusive = (work) => work(),
+  passwords: Passwords = null,
 ): BackupFolderStore {
   let queue: Promise<unknown> = Promise.resolve();
   const next = <T>(work: () => Promise<T>): Promise<T> => {
@@ -197,9 +207,9 @@ export function createBackupFolderStore(
     if (record.problem !== problem) await save({ ...record, problem });
     return problem;
   };
-  const write = async (record: BackupFolderRecord, build: () => BackupFolderFile | null): Promise<BackupFolderResult> => {
+  const write = async (record: BackupFolderRecord, build: BackupFolderBuild): Promise<BackupFolderResult> => {
     try {
-      const file = build();
+      const file = await build();
       if (!file) {
         if (record.problem) await save({ ...record, problem: null });
         return "nothing-to-save";
@@ -269,8 +279,10 @@ export function createBackupFolderStore(
           // Only files that the list can show may be opened.
           if (!parseBackupFilename(name)) return { ok: false, reason: "gone" };
           const file = await (await record.handle.getFileHandle(name)).getFile();
-          if (file.size > BACKUP_MAX_BYTES) return { ok: false, reason: "too-large" };
-          return { ok: true, value: await file.text() };
+          if (file.size > BACKUP_FILE_MAX_BYTES) return { ok: false, reason: "too-large" };
+          const text = await file.text();
+          if (file.size > BACKUP_MAX_BYTES && !isProtectedBackup(text)) return { ok: false, reason: "too-large" };
+          return { ok: true, value: text };
         } catch (error) {
           if (problemFromError(error) === "missing") return { ok: false, reason: "gone" };
           throw error;
@@ -278,10 +290,10 @@ export function createBackupFolderStore(
       });
       return result.ok ? result.value : result;
     },
-    planTidy: (device, now) => answer((record) => planTidy(record, device, now)),
+    planTidy: (device, now) => answer((record) => planTidy(record, device, now, passwords)),
     tidy: (shown, device, now) => next(() => answer(async (record) => {
       // Look again: another device may have changed the folder since the list was shown.
-      const plan = (await planTidy(record, device, now)).filter((file) => shown.some((entry) => isSameSavedFile(entry, file)));
+      const plan = (await planTidy(record, device, now, passwords)).filter((file) => shown.some((entry) => isSameSavedFile(entry, file)));
       const deleted: string[] = [];
       for (const { name } of plan) {
         try {
