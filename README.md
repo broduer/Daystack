@@ -103,7 +103,13 @@ Press **Start focus** to get one card at a time with a countdown timer, **Pause 
 
 **Damaged saved data:** when a saved section cannot be fully read, Daystack opens every readable row and keeps the original text under `daystack:damaged-original:<section>:v1` (`daystack:damaged-cards:v1` for cards) before any store loads, so later changes cannot replace it. Week and Settings show **Some saved data could not be read** with the number of unreadable rows. **Download** saves the original as a file, and **Delete** removes the kept original after a confirmation, with an Undo in its message. If storage is too full to keep an original, the data stays where it is and the card offers **Repair** instead. A single setting or plan that cannot be read starts from its default, because it has no rows to keep.
 
-**Add rows from an original file:** **Restore** also opens a downloaded original, or a damaged or cut-off backup. It finds the first list in the file, shows how many rows can be read, added, or are already here, and adds only the new ones. Nothing on the device is removed or replaced, an open shopping trip stays open, and Undo is kept for 24 hours. `lib/original-data-file.ts` recognizes the section from its rows, so a renamed file works.
+**Add rows from an original file:** **Restore** also opens a downloaded original, even one that was cut off. It shows how many rows can be read, added, or are already here, and adds only the new ones. Nothing on the device is removed or replaced, an open shopping trip stays open, and Undo is kept for 24 hours. `lib/original-data-file.ts` recognizes the section from its rows, so a renamed file works.
+
+**Backup folder:** in browsers with a folder picker (Chrome and Edge), the Backup card on Week can connect a folder outside the browser. Daystack saves `daystack-auto-<date>.json` there once each calendar day it is open. It checks the file size after writing, never replaces a file this device did not write (a second file gets `-2`), and never deletes files. If the browser takes permission back, a message offers **Allow**; the app never opens the browser's question without a click, and after a refusal it only shows a note. A complete save counts as a backup for the reminder. `lib/backup-folder.ts` holds the rules, the folder is remembered in IndexedDB, and a Web Lock stops two tabs from saving at once.
+
+**Recover a broken backup:** **Restore** also reads a damaged or cut-off backup section by section. Each section ends where the next begins, so one broken row or value does not spoil the rest. The dialog says what was found, what could not be read, and what the file does not have. Lists start on **Add** and never replace rows; settings and plans that would replace something start on **Leave out**. Undo is kept for 24 hours. `lib/broken-backup.ts` does the reading.
+
+**Storage check:** Settings shows how much browser space Daystack uses and what takes it. It warns at 80% (**getting low**) and 95% (**almost gone**) of an estimated limit, with a message on any screen and advice for the largest group. A save that really fails always shows **Storage is full**, until a save works again.
 
 **Daily copy:** each day the app is opened, it keeps one copy of all data in IndexedDB, apart from local storage. The Backup card on Week shows its date and card count, and **Review daily copy** opens the normal restore preview. If the saved cards are gone when the app opens, the copy is held, a message points to it, and **Start new copies** releases it. New copies also wait while a damaged original is kept, and a copy is never made from an empty or demo-only list. Reset All deletes it.
 
@@ -794,7 +800,9 @@ Production for the trip archive backup, item history clear, and snooze choices r
 
 Production for the previous Week digest round was deployed to [daystack.freebuff.site](https://daystack.freebuff.site) and inspected as published at `2027-01-01T05:33:28.587Z`. The local Worker returned HTTP 200 for `/week`. `npm run check:live` passed 9 of 9 route and endpoint checks. The live checks do not exercise the digest interactions.
 
-- This round adds readable rows with kept originals in every section, adding rows from an original or cut-off file, a daily copy in IndexedDB, and a phone header whose parts no longer touch from 320px up. `npm test` passed 1216 tests in 149 files; `npm run typecheck` passed; all 159 Playwright tests passed at 390px in one run with three workers.
+- This round adds the backup folder, section-by-section recovery of broken backups, and the storage check. The folder tests use a real folder handle from the browser's private file area with a stand-in picker and permission answers; the system picker window itself is not tested. The recovery tests cut a full backup every 7 characters and put a wrong character at every 11th place. `npm test` passed 1240 tests in 152 files; `npm run typecheck` passed; all 168 Playwright tests passed at 390px in one run with three workers.
+
+- The daily copy round added readable rows with kept originals in every section, adding rows from an original or cut-off file, a daily copy in IndexedDB, and a phone header whose parts no longer touch from 320px up. `npm test` passed 1216 tests in 149 files; `npm run typecheck` passed; all 159 Playwright tests passed at 390px in one run with three workers.
 
 - The damaged data round added the damaged data card with download, repair, and Undo, checks on every saved section during export, exact Undo for damaged data after Restore, Reset All, and Load Demo, and cards that survive one bad card. `npm test` passed 1195 tests in 147 files; `npm run typecheck` passed; all 151 Playwright tests passed at 390px in one run with three workers.
 
@@ -935,14 +943,19 @@ The earlier deploy from this round (`2026-12-29T04:16:12Z`, request `daystack-re
 
 ## Next follow-up ideas
 
-Ranked after the daily copy round:
+Ranked after the backup folder round:
 
-1. **Back up to a folder or file you choose** — on browsers that allow it, save a backup outside the browser once a day, so clearing browser data cannot remove every copy.
-2. **Add rows from every list in a damaged backup** — a broken backup file now gives back its first list (cards) only. Read each section and let the user choose.
-3. **Storage check in Settings** — show how much browser space Daystack uses, what takes the most, and warn before it is full.
+1. **Tidy the backup folder** — keep the last 30 daily files and one for each month, show the list first, and delete only files Daystack made.
+2. **Restore from the backup folder** — list the saved files by date and card count, and open one in the restore preview without searching for it.
+3. **Use Daystack on two devices** — read the newest file from the other device in a shared folder, show what differs, and add what is missing.
+
+More ideas, not ranked: a monthly look back with closed loops and money saved, shared shopping lists by link, a widget-size Today view, a price history for bills that flags increases, and recipes from what expires first.
 
 ### Built earlier
 
+- **Backup folder** — one file a day outside the browser, with clear permission messages.
+- **Recover a broken backup** — every section read on its own, with a choice for each.
+- **Storage check in Settings** — space used, what takes it, and warnings before it is full.
 - **Load readable rows everywhere** — every list opens with its readable rows and keeps the original.
 - **Add rows from an original file** — read a downloaded or cut-off file and add only what is missing.
 - **Automatic daily copy** — one copy a day in IndexedDB, held when the main data goes missing.
@@ -992,6 +1005,9 @@ Ranked after the daily copy round:
 - **Item history filters narrow the view only:** item names match exactly after trimming, collapsing spaces, and ignoring case (not partial text search), counts come from rows stored on this device, and filters are not included in backup files. Filtering never changes history rows or Restore Undo.
 - **Shopping trip archive is small:** it keeps at most five compact trips under `daystack:shopping-trip-archive:v1`, newest first, with no Undo tokens or note text from the trip summary. It is included in backup files and Safety Undo; old backups without it keep the local archive. Restore offers Replace, Merge, or Keep; Merge keeps the five newest trips, so older ones can drop out, and the dialog names them first. An archived entry stores the edited total as the sum of bought row amounts and cleared extras.
 - **Damaged data keeps one original for each section:** newer damage in the same section waits in place until the kept original is deleted, and can be replaced by later changes until then. Objects such as the week plan and restock cards are read as a whole or not at all. Temporary data, such as an open shopping trip and kept Undo copies, is not checked. The "missing" note on the Backup card clears on the next full export or reload. Versions of Daystack before the damaged data round ignore the list of unreadable sections in a backup file.
+- **Folder backups need the app to be open:** nothing is saved on days Daystack is not opened. Firefox and Safari have no folder picker. Some browsers ask for permission again after the app is closed. Reset All keeps the folder connected and its files.
+- **The storage limit is an estimate:** browsers do not report it. The check counts characters against five million, so a browser with a smaller limit can fill up before the 80% warning; the **Storage is full** state does not depend on the estimate.
+- **Recovery cannot repair values:** a broken row, setting, or plan is left out, and the Sunday Reset checklist is not recovered from a broken backup.
 - **The daily copy is not a real backup:** it is in the same browser, so clearing site data or losing the device removes it too. It is not available in browsers that block IndexedDB, and it holds the data from the first time the app was opened that day.
 - **The kept cooked count starts with this version:** days cooked earlier are counted only while their rows are still in item history. The count follows the Week plan choice on restore, so Replace also replaces the cooked count.
 - **Backup snooze is one device-local pause:** it lasts 1, 7, or 30 days, or until a chosen date at most 30 days ahead, stores one `snoozedUntil` time under `daystack:backup-health:v1`, is ignored while a backup is current, and is not part of backup files or the backup export timestamp. A blocked or full browser storage leaves the reminder due and says nothing changed. Reset All, Load Demo, and other local clears remove the record without a kept Undo.
