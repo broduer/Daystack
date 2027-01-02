@@ -820,6 +820,7 @@ Production for the trip archive backup, item history clear, and snooze choices r
 
 Production for the previous Week digest round was deployed to [daystack.freebuff.site](https://daystack.freebuff.site) and inspected as published at `2027-01-01T05:33:28.587Z`. The local Worker returned HTTP 200 for `/week`. `npm run check:live` passed 9 of 9 route and endpoint checks. The live checks do not exercise the digest interactions.
 
+- The backup password round adds password-locked backup files, a monthly check of the newest folder backup, finishing and deleting here the cards another device finished or deleted, and device names. A password must have at least 10 characters and be typed twice with a plain warning that a lost password means a lost backup. Locked files use AES-GCM with a key derived by PBKDF2-SHA-256 (600,000 rounds) and a fresh salt for each file; the password is never stored, and the key stays in IndexedDB as a non-extractable key. The date and random device mark stay readable so the folder list can sort; the device name is inside the locked part. Without the key, new backups stop instead of being saved open. The monthly check reads the newest file in the folder the same way a restore does, stores whether it can be restored and one line on what it holds, and opens files locked by this browser's key without asking. Finished and deleted cards from another device appear in the add preview with nothing picked at first, go through the same preview before saving, and are undone with the restore copy. Device names travel in new file headers and appear in folder lists, differences, add previews, and Undo wording in place of "Other device" once a name is known. Limits: a lost password cannot be recovered, a damaged locked file cannot be partly read, a locked file shows only its date and device mark in the list, and a browser without Web Crypto or IndexedDB cannot lock files. A check against the live previous version showed that it treats a locked file as damaged or unreadable, leaves its cards alone, and never deletes locked files when tidying; it cannot open them. The browser tests use a real folder from the browser's private file area with stand-in picker and permission answers. `npm test` passed 1315 tests in 158 files; `npm run typecheck` and the strict unused check passed; all 189 Playwright tests passed at 390px on a production build. One browser test read the folder while a rename was rewriting today's file, so that read now retries.
 - The differences and security round adds both versions of a card side by side, a short list of deleted cards, one tap from a recipe to the shopping list, and the fixes in the [Security review](#security-review). `npm test` passed 1287 tests in 156 files; `npm run typecheck` and the strict unused check passed; all 184 Playwright tests passed at 390px on a production build. One older browser test was changed on purpose: a card that differs on two devices is now shown, where the app used to say "Nothing to add". `npm run check:live` has a tenth check for the security headers.
 - The shared folder round added opening, tidying, and sharing the backup folder, bill price history, and recipes by expiry date. It also fixed three older problems: a change made right before the page closed could be lost, adding rows from a file to a full history could push out rows on this device, and the close button in dialogs was 40px instead of 44px. The folder tests use a real folder from the browser's private file area with stand-in picker and permission answers. `npm test` passed 1266 tests in 154 files; `npm run typecheck` passed; all 177 Playwright tests passed at 390px in one run with three workers.
 
@@ -966,16 +967,20 @@ The earlier deploy from this round (`2026-12-29T04:16:12Z`, request `daystack-re
 
 ## Next follow-up ideas
 
-Ranked after the differences and security round:
+Ranked after the backup password, monthly check, other-device changes, and device names round:
 
-1. **Bring over finished and deleted cards** — when a card was finished or deleted on the other device, say so and let the user do the same here with one tap.
-2. **Monthly backup check** — open the newest folder backup once a month, read it fully, and say whether it can be restored.
-3. **Names for devices** — let the user call a device "Phone" or "Laptop" and show that name wherever "Other device" is shown now.
+1. **Your own recipes** — save a recipe once, add its missing ingredients, and put it in the week plan with one tap.
+2. **Yearly bill cost** — show 12 months of cost for each repeating bill and a note when the price goes up.
+3. **Recently deleted cards** — keep a short list in Settings so a deleted card can be brought back.
 
-More ideas: a password for backup files, a yearly cost for each repeating bill with a note when a price jumps, the user's own recipes, one tap to put a recipe into the week plan, a weekly "what I saved" card, and a list of recently deleted cards that can be brought back.
+More ideas: a monthly "what I saved" card, a password strength check against common words, a choice of what a locked file shows in the folder list, a reminder time for the monthly backup check, a printable monthly summary, a weekly digest of cards finished, and a way to see which bills have no paid history yet.
 
 ### Built earlier
 
+- **Backup password** — new backup files open only with the password, with a plain warning that a lost password means a lost backup, and **Stop using it** for later files.
+- **Monthly backup check** — reads the newest folder backup, says if it can be restored, and gives one line on what it holds.
+- **Bring over finished and deleted cards** — cards another device finished or deleted are listed, picked, and previewed before they change anything here.
+- **Device names** — name this device and each other device; names appear in folder lists, differences, add previews, and Undo wording.
 - **Differences between two devices** — both versions side by side, with one tap to keep one.
 - **Remember every deleted card** — one short mark for each card, so it does not come back from another device's file.
 - **Recipe to shopping list** — one tap adds the missing ingredient, also on a list that is open elsewhere.
@@ -1066,7 +1071,7 @@ Done on 2027-01-02 by reading the code and with attack tests (`tests/security.te
 - Inline styles are allowed, because the app sets sizes with them. They cannot run code.
 - A link such as `/?reminderAction=…&reminderItem=…` can close or snooze a card if the sender knows its random id. Undo is available.
 - A note shared before the service worker is ready passes through the address of the server fallback.
-- Backup files are not encrypted. Anyone who can open the shared folder can read them.
+- Backup files made without a password are not encrypted. Anyone who can open the shared folder can read those files. A locked backup file is encrypted with AES-GCM (256-bit) using a PBKDF2-SHA-256 key (600,000 rounds) and a fresh salt for each file; the password is never stored, and the key cannot be read out of the browser. A lost password means a lost backup, and a damaged locked file cannot be partly recovered. The date and random device mark stay readable in a locked file so the folder list can sort it.
 - The server's limit for AI calls is kept in memory only.
 
 ### Not tested
